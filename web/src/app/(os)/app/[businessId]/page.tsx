@@ -219,9 +219,9 @@ async function HomeContent({
   const base = `/app/${business.id}`
   const shortcuts = [
     { label: "Open POS", href: `${base}/pos` },
-    { label: "Orders", href: `${base}/orders` },
+    { label: "Products", href: `${base}/products` },
     { label: "Inventory", href: `${base}/inventory` },
-    { label: "CRM", href: `${base}/crm` },
+    { label: "Customers", href: `${base}/crm` },
   ]
 
   return (

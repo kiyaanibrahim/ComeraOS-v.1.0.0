@@ -260,6 +260,10 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
 
   async function closeRegister() {
     if (!session) return
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.error("Reconnect before closing the register.")
+      return
+    }
     setBusy(true)
     try {
       const result = await callRpc<CloseSummary>(

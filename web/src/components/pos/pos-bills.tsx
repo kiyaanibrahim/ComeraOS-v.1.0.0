@@ -222,6 +222,10 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
 
   async function submitReturn() {
     if (!returning) return
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.error("Reconnect before refunding a bill.")
+      return
+    }
     const lines = returnLines
       .map((line) => ({ order_line_id: line.id, quantity: Number(line.qty) }))
       .filter((line) => line.quantity > 0)

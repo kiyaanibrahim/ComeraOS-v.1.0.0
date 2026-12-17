@@ -4,6 +4,11 @@ export type SalesChannel = "physical" | "online" | "both"
 
 export type Industry = { id: string; name: string }
 
+export type IndustryChoice = {
+  value: string
+  options: { value: string; label: string }[]
+}
+
 export type SetupBusiness = {
   id: string
   name: string
@@ -67,7 +72,6 @@ export type SetupData = {
 export type SetupAction =
   | { type: "organization" }
   | { type: "industry"; id: string }
-  | { type: "add-industry" }
   | { type: "business"; id: string }
   | { type: "add-business"; industryId: string }
   | { type: "place"; id: string }
@@ -92,6 +96,7 @@ export type FlowItem = {
   disabled?: boolean
   reason?: string
   action: SetupAction
+  choice?: IndustryChoice
   children: FlowItem[]
 }
 
@@ -112,10 +117,10 @@ export function asChannel(value: string | null): SalesChannel | null {
 }
 
 export function channelLabel(channel: SalesChannel | null) {
-  if (channel === "physical") return "Physical"
-  if (channel === "online") return "Online"
-  if (channel === "both") return "Physical / Online"
-  return "Channel not set"
+  if (channel === "physical") return "Physical shop"
+  if (channel === "online") return "Online shop"
+  if (channel === "both") return "Physical / online shop"
+  return "Shop"
 }
 
 export function sells(kind: SetupLocation["kind"]) {
@@ -127,5 +132,5 @@ export function actionKey(action: SetupAction) {
 }
 
 export function opensDialog(action: SetupAction) {
-  return action.type !== "organization" && action.type !== "owner"
+  return action.type !== "organization" && action.type !== "owner" && action.type !== "industry"
 }

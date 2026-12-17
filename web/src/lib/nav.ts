@@ -28,7 +28,7 @@ export function coreNav(businessId: string): NavSection[] {
     },
     ...businessModules(businessId).map((module) => ({
       title: module.title,
-      drill: true,
+      drill: module.drill !== false,
       keywords: module.keywords,
       items: module.items,
     })),
@@ -44,7 +44,6 @@ export function settingsItems(businessId: string): NavItem[] {
     { label: "Registers", href: `${base}/registers` },
     { label: "Staff", href: `${base}/staff` },
     { label: "Payment & billing", href: `${base}/billing` },
-    { label: "Extensions", href: `/app/${businessId}/extensions` },
   ]
 }
 
@@ -104,7 +103,11 @@ export function isNavActive(pathname: string, href: string, hrefs: string[]) {
   })
 }
 
-type NavModuleMatch = NavModule & { roots: string[]; keywords: string[] }
+type NavModuleMatch = NavModule & { roots: string[]; keywords: string[]; drill?: boolean; keys?: string[] }
+
+export type ExtensionModule = NavModuleMatch & { keys: string[]; detail: string }
+
+export const EXTENSIONS_CHANGED = "comera-extensions"
 
 function businessModules(businessId: string): NavModuleMatch[] {
   const base = `/app/${businessId}`
@@ -121,34 +124,6 @@ function businessModules(businessId: string): NavModuleMatch[] {
         { label: "Register Sessions", href: `${base}/pos/sessions` },
         { label: "Bill History", href: `${base}/pos/bills` },
       ],
-    },
-    {
-      id: "online",
-      title: "Online orders",
-      keywords: ["online", "online orders"],
-      backHref: base,
-      roots: [`${base}/online`],
-      items: [{ label: "Online orders", href: `${base}/online` }],
-    },
-    {
-      id: "sales",
-      title: "Sales",
-      keywords: ["sales"],
-      backHref: base,
-      roots: [`${base}/orders`, `${base}/quotes`, `${base}/payments`],
-      items: [
-        { label: "Quotes", href: `${base}/quotes` },
-        { label: "Orders", href: `${base}/orders` },
-        { label: "Payments", href: `${base}/payments` },
-      ],
-    },
-    {
-      id: "customers",
-      title: "Customers",
-      keywords: ["customers", "crm"],
-      backHref: base,
-      roots: [`${base}/crm`],
-      items: [{ label: "CRM", href: `${base}/crm` }],
     },
     {
       id: "products",
@@ -173,8 +148,75 @@ function businessModules(businessId: string): NavModuleMatch[] {
       ],
     },
     {
+      id: "customers",
+      title: "Customers",
+      keywords: ["customers", "crm"],
+      backHref: base,
+      roots: [`${base}/crm`],
+      items: [{ label: "Customers", href: `${base}/crm` }],
+    },
+    {
+      id: "reporting",
+      title: "Reports",
+      keywords: ["reporting", "reports"],
+      drill: false,
+      backHref: base,
+      roots: [`${base}/reporting`],
+      items: [{ label: "Reports", href: `${base}/reporting` }],
+    },
+    {
+      id: "analytics",
+      title: "Analytics",
+      keywords: ["analytics"],
+      drill: false,
+      backHref: base,
+      roots: [`${base}/analytics`],
+      items: [{ label: "Analytics", href: `${base}/analytics` }],
+    },
+    {
+      id: "settings",
+      title: "Business settings",
+      keywords: ["settings", "business"],
+      backHref: base,
+      roots: [`${base}/settings`, `${base}/locations`],
+      items: settingsItems(businessId),
+    },
+  ]
+}
+
+export function extensionModules(businessId: string): ExtensionModule[] {
+  const base = `/app/${businessId}`
+  return [
+    {
+      id: "online",
+      title: "Online orders",
+      detail: "Orders placed outside the register, on the same products and stock.",
+      keys: ["online"],
+      keywords: ["online", "online orders"],
+      drill: false,
+      backHref: base,
+      roots: [`${base}/online`],
+      items: [{ label: "Online orders", href: `${base}/online` }],
+    },
+    {
+      id: "sales",
+      title: "Sales",
+      detail: "Quotes, orders, and payments that are not rung at the register.",
+      keys: ["orders", "quotations", "payments"],
+      keywords: ["sales", "quotes", "orders", "payments"],
+      backHref: base,
+      roots: [`${base}/orders`, `${base}/quotes`, `${base}/payments`],
+      items: [
+        { label: "Quotes", href: `${base}/quotes` },
+        { label: "Orders", href: `${base}/orders` },
+        { label: "Payments", href: `${base}/payments` },
+      ],
+    },
+    {
       id: "procurement",
       title: "Procurement",
+      detail: "Suppliers, purchase orders, receiving, and purchasing cost.",
+      keys: ["procurement", "shipments"],
       keywords: ["procurement"],
       backHref: base,
       roots: [`${base}/procurement`, `${base}/shipments`],
@@ -186,7 +228,9 @@ function businessModules(businessId: string): NavModuleMatch[] {
     {
       id: "financials",
       title: "Financials",
-      keywords: ["financials", "finance", "revenue"],
+      detail: "Revenue, purchasing, expenses, capital, and accounting.",
+      keys: ["purchasing", "expenses", "capital", "accounting"],
+      keywords: ["financials", "finance", "accounting"],
       backHref: base,
       roots: [`${base}/financials`],
       items: [
@@ -197,31 +241,24 @@ function businessModules(businessId: string): NavModuleMatch[] {
         { label: "Accounting", href: `${base}/financials/accounting` },
       ],
     },
-    {
-      id: "analytics",
-      title: "Analytics",
-      keywords: ["analytics"],
-      backHref: base,
-      roots: [`${base}/analytics`],
-      items: [{ label: "Analytics", href: `${base}/analytics` }],
-    },
-    {
-      id: "reporting",
-      title: "Reporting",
-      keywords: ["reporting", "reports"],
-      backHref: base,
-      roots: [`${base}/reporting`],
-      items: [{ label: "Reporting", href: `${base}/reporting` }],
-    },
-    {
-      id: "settings",
-      title: "Business settings",
-      keywords: ["settings", "business"],
-      backHref: base,
-      roots: [`${base}/settings`, `${base}/locations`, `${base}/extensions`],
-      items: settingsItems(businessId),
-    },
   ]
+}
+
+function catalogueModule(businessId: string): NavModuleMatch {
+  const base = `/app/${businessId}`
+  return {
+    id: "extensions",
+    title: "Extensions",
+    keywords: ["extensions", "modules"],
+    drill: false,
+    backHref: base,
+    roots: [`${base}/extensions`, `${base}/modules`],
+    items: [{ label: "Extensions", href: `${base}/extensions` }],
+  }
+}
+
+function matchedModules(businessId: string): NavModuleMatch[] {
+  return [...businessModules(businessId), ...extensionModules(businessId), catalogueModule(businessId)]
 }
 
 function platformModules(): NavModuleMatch[] {
@@ -246,13 +283,13 @@ function platformModules(): NavModuleMatch[] {
 }
 
 export function moduleByTitle(businessId: string | null, title: string) {
-  const modules = [...(businessId ? businessModules(businessId) : []), ...platformModules()]
+  const modules = [...(businessId ? matchedModules(businessId) : []), ...platformModules()]
   return modules.find((module) => module.title === title) ?? null
 }
 
 export function matchModule(pathname: string, businessId: string | null) {
   const path = pathOnly(pathname)
-  const modules = [...(businessId ? businessModules(businessId) : []), ...platformModules()]
+  const modules = [...(businessId ? matchedModules(businessId) : []), ...platformModules()]
   let match: { module: NavModule; length: number } | null = null
   for (const module of modules) {
     for (const root of module.roots) {

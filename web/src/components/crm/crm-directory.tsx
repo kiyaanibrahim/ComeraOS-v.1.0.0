@@ -85,7 +85,7 @@ function Directory({
     const [customerRes, orderRes, dealRes] = await Promise.all([
       supabase
         .from("customers")
-        .select("id, name, email, phone, notes, status, address, customer_type, created_at, updated_at")
+        .select("id, name, email, phone, notes, status, address, customer_type, credit_limit, created_at, updated_at")
         .eq("business_id", businessId)
         .order("name")
         .limit(1000),
@@ -168,6 +168,7 @@ function Directory({
       email: blankText(next.email),
       address: blankText(next.address),
       notes: blankText(next.notes),
+      credit_limit: Number(next.credit_limit) || 0,
       status: next.status,
     }
     const result = next.id
@@ -289,6 +290,7 @@ function Directory({
                                 email: customer.email ?? "",
                                 address: customer.address ?? "",
                                 notes: customer.notes ?? "",
+                                credit_limit: String(customer.credit_limit ?? 0),
                                 status: customer.status === "inactive" ? "inactive" : "active",
                               })
                             }}

@@ -19,6 +19,7 @@ import { SetupDialog } from "@/components/setup/setup-dialogs"
 import { SetupClickContext, setupNodeTypes, type SetupFlowNode, type SetupNodeData } from "@/components/setup/setup-node"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { assignRetailIndustry, ensureRetailIndustry } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
 
 type View = "organization" | "staff"
@@ -67,18 +68,25 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
     }
     const organization = orgResult.data
     const userId = authResult.data.user?.id ?? ""
-    const [profileResult, industryResult, businessResult, employeeResult] = await Promise.all([
+    const [profileResult, businessResult, employeeResult] = await Promise.all([
       supabase.from("profiles").select("display_name").eq("id", organization.owner_id).maybeSingle(),
-      supabase.from("organization_industries").select("id, name").eq("organization_id", organization.id).order("name"),
       supabase.from("businesses").select("id, name, slug, industry_id").eq("organization_id", organization.id).order("name"),
       supabase.from("organization_employees").select("id, display_name, email, phone, job_title, reports_to_id").eq("organization_id", organization.id).order("display_name"),
     ])
-    const failed = profileResult.error ?? industryResult.error ?? businessResult.error ?? employeeResult.error
+    const failed = profileResult.error ?? businessResult.error ?? employeeResult.error
     if (failed) {
       setError(failed.message)
       return
     }
-    const businesses = businessResult.data ?? []
+    const loadedBusinesses = businessResult.data ?? []
+    const retail = userId === organization.owner_id
+      ? await assignRetailIndustry(supabase, organization.id)
+      : await ensureRetailIndustry(supabase, organization.id)
+    if (retail.error || !retail.id) {
+      setError(retail.error ?? "Couldn't save the retail industry.")
+      return
+    }
+    const businesses = loadedBusinesses.map((business) => ({ ...business, industry_id: business.industry_id ?? retail.id }))
     const businessIds = businesses.map((business) => business.id)
     const employees = employeeResult.data ?? []
     const employeeIds = employees.map((employee) => employee.id)
@@ -106,7 +114,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
       organization: { id: organization.id, name: organization.name, ownerId: organization.owner_id },
       ownerName: profileResult.data?.display_name || "Owner",
       isOwner: userId === organization.owner_id,
-      industries: (industryResult.data ?? []).map((row) => ({ id: row.id, name: row.name })),
+      industries: [{ id: retail.id, name: "Retail" }],
       businesses: businesses.map((row) => ({
         id: row.id,
         name: row.name,
@@ -172,9 +180,10 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
         disabled: node.disabled,
         reason: node.reason,
         action: node.action,
+        choice: node.choice,
         selected: node.id === selectedId,
       },
-      style: { width: 180, height: 76, background: "transparent", border: "none", padding: 0, boxShadow: "none", pointerEvents: "all" },
+      style: { width: 180, height: node.choice ? 92 : 76, background: "transparent", border: "none", padding: 0, boxShadow: "none", pointerEvents: "all" },
     }))
     const edges = [...laid.edges, ...extra].map((edge) => ({
       ...edge,

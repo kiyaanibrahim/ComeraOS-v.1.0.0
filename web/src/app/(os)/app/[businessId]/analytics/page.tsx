@@ -105,6 +105,26 @@ async function Analytics({ params }: { params: Promise<{ businessId: string }> }
     products.set(name, current)
   }
   const top = [...products.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 8)
+  const payments = row && recentIds.length
+    ? await supabase.from("payments").select("method, amount, order_id").eq("business_id", row.id).in("order_id", recentIds)
+    : { data: [] }
+  const payMix = new Map<string, number>()
+  for (const payment of payments.data ?? []) {
+    payMix.set(payment.method, (payMix.get(payment.method) ?? 0) + Number(payment.amount))
+  }
+  const balances = row
+    ? await supabase.from("inventory_balances").select("product_id, quantity").eq("business_id", row.id)
+    : { data: [] }
+  const stockByProduct = new Map<string, number>()
+  for (const balance of balances.data ?? []) {
+    stockByProduct.set(balance.product_id, (stockByProduct.get(balance.product_id) ?? 0) + Number(balance.quantity))
+  }
+  const soldIds = new Set((lines.data ?? []).map((line) => line.product_id).filter(Boolean))
+  const sittingIds = [...stockByProduct.entries()].filter(([id, qty]) => qty > 0 && !soldIds.has(id)).slice(0, 8)
+  const sittingNames = row && sittingIds.length
+    ? await supabase.from("products").select("id, name").eq("business_id", row.id).in("id", sittingIds.map(([id]) => id))
+    : { data: [] }
+  const sittingLabel = new Map((sittingNames.data ?? []).map((product) => [product.id, product.name]))
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 })
   const chartPoints = series.map((item) => ({
     label: new Date(`${item.day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
@@ -128,6 +148,28 @@ async function Analytics({ params }: { params: Promise<{ businessId: string }> }
             display: `${figures.quantity} · ${money.format(figures.total)} · margin ${money.format(figures.total - figures.cost)}`,
           }))}
           empty="No completed sales in this range."
+        />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <RankedBarCard
+          label="Payment mix"
+          description="How completed sales in this range were paid."
+          items={[...payMix.entries()].map(([method, amount]) => ({
+            label: method.replaceAll("_", " "),
+            value: amount,
+            display: money.format(amount),
+          }))}
+          empty="No payments in this range."
+        />
+        <RankedBarCard
+          label="Sitting stock"
+          description="On hand, with no sales in this range."
+          items={sittingIds.map(([id, qty]) => ({
+            label: sittingLabel.get(id) ?? "Product",
+            value: qty,
+            display: `${qty} on hand`,
+          }))}
+          empty="Nothing is sitting unsold."
         />
       </div>
     </div>

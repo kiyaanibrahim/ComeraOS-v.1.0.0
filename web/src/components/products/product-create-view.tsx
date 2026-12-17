@@ -119,6 +119,10 @@ export function ProductCreateView({
   const [categoryId, setCategoryId] = useState("")
   const [categoryName, setCategoryName] = useState("")
   const [track, setTrack] = useState(true)
+  const [openingQty, setOpeningQty] = useState("")
+  const [openingLocation, setOpeningLocation] = useState("")
+  const [reorderLevel, setReorderLevel] = useState("0")
+  const [locations, setLocations] = useState<{ id: string; name: string }[]>([])
   const [listed, setListed] = useState(true)
   const [sortOrder, setSortOrder] = useState("0")
   const [options, setOptions] = useState<OptionDraft[]>([])
@@ -141,6 +145,20 @@ export function ProductCreateView({
         components.length > 0 ||
         options.length > 0),
   )
+
+  useEffect(() => {
+    if (!open) return
+    void supabase
+      .from("locations")
+      .select("id, name")
+      .eq("business_id", business.id)
+      .order("name")
+      .then(({ data }) => {
+        const rows = data ?? []
+        setLocations(rows)
+        setOpeningLocation((current) => current || rows[0]?.id || "")
+      })
+  }, [business.id, open, supabase])
 
   useEffect(() => {
     if (!open) return
@@ -310,6 +328,19 @@ export function ProductCreateView({
           images: [],
         },
       })
+      const opening = Number(openingQty) || 0
+      if (productType === "standard" && track && opening > 0 && openingLocation) {
+        await callRpc(supabase, "adjust_inventory", {
+          p_business_id: business.id,
+          p_product_id: productId,
+          p_location_id: openingLocation,
+          p_quantity: opening,
+          p_reason: "opening",
+        })
+      }
+      if (productType === "standard") {
+        await supabase.from("products").update({ reorder_level: Number(reorderLevel) || 0 }).eq("id", productId).eq("business_id", business.id)
+      }
       toast.success("Product saved.")
       await onCreated()
     } catch (error) {
@@ -478,6 +509,30 @@ export function ProductCreateView({
                   <Switch id="track" checked={track} onCheckedChange={setTrack} />
                   <Label htmlFor="track">Track inventory</Label>
                 </div>
+                {track ? (
+                  <>
+                    <Field id="opening" label="Opening quantity">
+                      <Input id="opening" type="number" min="0" step="1" value={openingQty} onChange={(event) => setOpeningQty(event.target.value)} />
+                    </Field>
+                    <Field id="opening-location" label="Opening location">
+                      <Select value={openingLocation} onValueChange={(value) => setOpeningLocation(value ?? "")}>
+                        <SelectTrigger id="opening-location">
+                          <SelectValue placeholder="Location" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {locations.map((location) => (
+                            <SelectItem key={location.id} value={location.id}>
+                              {location.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field id="reorder" label="Low stock level">
+                      <Input id="reorder" type="number" min="0" step="1" value={reorderLevel} onChange={(event) => setReorderLevel(event.target.value)} />
+                    </Field>
+                  </>
+                ) : null}
               </div>
             </FormSection>
           ) : null}

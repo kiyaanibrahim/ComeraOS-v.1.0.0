@@ -18,17 +18,19 @@ import { motion, useReducedMotion } from "motion/react"
 
 import { presentBusiness, type Business } from "@/lib/businesses"
 import { NavModule } from "@/components/nav-module"
-import { matchModule, moduleByTitle, navForShell } from "@/lib/nav"
+import { EXTENSIONS_CHANGED, extensionModules, matchModule, moduleByTitle, navForShell } from "@/lib/nav"
 import { resolveShell } from "@/lib/shell"
 import { createClient } from "@/lib/supabase/client"
 import {
   BoxesIcon,
+  GlobeIcon,
   LandmarkIcon,
   LayoutDashboardIcon,
   MonitorIcon,
   PackageIcon,
   TruckIcon,
   PieChartIcon,
+  PuzzleIcon,
   ScrollTextIcon,
   Settings2Icon,
   ShieldIcon,
@@ -41,13 +43,15 @@ const sectionIcons: Record<string, LucideIcon> = {
   Home: LayoutDashboardIcon,
   "Point of Sale": MonitorIcon,
   Sales: ShoppingCartIcon,
+  "Online orders": GlobeIcon,
   Customers: UsersIcon,
   Procurement: TruckIcon,
   Products: PackageIcon,
   Inventory: BoxesIcon,
   Financials: LandmarkIcon,
   Analytics: PieChartIcon,
-  Reporting: ScrollTextIcon,
+  Reports: ScrollTextIcon,
+  Extensions: PuzzleIcon,
   Admin: ShieldIcon,
 }
 
@@ -63,6 +67,7 @@ function SidebarNav() {
   const pathname = usePathname()
   const shell = resolveShell(pathname)
   const [listed, setListed] = React.useState<Business[]>([])
+  const [connected, setConnected] = React.useState<Set<string>>(new Set())
   const business = shell.businessId
     ? listed.find((item) => item.id === shell.businessId) ?? null
     : null
@@ -81,6 +86,37 @@ function SidebarNav() {
         setListed(data.map((row) => presentBusiness(row)))
       })
   }, [pathname])
+
+  React.useEffect(() => {
+    if (!shell.businessId) return
+    let stopped = false
+    const supabase = createClient()
+    async function load() {
+      const business = await supabase.from("businesses").select("id").eq("slug", shell.businessId!).maybeSingle()
+      if (stopped || !business.data) {
+        if (!stopped) setConnected(new Set())
+        return
+      }
+      const caps = await supabase
+        .from("business_capabilities")
+        .select("capability_key, enabled")
+        .eq("business_id", business.data.id)
+      if (stopped) return
+      const enabled = new Set((caps.data ?? []).filter((row) => row.enabled).map((row) => row.capability_key))
+      const ids = extensionModules(shell.businessId!)
+        .filter((module) => module.keys.every((key) => enabled.has(key)))
+        .map((module) => module.id)
+      setConnected(new Set(ids))
+    }
+    void load()
+    const onChange = () => void load()
+    window.addEventListener(EXTENSIONS_CHANGED, onChange)
+    return () => {
+      stopped = true
+      window.removeEventListener(EXTENSIONS_CHANGED, onChange)
+    }
+  }, [pathname, shell.businessId])
+
   const sections =
     shell.layer === "home" || shell.layer === "settings" || shell.layer === "admin"
       ? navForShell(shell)
@@ -99,7 +135,9 @@ function SidebarNav() {
   }
 
   const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title) : null
-  const displayed = pane === "root" ? null : (picked ?? (pane === null ? routeModule : null))
+  const catalogueOpen = routeModule?.id === "extensions"
+  const displayed =
+    pane === "root" || (pane === null && catalogueOpen) ? null : (picked ?? (pane === null ? routeModule : null))
 
   function openModule(title: string) {
     setMotionDirection("forward")
@@ -131,6 +169,20 @@ function SidebarNav() {
             })),
     }
   })
+  const extensionItems = (shell.businessId ? extensionModules(shell.businessId) : [])
+    .filter((module) => connected.has(module.id))
+    .map((module) => {
+      const Icon = sectionIcons[module.title] ?? PuzzleIcon
+      const drills = module.drill !== false
+      return {
+        title: module.title,
+        url: module.items[0]?.href ?? "#",
+        icon: <Icon />,
+        drill: drills,
+        isActive: routeModule?.title === module.title,
+        onSelect: drills ? () => openModule(module.title) : undefined,
+      }
+    })
   const reduceMotion = useReducedMotion()
   const slide =
     reduceMotion || motionDirection === "idle" ? false : { opacity: 0, x: motionDirection === "forward" ? 16 : -16 }
@@ -157,6 +209,20 @@ function SidebarNav() {
           ) : (
             <>
               {navMain.length > 0 ? <NavMain label={label} items={navMain} /> : null}
+              {shell.layer === "home" && shell.businessId ? (
+                <NavMain
+                  label="Extensions"
+                  items={[
+                    {
+                      title: "Extensions",
+                      url: `/app/${shell.businessId}/extensions`,
+                      icon: <PuzzleIcon />,
+                      isActive: routeModule?.id === "extensions",
+                    },
+                    ...extensionItems,
+                  ]}
+                />
+              ) : null}
               {shell.layer === "home" && shell.businessId ? <NavShortcuts businessKey={shell.businessId} /> : null}
             </>
           )}

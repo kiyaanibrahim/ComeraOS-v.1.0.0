@@ -14,6 +14,7 @@ export type SetupNodeData = {
   disabled?: boolean
   reason?: string
   action: SetupAction
+  choice?: { value: string; options: { value: string; label: string }[] }
   selected: boolean
 }
 
@@ -34,6 +35,40 @@ const tones: Record<FlowTone, string> = {
 
 export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
   const onClick = useContext(SetupClickContext)
+  if (data.choice) {
+    return (
+      <div
+        className={cn(
+          "pointer-events-auto flex h-full w-full flex-col items-center justify-center rounded-lg border px-3 py-2 text-center shadow-sm",
+          tones[data.tone],
+          data.selected && "ring-2 ring-ring ring-offset-2 ring-offset-background",
+        )}
+        onClick={() => onClick(data)}
+      >
+        <Handle id="in" type="target" position={Position.Top} className="opacity-0" />
+        <Handle id="side-in" type="target" position={Position.Left} className="opacity-0" />
+        <label className="flex w-full flex-col gap-1">
+          <span className="text-[11px] leading-tight opacity-80">Industry</span>
+          <select
+            aria-label="Industry"
+            className="h-7 w-full rounded-md border border-white/40 bg-white/15 px-1.5 text-sm font-medium text-white"
+            value={data.choice.value}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onChange={() => onClick(data)}
+          >
+            {data.choice.options.map((option) => (
+              <option key={option.value} value={option.value} className="text-foreground">
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Handle id="out" type="source" position={Position.Bottom} className="opacity-0" />
+        <Handle id="side-out" type="source" position={Position.Right} className="opacity-0" />
+      </div>
+    )
+  }
   return (
     <button
       type="button"

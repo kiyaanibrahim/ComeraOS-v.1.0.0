@@ -46,6 +46,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/sonner"
 import { formatMoney, slugFromName } from "@/lib/businesses"
+import { ensureRetailIndustry } from "@/lib/industries"
+import { OrganizationRegister } from "@/components/organization-register"
 import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { percentChange } from "@/lib/stat-series"
 import { createClient } from "@/lib/supabase/client"
@@ -506,6 +508,8 @@ export function BusinessPortfolio() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [displayName, setDisplayName] = useState("")
+  const [accountEmail, setAccountEmail] = useState("")
+  const [accountPhone, setAccountPhone] = useState("")
   const [completedSales, setCompletedSales] = useState<CompletedSale[]>([])
   const [places, setPlaces] = useState<Place[]>([])
   const [staffCount, setStaffCount] = useState(0)
@@ -519,10 +523,12 @@ export function BusinessPortfolio() {
     const [organizationResult, profileResult] = await Promise.all([
       supabase.from("organizations").select("id, name, owner_id").order("name"),
       signedIn
-        ? supabase.from("profiles").select("display_name").eq("id", signedIn).maybeSingle()
+        ? supabase.from("profiles").select("display_name, email, phone").eq("id", signedIn).maybeSingle()
         : Promise.resolve({ data: null }),
     ])
     setDisplayName(profileResult.data?.display_name?.trim() ?? "")
+    setAccountEmail(profileResult.data?.email?.trim() || auth.user?.email || "")
+    setAccountPhone(profileResult.data?.phone?.trim() ?? "")
     const { data: organizationRows, error } = organizationResult
     if (error || !organizationRows) {
       setOrganizations([])
@@ -672,32 +678,7 @@ export function BusinessPortfolio() {
       closeDialog()
       toast.success("Business added.")
       await load()
-      return
     }
-    const { error } = await supabase.from("organizations").insert({ name: trimmed, owner_id: user.id })
-    if (error) {
-      setPending(false)
-      toast.error(error.message)
-      return
-    }
-    const created = await supabase
-      .from("organizations")
-      .select("id")
-      .eq("owner_id", user.id)
-      .eq("name", trimmed)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    setPending(false)
-    if (created.error || !created.data) {
-      toast.error(created.error?.message ?? "Organization added, but setup could not be opened.")
-      closeDialog()
-      await load()
-      return
-    }
-    closeDialog()
-    toast.success("Organization added.")
-    router.push(`/app/setup/${created.data.id}`)
   }
 
   async function insertBusiness(
@@ -706,6 +687,8 @@ export function BusinessPortfolio() {
     organizationId: string,
     businessName: string,
   ) {
+    const retail = await ensureRetailIndustry(supabase, organizationId)
+    if (!retail.id) return retail.error ?? "Couldn't save the retail industry."
     const base = slugFromName(businessName)
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
@@ -714,6 +697,7 @@ export function BusinessPortfolio() {
         slug,
         owner_id: ownerId,
         organization_id: organizationId,
+        industry_id: retail.id,
       })
       if (!error) return null
       if (error.code !== "23505") return error.message
@@ -835,19 +819,32 @@ export function BusinessPortfolio() {
       </div>
       </section>
       </div>
-      <Dialog open={adding || businessFor !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
+      <OrganizationRegister
+        open={adding && businessFor === null}
+        initialName={displayName}
+        email={accountEmail}
+        phone={accountPhone}
+        onOpenChange={(open) => {
+          if (!open) setAdding(false)
+        }}
+        onCreated={(organizationId) => {
+          setAdding(false)
+          toast.success("Organization added.")
+          router.push(`/app/setup/${organizationId}`)
+          void load()
+        }}
+      />
+      <Dialog open={businessFor !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{businessFor ? "Add a business" : "Add an organization"}</DialogTitle>
+            <DialogTitle>Add a business</DialogTitle>
             <DialogDescription>
-              {businessFor
-                ? `This business operates under ${businessFor.name}. Locations and registers are added in Business settings.`
-                : "This is the incorporated company. Businesses, locations, and warehouses are managed in Business settings."}
+              {`This business operates under ${businessFor?.name ?? "the organization"}. Locations and registers are added in Business settings.`}
             </DialogDescription>
           </DialogHeader>
           <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="portfolio-name">{businessFor ? "Business name" : "Organization name"}</Label>
+              <Label htmlFor="portfolio-name">Business name</Label>
               <Input id="portfolio-name" value={name} required autoFocus onValueChange={setName} />
             </div>
             <DialogFooter>

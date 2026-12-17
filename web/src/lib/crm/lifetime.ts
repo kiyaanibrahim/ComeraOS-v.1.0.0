@@ -6,6 +6,7 @@ export type CustomerRecord = {
   notes: string | null
   status: string
   address: string | null
+  credit_limit: number
   customer_type: string
   created_at: string
   updated_at: string

@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/sonner"
+import { useCanManage } from "@/lib/access"
 import { money, quantity } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
@@ -51,13 +52,16 @@ export function InventoryDesk({ businessKey }: { businessKey: string }) {
 }
 
 function Stock({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const canManage = useCanManage(supabase, business.id)
   const [balances, setBalances] = useState<Balance[]>([])
   const [movements, setMovements] = useState<Movement[]>([])
-  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number }>>({})
+  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number; reorder: number }>>({})
   const [locations, setLocations] = useState<Record<string, string>>({})
   const [locationList, setLocationList] = useState<{ id: string; name: string }[]>([])
   const [products, setProducts] = useState<{ id: string; name: string }[]>([])
-  const [adjust, setAdjust] = useState({ productId: "", locationId: "", quantity: "" })
+  const [adjust, setAdjust] = useState({ productId: "", locationId: "", quantity: "", reason: "correction" })
+  const [transfer, setTransfer] = useState({ productId: "", fromId: "", toId: "", quantity: "" })
+  const [count, setCount] = useState({ productId: "", locationId: "", counted: "" })
 
   const load = useCallback(async () => {
     const [balanceRes, movementRes, productRes, locationRes] = await Promise.all([
@@ -73,7 +77,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         .limit(100),
       supabase
         .from("products")
-        .select("id, sku, name, cost, product_type")
+        .select("id, sku, name, cost, product_type, reorder_level")
         .eq("business_id", business.id)
         .in("product_type", ["standard", "variant"]),
       supabase.from("locations").select("id, name").eq("business_id", business.id),
@@ -86,7 +90,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
       Object.fromEntries(
         (productRes.data ?? []).map((product) => [
           product.id,
-          { sku: product.sku, name: product.name, cost: Number(product.cost) },
+          { sku: product.sku, name: product.name, cost: Number(product.cost), reorder: Number(product.reorder_level) },
         ]),
       ),
     )
@@ -106,7 +110,9 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         product: names[row.product_id]?.name ?? "Product",
         sku: names[row.product_id]?.sku ?? "",
         location: locations[row.location_id] ?? "Location",
+        productId: row.product_id,
         onHand: Number(row.quantity),
+        reorder: names[row.product_id]?.reorder ?? 0,
         cost: names[row.product_id]?.cost ?? 0,
       })),
     [balances, locations, names],
@@ -141,7 +147,12 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
       {
         accessorKey: "onHand",
         header: ({ column }) => <DataTableColumnHeader column={column} title="On hand" />,
-        cell: ({ row }) => quantity(row.original.onHand),
+        cell: ({ row }) => (
+          <span>
+            {quantity(row.original.onHand)}
+            {row.original.onHand <= row.original.reorder ? " · Low" : ""}
+          </span>
+        ),
       },
       {
         accessorKey: "cost",
@@ -182,12 +193,50 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         p_product_id: adjust.productId,
         p_location_id: adjust.locationId,
         p_quantity: Number(adjust.quantity),
-        p_reason: "adjustment",
+        p_reason: adjust.reason,
       })
-      setAdjust({ productId: "", locationId: "", quantity: "" })
+      setAdjust({ productId: "", locationId: "", quantity: "", reason: "correction" })
       await load()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not adjust stock")
+    }
+  }
+
+  async function saveTransfer() {
+    try {
+      await callRpc(supabase, "transfer_inventory", {
+        p_business_id: business.id,
+        p_product_id: transfer.productId,
+        p_from_location_id: transfer.fromId,
+        p_to_location_id: transfer.toId,
+        p_quantity: Number(transfer.quantity),
+      })
+      setTransfer({ productId: "", fromId: "", toId: "", quantity: "" })
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not transfer stock")
+    }
+  }
+
+  async function saveCount() {
+    const onHand = balances.find((row) => row.product_id === count.productId && row.location_id === count.locationId)?.quantity ?? 0
+    const difference = Number(count.counted) - Number(onHand)
+    if (!Number.isFinite(difference) || difference === 0) {
+      toast.error("The count matches what is already on hand.")
+      return
+    }
+    try {
+      await callRpc(supabase, "adjust_inventory", {
+        p_business_id: business.id,
+        p_product_id: count.productId,
+        p_location_id: count.locationId,
+        p_quantity: difference,
+        p_reason: "count",
+      })
+      setCount({ productId: "", locationId: "", counted: "" })
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not post the count")
     }
   }
 
@@ -196,9 +245,14 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
       <Card>
         <CardHeader>
           <CardTitle>Stock adjustment</CardTitle>
-          <CardDescription>Quantity changes post to inventory and to the journal. They are not purchases, sales, or expenses.</CardDescription>
+          <CardDescription>Post wastage, damage, or a correction. This is not a purchase.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
+          <FinanceSelect
+            value={adjust.reason}
+            onValueChange={(value) => setAdjust({ ...adjust, reason: value })}
+            items={{ correction: "Correction", wastage: "Wastage", damaged: "Damaged" }}
+          />
           <FinanceSelect
             value={adjust.productId || "none"}
             onValueChange={(value) => setAdjust({ ...adjust, productId: value === "none" ? "" : value })}
@@ -210,7 +264,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
             items={{ none: "Location", ...Object.fromEntries(locationList.map((location) => [location.id, location.name])) }}
           />
           <Input className="w-28" type="number" placeholder="Qty" value={adjust.quantity} onValueChange={(value) => setAdjust({ ...adjust, quantity: value })} />
-          <Button variant="outline" onClick={() => void saveAdjust()}>
+          <Button variant="outline" disabled={!canManage} onClick={() => void saveAdjust()}>
             Post
           </Button>
         </CardContent>
@@ -221,7 +275,56 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
           <CardDescription>On-hand quantity by location. Point of Sale shows products in stock at the store’s warehouse.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={balanceColumns} data={balanceRows} filterColumn="product" filterPlaceholder="Search products…" empty="Deliver a shipment to post stock." getRowId={(row) => row.id} />
+          <DataTable columns={balanceColumns} data={balanceRows} filterColumn="product" filterPlaceholder="Search products…" empty="Set an opening quantity on a product, or post an adjustment." getRowId={(row) => row.id} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Transfer</CardTitle>
+          <CardDescription>Move a quantity from one location to another.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          <FinanceSelect
+            value={transfer.productId || "none"}
+            onValueChange={(value) => setTransfer({ ...transfer, productId: value === "none" ? "" : value })}
+            items={{ none: "Product", ...Object.fromEntries(products.map((product) => [product.id, product.name])) }}
+          />
+          <FinanceSelect
+            value={transfer.fromId || "none"}
+            onValueChange={(value) => setTransfer({ ...transfer, fromId: value === "none" ? "" : value })}
+            items={{ none: "From", ...Object.fromEntries(locationList.map((location) => [location.id, location.name])) }}
+          />
+          <FinanceSelect
+            value={transfer.toId || "none"}
+            onValueChange={(value) => setTransfer({ ...transfer, toId: value === "none" ? "" : value })}
+            items={{ none: "To", ...Object.fromEntries(locationList.map((location) => [location.id, location.name])) }}
+          />
+          <Input className="w-28" type="number" placeholder="Qty" value={transfer.quantity} onValueChange={(value) => setTransfer({ ...transfer, quantity: value })} />
+          <Button variant="outline" disabled={!canManage} onClick={() => void saveTransfer()}>
+            Move
+          </Button>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Shelf count</CardTitle>
+          <CardDescription>Enter what is on the shelf. The difference posts as a count.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          <FinanceSelect
+            value={count.productId || "none"}
+            onValueChange={(value) => setCount({ ...count, productId: value === "none" ? "" : value })}
+            items={{ none: "Product", ...Object.fromEntries(products.map((product) => [product.id, product.name])) }}
+          />
+          <FinanceSelect
+            value={count.locationId || "none"}
+            onValueChange={(value) => setCount({ ...count, locationId: value === "none" ? "" : value })}
+            items={{ none: "Location", ...Object.fromEntries(locationList.map((location) => [location.id, location.name])) }}
+          />
+          <Input className="w-28" type="number" placeholder="Counted" value={count.counted} onValueChange={(value) => setCount({ ...count, counted: value })} />
+          <Button variant="outline" disabled={!canManage} onClick={() => void saveCount()}>
+            Post count
+          </Button>
         </CardContent>
       </Card>
       <Card>

@@ -1,5 +1,5 @@
-import type { FlowItem, SetupAction, SetupData } from "@/components/setup/model"
-import { channelLabel, sells } from "@/components/setup/model"
+import { industryOptions } from "@/lib/industries"
+import { channelLabel, sells, type FlowItem, type IndustryChoice, type SetupAction, type SetupData } from "@/components/setup/model"
 
 export type Focus = {
   industryId: string | null
@@ -101,7 +101,6 @@ function item(partial: Omit<FlowItem, "children"> & { children?: FlowItem[] }): 
 
 function locationNodes(data: SetupData, locations: SetupData["locations"]): FlowItem[] {
   return locations.map((location) => {
-    const warehouse = data.locations.find((row) => row.id === location.warehouseId)
     const assigned = data.assignments.filter((row) => row.locationId === location.id)
     const children: FlowItem[] = []
     if (sells(location.kind)) {
@@ -170,14 +169,11 @@ function locationNodes(data: SetupData, locations: SetupData["locations"]): Flow
         )
       }
     }
-    const kindLabel = location.kind === "warehouse" ? "Warehouse" : location.kind === "site" ? "Site" : "Store"
-    const detail = sells(location.kind)
-      ? `${channelLabel(location.channel)}${warehouse ? ` · ${warehouse.name}` : ""}`
-      : "Can stand alone"
+    const role = location.kind === "warehouse" ? "Warehouse" : channelLabel(location.channel)
     return item({
       id: `location-${location.id}`,
       title: location.name,
-      subtitle: location.isActive ? detail : `${kindLabel} · Inactive`,
+      subtitle: location.isActive ? role : `${role} · Inactive`,
       tone: location.isActive ? "flow" : "muted",
       action: { type: "location", id: location.id },
       children,
@@ -234,51 +230,37 @@ function businessNode(data: SetupData, business: SetupData["businesses"][number]
   })
 }
 
+const retailChoice: IndustryChoice = {
+  value: industryOptions[0].value,
+  options: industryOptions.map((option) => ({ value: option.value, label: option.label })),
+}
+
 export function organizationTree(data: SetupData): FlowItem {
-  const unassigned = data.businesses.filter((business) => !business.industryId)
-  const industries = data.industries.map((industry) =>
-    item({
-      id: `industry-${industry.id}`,
-      title: industry.name,
-      subtitle: "Industry",
-      tone: "industry",
-      action: { type: "industry", id: industry.id },
-      children: [
-        ...data.businesses.filter((business) => business.industryId === industry.id).map((business) => businessNode(data, business)),
-        item({
-          id: `add-business-${industry.id}`,
-          title: "Add business",
-          tone: "action",
-          disabled: !data.isOwner,
-          reason: data.isOwner ? undefined : "Only the organization owner can add a business.",
-          action: { type: "add-business", industryId: industry.id },
-        }),
-      ],
-    }),
-  )
-  const children = [...industries]
-  if (unassigned.length > 0) {
+  const retail = data.industries.find((industry) => industry.name.trim().toLowerCase() === "retail") ?? data.industries[0] ?? null
+  const children: FlowItem[] = []
+  if (retail) {
     children.push(
       item({
-        id: "unassigned",
-        title: "Unassigned",
-        subtitle: "Choose an industry on the business",
-        tone: "muted",
-        action: { type: "organization" },
-        children: unassigned.map((business) => businessNode(data, business)),
+        id: `industry-${retail.id}`,
+        title: retail.name,
+        subtitle: "Industry",
+        tone: "industry",
+        action: { type: "industry", id: retail.id },
+        choice: retailChoice,
+        children: [
+          ...data.businesses.map((business) => businessNode(data, business)),
+          item({
+            id: `add-business-${retail.id}`,
+            title: "Add business",
+            tone: "action",
+            disabled: !data.isOwner,
+            reason: data.isOwner ? undefined : "Only the organization owner can add a business.",
+            action: { type: "add-business", industryId: retail.id },
+          }),
+        ],
       }),
     )
   }
-  children.push(
-    item({
-      id: "add-industry",
-      title: "Add industry",
-      tone: "action",
-      disabled: !data.isOwner,
-      reason: data.isOwner ? undefined : "Only the organization owner can add an industry.",
-      action: { type: "add-industry" },
-    }),
-  )
   return item({
     id: "organization",
     title: data.organization.name,
@@ -334,6 +316,7 @@ export type LaidOut = {
   disabled?: boolean
   reason?: string
   action: SetupAction
+  choice?: IndustryChoice
   position: { x: number; y: number }
   parentId: string | null
 }
@@ -352,6 +335,7 @@ export function layoutTree(root: FlowItem) {
       disabled: node.disabled,
       reason: node.reason,
       action: node.action,
+      choice: node.choice,
       position: { x: at * 220, y: depth * 136 },
       parentId,
     })

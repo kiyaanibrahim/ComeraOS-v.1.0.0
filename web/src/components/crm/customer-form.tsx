@@ -30,6 +30,7 @@ export type CustomerDraft = {
   email: string
   address: string
   notes: string
+  credit_limit: string
   status: "active" | "inactive"
 }
 
@@ -41,6 +42,7 @@ export function emptyCustomer(): CustomerDraft {
     email: "",
     address: "",
     notes: "",
+    credit_limit: "0",
     status: "active",
   }
 }
@@ -154,6 +156,16 @@ export function CustomerFormDialog({
               id="customer-address"
               value={form.address}
               onChange={(event) => setForm({ ...form, address: event.target.value })}
+            />
+          </Field>
+          <Field id="customer-credit" label="Credit limit" className="sm:col-span-2">
+            <Input
+              id="customer-credit"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.credit_limit}
+              onChange={(event) => setForm({ ...form, credit_limit: event.target.value })}
             />
           </Field>
           <Field id="customer-notes" label="Notes" className="sm:col-span-2">

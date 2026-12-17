@@ -48,7 +48,7 @@ type Shortcut = { label: string; path: string }
 
 const defaults: Shortcut[] = [
   { label: "POS", path: "pos" },
-  { label: "Orders", path: "orders" },
+  { label: "Products", path: "products" },
   { label: "Inventory", path: "inventory" },
 ]
 

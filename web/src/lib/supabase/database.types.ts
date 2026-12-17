@@ -570,31 +570,43 @@ export type Database = {
       }
       business_settings: {
         Row: {
+          accept_bank_transfer: boolean
+          accept_card: boolean
+          accept_cash: boolean
           address: Json
           business_id: string
           invoice_prefix: string
           legal_name: string | null
           order_prefix: string
+          sell_below_zero: boolean
           tax_id: string | null
           tax_rate: number
           updated_at: string
         }
         Insert: {
+          accept_bank_transfer?: boolean
+          accept_card?: boolean
+          accept_cash?: boolean
           address?: Json
           business_id: string
           invoice_prefix?: string
           legal_name?: string | null
           order_prefix?: string
+          sell_below_zero?: boolean
           tax_id?: string | null
           tax_rate?: number
           updated_at?: string
         }
         Update: {
+          accept_bank_transfer?: boolean
+          accept_card?: boolean
+          accept_cash?: boolean
           address?: Json
           business_id?: string
           invoice_prefix?: string
           legal_name?: string | null
           order_prefix?: string
+          sell_below_zero?: boolean
           tax_id?: string | null
           tax_rate?: number
           updated_at?: string
@@ -894,11 +906,63 @@ export type Database = {
           },
         ]
       }
+      customer_ledger: {
+        Row: {
+          amount: number
+          bill_id: string | null
+          business_id: string
+          created_at: string
+          created_by: string | null
+          customer_id: string
+          id: string
+          kind: string
+          note: string | null
+        }
+        Insert: {
+          amount: number
+          bill_id?: string | null
+          business_id: string
+          created_at?: string
+          created_by?: string | null
+          customer_id: string
+          id?: string
+          kind: string
+          note?: string | null
+        }
+        Update: {
+          amount?: number
+          bill_id?: string | null
+          business_id?: string
+          created_at?: string
+          created_by?: string | null
+          customer_id?: string
+          id?: string
+          kind?: string
+          note?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "customer_ledger_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "customer_ledger_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       customers: {
         Row: {
           address: string | null
           business_id: string
           created_at: string
+          credit_limit: number
           customer_type: string
           email: string | null
           id: string
@@ -912,6 +976,7 @@ export type Database = {
           address?: string | null
           business_id: string
           created_at?: string
+          credit_limit?: number
           customer_type?: string
           email?: string | null
           id?: string
@@ -925,6 +990,7 @@ export type Database = {
           address?: string | null
           business_id?: string
           created_at?: string
+          credit_limit?: number
           customer_type?: string
           email?: string | null
           id?: string
@@ -2046,6 +2112,7 @@ export type Database = {
       orders: {
         Row: {
           business_id: string
+          client_sale_id: string | null
           created_at: string
           created_by: string | null
           customer_id: string | null
@@ -2066,6 +2133,7 @@ export type Database = {
         }
         Insert: {
           business_id: string
+          client_sale_id?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -2086,6 +2154,7 @@ export type Database = {
         }
         Update: {
           business_id?: string
+          client_sale_id?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -2235,23 +2304,32 @@ export type Database = {
       organizations: {
         Row: {
           created_at: string
+          entity_type: string | null
           id: string
           name: string
           owner_id: string
+          registration_number: string | null
+          registry_status: string | null
           updated_at: string
         }
         Insert: {
           created_at?: string
+          entity_type?: string | null
           id?: string
           name: string
           owner_id: string
+          registration_number?: string | null
+          registry_status?: string | null
           updated_at?: string
         }
         Update: {
           created_at?: string
+          entity_type?: string | null
           id?: string
           name?: string
           owner_id?: string
+          registration_number?: string | null
+          registry_status?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -2264,6 +2342,7 @@ export type Database = {
           change_amount: number | null
           created_at: string
           currency: string
+          customer_id: string | null
           external_ref: string | null
           id: string
           method: string
@@ -2281,6 +2360,7 @@ export type Database = {
           change_amount?: number | null
           created_at?: string
           currency?: string
+          customer_id?: string | null
           external_ref?: string | null
           id?: string
           method?: string
@@ -2298,6 +2378,7 @@ export type Database = {
           change_amount?: number | null
           created_at?: string
           currency?: string
+          customer_id?: string | null
           external_ref?: string | null
           id?: string
           method?: string
@@ -2826,6 +2907,7 @@ export type Database = {
           parent_id: string | null
           price: number
           product_type: string
+          reorder_level: number
           sku: string
           sort_order: number
           status: string
@@ -2853,6 +2935,7 @@ export type Database = {
           parent_id?: string | null
           price?: number
           product_type?: string
+          reorder_level?: number
           sku: string
           sort_order?: number
           status?: string
@@ -2880,6 +2963,7 @@ export type Database = {
           parent_id?: string | null
           price?: number
           product_type?: string
+          reorder_level?: number
           sku?: string
           sort_order?: number
           status?: string
@@ -4217,6 +4301,7 @@ export type Database = {
       complete_pos_sale: {
         Args: {
           p_business_id: string
+          p_client_sale_id?: string
           p_customer_id?: string
           p_discount?: number
           p_draft_id?: string
@@ -4225,8 +4310,28 @@ export type Database = {
           p_notes?: string
           p_register_id: string
           p_tendered?: number
+          p_tenders?: Json
         }
         Returns: Json
+      }
+      record_customer_payment: {
+        Args: {
+          p_amount: number
+          p_business_id: string
+          p_customer_id: string
+          p_method: string
+        }
+        Returns: string
+      }
+      transfer_inventory: {
+        Args: {
+          p_business_id: string
+          p_from_location_id: string
+          p_product_id: string
+          p_quantity: number
+          p_to_location_id: string
+        }
+        Returns: undefined
       }
       confirm_shipment_actuals: {
         Args: {

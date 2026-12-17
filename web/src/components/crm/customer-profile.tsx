@@ -42,6 +42,7 @@ import {
   type PaymentRecord,
 } from "@/lib/crm/lifetime"
 import { money } from "@/lib/flow/format"
+import { callRpc } from "@/lib/flow/rpc"
 import { useBusiness } from "@/lib/flow/use-business"
 import { dayKey, seriesWithDelta } from "@/lib/stat-series"
 
@@ -140,7 +141,7 @@ function Profile({
     setMissing(false)
     const customerRes = await supabase
       .from("customers")
-      .select("id, name, email, phone, notes, status, address, customer_type, created_at, updated_at")
+      .select("id, name, email, phone, notes, status, address, customer_type, credit_limit, created_at, updated_at")
       .eq("business_id", businessId)
       .eq("id", customerId)
       .maybeSingle()
@@ -350,6 +351,7 @@ function Profile({
         email: blankText(next.email),
         address: blankText(next.address),
         notes: blankText(next.notes),
+        credit_limit: Number(next.credit_limit) || 0,
         status: next.status,
       })
       .eq("id", customer.id)
@@ -450,6 +452,7 @@ function Profile({
                 email: customer.email ?? "",
                 address: customer.address ?? "",
                 notes: customer.notes ?? "",
+                credit_limit: String(customer.credit_limit ?? 0),
                 status: customer.status === "inactive" ? "inactive" : "active",
               })
             }}
@@ -462,6 +465,7 @@ function Profile({
           </Link>
         </div>
       </div>
+      <LedgerCard businessId={businessId} customerId={customer.id} creditLimit={Number(customer.credit_limit)} currency={currency} supabase={supabase} />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard
           label="Lifetime value"
@@ -648,6 +652,7 @@ function Profile({
           email: customer.email ?? "",
           address: customer.address ?? "",
           notes: customer.notes ?? "",
+          credit_limit: String(customer.credit_limit ?? 0),
           status: customer.status === "inactive" ? "inactive" : "active",
         }}
         pending={pending}
@@ -658,6 +663,99 @@ function Profile({
         onSubmit={(next) => void save(next)}
       />
     </div>
+  )
+}
+
+function LedgerCard({
+  businessId,
+  customerId,
+  creditLimit,
+  currency,
+  supabase,
+}: {
+  businessId: string
+  customerId: string
+  creditLimit: number
+  currency: string
+  supabase: ReturnType<typeof useBusiness>["supabase"]
+}) {
+  const [rows, setRows] = useState<{ id: string; amount: number; kind: string; note: string | null; created_at: string }[]>([])
+  const [amount, setAmount] = useState("")
+  const [method, setMethod] = useState("cash")
+  const [pending, setPending] = useState(false)
+
+  const load = useCallback(async () => {
+    const result = await supabase
+      .from("customer_ledger")
+      .select("id, amount, kind, note, created_at")
+      .eq("business_id", businessId)
+      .eq("customer_id", customerId)
+      .order("created_at", { ascending: false })
+      .limit(50)
+    if (result.error) {
+      toast.error(result.error.message)
+      return
+    }
+    setRows(result.data ?? [])
+  }, [businessId, customerId, supabase])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const balance = rows.reduce((sum, row) => sum + Number(row.amount), 0)
+
+  async function collect() {
+    setPending(true)
+    try {
+      await callRpc(supabase, "record_customer_payment", {
+        p_business_id: businessId,
+        p_customer_id: customerId,
+        p_amount: Number(amount),
+        p_method: method,
+      })
+      setAmount("")
+      toast.success("Payment recorded.")
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not record the payment")
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Account</CardTitle>
+        <CardDescription>
+          Outstanding {money(balance, currency)} · limit {money(creditLimit, currency)}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Input className="w-32" type="number" min="0" step="0.01" placeholder="Amount" value={amount} onChange={(event) => setAmount(event.target.value)} />
+          <select className="h-8 rounded-md border bg-transparent px-2 text-sm" value={method} onChange={(event) => setMethod(event.target.value)}>
+            <option value="cash">Cash</option>
+            <option value="card">Card</option>
+            <option value="bank_transfer">Bank transfer</option>
+          </select>
+          <Button type="button" variant="outline" disabled={pending || Number(amount) <= 0} onClick={() => void collect()}>
+            Record payment
+          </Button>
+        </div>
+        {rows.length === 0 ? <p className="text-sm text-muted-foreground">No account activity yet.</p> : null}
+        {rows.map((row) => (
+          <div key={row.id} className="flex justify-between text-sm">
+            <span>
+              {row.kind === "sale" ? "Invoice" : "Payment"}
+              {row.note ? ` · ${row.note}` : ""}
+            </span>
+            <span className="tabular-nums">{money(Number(row.amount), currency)}</span>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   )
 }
 

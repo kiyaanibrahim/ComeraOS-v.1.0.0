@@ -23,6 +23,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/sonner"
 import { slugFromName } from "@/lib/businesses"
+import { industryOptions } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
 import {
   type Employee,
@@ -48,9 +49,9 @@ async function publishAddress(
 }
 
 const channels = {
-  physical: "Physical",
-  online: "Online",
-  both: "Physical / Online",
+  physical: "Physical shop",
+  online: "Online shop",
+  both: "Physical / online shop",
 } as const
 
 function descendants(employees: Employee[], id: string) {
@@ -111,36 +112,13 @@ function DialogBody({
     await onSaved()
   }
 
-  if (action.type === "add-industry" || action.type === "industry") {
-    const current = action.type === "industry" ? data.industries.find((row) => row.id === action.id) : null
-    return (
-      <NameForm
-        title={current ? "Industry" : "Add industry"}
-        description="An organization can have more than one industry."
-        label="Industry"
-        initial={current?.name ?? ""}
-        saving={saving}
-        onClose={onClose}
-        onSave={async (name) => {
-          setSaving(true)
-          const result = current
-            ? await supabase.from("organization_industries").update({ name }).eq("id", current.id)
-            : await supabase.from("organization_industries").insert({ organization_id: data.organization.id, name })
-          await finish(result.error, current ? "Industry saved." : "Industry added.")
-        }}
-      />
-    )
-  }
-
   if (action.type === "add-business" || action.type === "business") {
     const current = action.type === "business" ? data.businesses.find((row) => row.id === action.id) : null
-    const industryId = action.type === "add-business" ? action.industryId : current?.industryId ?? ""
+    const industryId = data.industries[0]?.id ?? (action.type === "add-business" ? action.industryId : current?.industryId ?? "")
     return (
       <BusinessForm
-        data={data}
         initialName={current?.name ?? ""}
         initialIndustry={industryId ?? ""}
-        lockedIndustry={action.type === "add-business"}
         saving={saving}
         onClose={onClose}
         onSave={async (name, nextIndustry) => {
@@ -175,7 +153,7 @@ function DialogBody({
           }
           const result = await supabase
             .from("businesses")
-            .update({ name, industry_id: nextIndustry || null })
+            .update({ name, industry_id: nextIndustry })
             .eq("id", current.id)
           await finish(result.error, "Business saved.")
         }}
@@ -451,25 +429,19 @@ function NameForm({
 }
 
 function BusinessForm({
-  data,
   initialName,
   initialIndustry,
-  lockedIndustry,
   saving,
   onClose,
   onSave,
 }: {
-  data: SetupData
   initialName: string
   initialIndustry: string
-  lockedIndustry: boolean
   saving: boolean
   onClose: () => void
   onSave: (name: string, industryId: string) => Promise<void>
 }) {
   const [name, setName] = useState(initialName)
-  const [industryId, setIndustryId] = useState(initialIndustry)
-  const items = Object.fromEntries(data.industries.map((industry) => [industry.id, industry.name]))
   return (
     <>
       <DialogHeader>
@@ -481,32 +453,26 @@ function BusinessForm({
           <FieldLabel htmlFor="setup-business">Business name</FieldLabel>
           <Input id="setup-business" value={name} autoFocus onValueChange={setName} />
         </Field>
-        {lockedIndustry ? null : (
-          <Field>
-            <FieldLabel htmlFor="setup-business-industry">Industry</FieldLabel>
-            {data.industries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Add an industry before assigning this business.</p>
-            ) : (
-              <Select value={industryId} items={items} onValueChange={(value) => setIndustryId(value ?? "")}>
-                <SelectTrigger id="setup-business-industry" className="w-full">
-                  <SelectValue placeholder="Industry" />
-                </SelectTrigger>
-                <SelectContent>
-                  {data.industries.map((industry) => (
-                    <SelectItem key={industry.id} value={industry.id}>{industry.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </Field>
-        )}
+        <Field>
+          <FieldLabel htmlFor="setup-business-industry">Industry</FieldLabel>
+          <select
+            id="setup-business-industry"
+            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+            value={industryOptions[0].value}
+            onChange={() => undefined}
+          >
+            {industryOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </Field>
       </FieldGroup>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
         <Button
           type="button"
-          disabled={saving || name.trim() === "" || (lockedIndustry && !initialIndustry)}
-          onClick={() => void onSave(name.trim(), lockedIndustry ? initialIndustry : industryId)}
+          disabled={saving || name.trim() === "" || !initialIndustry}
+          onClick={() => void onSave(name.trim(), initialIndustry)}
         >
           {saving ? "Saving…" : "Save"}
         </Button>
@@ -595,7 +561,7 @@ function StoreForm({
           <Input id="setup-store-line" value={line} onValueChange={setLine} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="setup-channel">Store attributes</FieldLabel>
+          <FieldLabel htmlFor="setup-channel">Shop</FieldLabel>
           <Select value={channel} items={channels} onValueChange={(value) => setChannel(value === "online" || value === "both" ? value : "physical")}>
             <SelectTrigger id="setup-channel" className="w-full">
               <SelectValue />

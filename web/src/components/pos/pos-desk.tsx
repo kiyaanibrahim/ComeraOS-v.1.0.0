@@ -28,6 +28,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { pushIslandReceipt } from "@/lib/island-toast"
+import { dropQueued, enqueueSale, readCatalog, readQueue, writeCatalog, type OfflineTender } from "@/lib/pos/offline-queue"
 import { money, quantity } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
@@ -71,10 +72,11 @@ type CustomerRow = {
   email: string | null
   address: string | null
   customer_type: string
+  credit_limit: number
   status: string
 }
 type CartLine = { productId: string; name: string; price: number; quantity: number; onHand: number }
-type PayMethod = "cash" | "card" | "bank_transfer"
+type PayMethod = "cash" | "card" | "bank_transfer" | "on_account"
 type DiscountMode = "amount" | "percent"
 type DraftTicket = {
   id: string
@@ -115,6 +117,7 @@ const PAY_METHODS: { id: PayMethod; label: string }[] = [
   { id: "bank_transfer", label: "Bank transfer" },
   { id: "cash", label: "Cash" },
   { id: "card", label: "Card" },
+  { id: "on_account", label: "On account" },
 ]
 
 export function PosDesk({ businessKey }: { businessKey: string }) {
@@ -166,6 +169,18 @@ function Desk({
   const [taxRate, setTaxRate] = useState(0)
   const [discountMode, setDiscountMode] = useState<DiscountMode>("amount")
   const [discountInput, setDiscountInput] = useState("")
+  const [sellBelowZero, setSellBelowZero] = useState(false)
+  const [acceptCash, setAcceptCash] = useState(true)
+  const [acceptCard, setAcceptCard] = useState(true)
+  const [acceptBank, setAcceptBank] = useState(true)
+  const [splitPay, setSplitPay] = useState(false)
+  const [splitRows, setSplitRows] = useState<{ method: PayMethod; amount: string }[]>([
+    { method: "cash", amount: "" },
+    { method: "card", amount: "" },
+  ])
+  const [owed, setOwed] = useState<Record<string, number>>({})
+  const [pendingSales, setPendingSales] = useState(0)
+  const [offline, setOffline] = useState(false)
   const [drafts, setDrafts] = useState<DraftTicket[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({})
@@ -213,11 +228,11 @@ function Desk({
         .order("name"),
       supabase
         .from("customers")
-        .select("id, name, phone, email, address, customer_type, status")
+        .select("id, name, phone, email, address, customer_type, credit_limit, status")
         .eq("business_id", business.id)
         .order("name")
         .limit(1000),
-      supabase.from("business_settings").select("tax_rate").eq("business_id", business.id).maybeSingle(),
+      supabase.from("business_settings").select("tax_rate, sell_below_zero, accept_cash, accept_card, accept_bank_transfer").eq("business_id", business.id).maybeSingle(),
       supabase
         .from("bundle_components")
         .select("bundle_id, component_id, quantity")
@@ -232,7 +247,27 @@ function Desk({
       customerRes.error ||
       settingsRes.error ||
       bundleRes.error
-    if (error) toast.error(error.message)
+    if (error) {
+      const cached = readCatalog(business.id)
+      if (cached) {
+        setProducts(cached.products as ProductRow[])
+        setCustomers(cached.customers as CustomerRow[])
+        setBalances(cached.balances as Balance[])
+        setCategories(cached.categories as { id: string; name: string }[])
+        setLocations(cached.locations as LocationRow[])
+        setRegisters((cached.registers as RegisterRow[]).filter((row) => row.location_id && row.warehouse_id))
+        setBundleComponents(cached.bundles as BundleComponent[])
+        setTaxRate(cached.taxRate)
+        setSellBelowZero(cached.sellBelowZero)
+        setAcceptCash(cached.acceptCash)
+        setAcceptCard(cached.acceptCard)
+        setAcceptBank(cached.acceptBank)
+        setOffline(true)
+        toast.error("Offline. Using the last saved catalogue.")
+        return
+      }
+      toast.error(error.message)
+    }
 
     const tills = (registerRes.data ?? []).filter(
       (row): row is RegisterRow => Boolean(row.location_id && row.warehouse_id),
@@ -245,6 +280,25 @@ function Desk({
     setRegisters(tills)
     setCustomers(customerRes.data ?? [])
     setTaxRate(Number(settingsRes.data?.tax_rate ?? 0))
+    setSellBelowZero(Boolean(settingsRes.data?.sell_below_zero))
+    setAcceptCash(settingsRes.data?.accept_cash !== false)
+    setAcceptCard(settingsRes.data?.accept_card !== false)
+    setAcceptBank(settingsRes.data?.accept_bank_transfer !== false)
+    setOffline(typeof navigator !== "undefined" && !navigator.onLine)
+    if (!error) writeCatalog(business.id, {
+      products: productRes.data ?? [],
+      customers: customerRes.data ?? [],
+      balances: balanceRes.data ?? [],
+      categories: categoryRes.data ?? [],
+      registers: tills,
+      locations: locationRes.data ?? [],
+      bundles: bundleRes.data ?? [],
+      taxRate: Number(settingsRes.data?.tax_rate ?? 0),
+      sellBelowZero: Boolean(settingsRes.data?.sell_below_zero),
+      acceptCash: settingsRes.data?.accept_cash !== false,
+      acceptCard: settingsRes.data?.accept_card !== false,
+      acceptBank: settingsRes.data?.accept_bank_transfer !== false,
+    })
 
     const nextRegisterId =
       registerId && tills.some((row) => row.id === registerId) ? registerId : tills[0]?.id || ""
@@ -282,6 +336,66 @@ function Desk({
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPendingSales(readQueue(business.id).length)
+    let stopped = false
+    async function flush() {
+      const queued = readQueue(business.id)
+      for (const sale of queued) {
+        if (stopped) return
+        try {
+          await callRpc(supabase, "complete_pos_sale", {
+            p_business_id: sale.businessId,
+            p_register_id: sale.registerId,
+            p_lines: sale.lines,
+            p_method: "split",
+            p_tenders: sale.tenders,
+            p_notes: sale.notes,
+            p_customer_id: sale.customerId,
+            p_discount: sale.discount,
+            p_draft_id: sale.draftId,
+            p_client_sale_id: sale.id,
+          })
+          dropQueued(business.id, sale.id)
+        } catch (error) {
+          if (typeof navigator !== "undefined" && !navigator.onLine) return
+          toast.error(error instanceof Error ? error.message : "Could not sync an offline sale")
+          return
+        }
+      }
+      if (!stopped) setPendingSales(readQueue(business.id).length)
+    }
+    function onOnline() {
+      setOffline(false)
+      void flush()
+    }
+    function onOffline() {
+      setOffline(true)
+    }
+    window.addEventListener("online", onOnline)
+    window.addEventListener("offline", onOffline)
+    if (typeof navigator !== "undefined" && navigator.onLine) void flush()
+    return () => {
+      stopped = true
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("offline", onOffline)
+    }
+  }, [business.id, supabase])
+
+  useEffect(() => {
+    void supabase
+      .from("customer_ledger")
+      .select("customer_id, amount")
+      .eq("business_id", business.id)
+      .then(({ data }) => {
+        const next: Record<string, number> = {}
+        for (const row of data ?? []) {
+          next[row.customer_id] = (next[row.customer_id] ?? 0) + Number(row.amount)
+        }
+        setOwed(next)
+      })
+  }, [business.id, supabase, pendingSales])
 
   useEffect(() => {
     void supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null))
@@ -378,7 +492,7 @@ function Desk({
   const query = search.trim().toLowerCase()
   const sellable = products.filter((product) => {
     if (product.product_type === "variant") return false
-    if (availableQty(product) <= 0) return false
+    if (!sellBelowZero && availableQty(product) <= 0) return false
     if (!query) return true
     return (
       product.name.toLowerCase().includes(query) ||
@@ -468,7 +582,7 @@ function Desk({
       return
     }
     const onHand = availableQty(product)
-    const quantity = Math.min(onHand, Math.max(0, next))
+    const quantity = sellBelowZero ? Math.max(0, next) : Math.min(onHand, Math.max(0, next))
     setCart((current) => {
       if (quantity <= 0) return current.filter((line) => line.productId !== product.id)
       const existing = current.find((line) => line.productId === product.id)
@@ -536,7 +650,7 @@ function Desk({
         customer_type: "individual",
         status: "active",
       })
-      .select("id, name, phone, email, address, customer_type, status")
+      .select("id, name, phone, email, address, customer_type, credit_limit, status")
       .single()
     setBusy(false)
     if (error || !data) {
@@ -948,10 +1062,68 @@ function Desk({
     return () => node.removeEventListener("wheel", onWheel)
   }, [])
 
+  function buildTenders(): OfflineTender[] {
+    if (!splitPay) {
+      if (method === "on_account") return [{ method: "on_account", amount: total }]
+      if (method === "cash") return [{ method: "cash", amount: total, tendered: cashReceived }]
+      if (method === "bank_transfer") return [{ method: "bank_transfer", amount: total, external_ref: transferRef.trim() || undefined }]
+      return [{ method: "card", amount: total }]
+    }
+    return splitRows
+      .map((row) => ({ method: row.method, amount: Number(row.amount) || 0, tendered: row.method === "cash" ? Number(row.amount) || 0 : undefined }))
+      .filter((row) => row.amount > 0)
+  }
+
   async function charge() {
     if (!selected || !registerOpen || cart.length === 0) return
-    if (method === "cash" && cashReceived < total) {
+    const tenders = buildTenders()
+    const paid = Math.round(tenders.reduce((sum, row) => sum + row.amount, 0) * 100) / 100
+    if (Math.abs(paid - total) > 0.009) {
+      toast.error("Payments must equal the total.")
+      return
+    }
+    if (tenders.some((row) => row.method === "on_account") && !customerId) {
+      toast.error("Choose a customer to sell on account.")
+      return
+    }
+    if (!splitPay && method === "cash" && cashReceived < total) {
       toast.error("Cash received is less than the total.")
+      return
+    }
+    const clientSaleId = randomUUID()
+    const lines = cart.map((line) => ({ product_id: line.productId, quantity: line.quantity }))
+    const disconnected = typeof navigator !== "undefined" && !navigator.onLine
+    if (disconnected) {
+      if (tenders.some((row) => row.method === "on_account")) {
+        toast.error("On-account sales need a connection.")
+        return
+      }
+      enqueueSale({
+        id: clientSaleId,
+        businessId: business.id,
+        registerId: selected.id,
+        lines,
+        tenders,
+        notes: notes.trim() || null,
+        customerId: customerId || null,
+        discount,
+        draftId: null,
+        createdAt: new Date().toISOString(),
+      })
+      setPendingSales(readQueue(business.id).length)
+      pushIslandReceipt({
+        billNumber: "Offline",
+        lines: cart.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.price * line.quantity })),
+        subtotal,
+        discount,
+        tax,
+        total,
+        currency: business.currency,
+        tendered: method === "cash" ? cashReceived : null,
+        change: method === "cash" ? Math.max(0, cashReceived - total) : null,
+      })
+      blankTicket()
+      toast.success("Sale saved on this device. It will sync when you reconnect.")
       return
     }
     clearSaveTimer()
@@ -975,13 +1147,15 @@ function Desk({
       }>(supabase, "complete_pos_sale", {
         p_business_id: business.id,
         p_register_id: selected.id,
-        p_lines: cart.map((line) => ({ product_id: line.productId, quantity: line.quantity })),
-        p_method: method,
-        p_tendered: method === "cash" ? cashReceived : null,
+        p_lines: lines,
+        p_method: splitPay ? "split" : method,
+        p_tendered: !splitPay && method === "cash" ? cashReceived : null,
         p_notes: notes.trim() || null,
         p_customer_id: customerId || null,
         p_discount: discount,
         p_draft_id: draftId,
+        p_tenders: tenders,
+        p_client_sale_id: clientSaleId,
       })
       if (draftId) setDrafts((current) => current.filter((item) => item.id !== draftId))
       if (method === "bank_transfer" && transferRef.trim() && sale.id) {
@@ -1006,7 +1180,27 @@ function Desk({
       })
       await load()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not complete the sale")
+      const message = error instanceof Error ? error.message : "Could not complete the sale"
+      const failedOffline = typeof navigator !== "undefined" && !navigator.onLine
+      if (failedOffline && !tenders.some((row) => row.method === "on_account")) {
+        enqueueSale({
+          id: clientSaleId,
+          businessId: business.id,
+          registerId: selected.id,
+          lines,
+          tenders,
+          notes: notes.trim() || null,
+          customerId: customerId || null,
+          discount,
+          draftId: null,
+          createdAt: new Date().toISOString(),
+        })
+        setPendingSales(readQueue(business.id).length)
+        blankTicket()
+        toast.success("Sale saved on this device. It will sync when you reconnect.")
+        return
+      }
+      toast.error(message)
     } finally {
       setBusy(false)
     }
@@ -1409,8 +1603,13 @@ function Desk({
           <div className="flex shrink-0 flex-col gap-3">
           <div className="space-y-3">
             <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Select payment method</div>
-            <div className="grid grid-cols-3 gap-2">
-              {PAY_METHODS.map((option) => (
+            <div className="grid grid-cols-2 gap-2">
+              {PAY_METHODS.filter((option) => {
+                if (option.id === "cash") return acceptCash
+                if (option.id === "card") return acceptCard
+                if (option.id === "bank_transfer") return acceptBank
+                return Boolean(customerId)
+              }).map((option) => (
                 <Button
                   key={option.id}
                   type="button"
@@ -1438,8 +1637,62 @@ function Desk({
               <p className="text-sm text-muted-foreground">Change {money(changeDue, business.currency)}</p>
             </div>
           ) : null}
-          {method === "bank_transfer" && registerOpen ? (
+          {method === "bank_transfer" && registerOpen && !splitPay ? (
             <Input placeholder="Transfer reference" value={transferRef} onValueChange={setTransferRef} />
+          ) : null}
+          {method === "on_account" && selectedCustomer ? (
+            <p className="text-sm text-muted-foreground">
+              Outstanding {money(owed[selectedCustomer.id] ?? 0, business.currency)} · limit {money(Number(selectedCustomer.credit_limit ?? 0), business.currency)}
+            </p>
+          ) : null}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={splitPay} onChange={(event) => setSplitPay(event.target.checked)} />
+            Split payment
+          </label>
+          {splitPay ? (
+            <div className="flex flex-col gap-2">
+              {splitRows.map((row, index) => (
+                <div key={index} className="flex gap-2">
+                  <select
+                    className="h-8 rounded-md border bg-transparent px-2 text-sm"
+                    value={row.method}
+                    onChange={(event) =>
+                      setSplitRows((current) =>
+                        current.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, method: event.target.value as PayMethod } : item,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="card">Card</option>
+                    <option value="bank_transfer">Bank transfer</option>
+                    <option value="on_account">On account</option>
+                  </select>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder="Amount"
+                    value={row.amount}
+                    onChange={(event) =>
+                      setSplitRows((current) =>
+                        current.map((item, itemIndex) => (itemIndex === index ? { ...item, amount: event.target.value } : item)),
+                      )
+                    }
+                  />
+                </div>
+              ))}
+              <p className="text-sm text-muted-foreground">
+                Remaining {money(Math.max(0, total - splitRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)), business.currency)}
+              </p>
+            </div>
+          ) : null}
+          {offline || pendingSales > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {offline ? "Offline. " : ""}
+              {pendingSales > 0 ? `${pendingSales} sale${pendingSales === 1 ? "" : "s"} waiting to sync.` : "Sales will sync when you reconnect."}
+            </p>
           ) : null}
           </div>
         </CardContent>
@@ -1468,7 +1721,7 @@ function Desk({
               <Button
                 type="button"
                 size="lg"
-                disabled={busy || cart.length === 0 || (method === "cash" && cashReceived < total)}
+                disabled={busy || cart.length === 0 || (!splitPay && method === "cash" && cashReceived < total)}
                 onClick={() => void charge()}
               >
                 {busy ? "Charging…" : `Charge ${money(total, business.currency)}`}
@@ -1494,7 +1747,7 @@ function Desk({
                 (item) =>
                   item.parent_id === variantParent?.id &&
                   item.status === "active" &&
-                  (stock.get(item.id) ?? 0) > 0,
+                  (sellBelowZero || (stock.get(item.id) ?? 0) > 0),
               )
               .map((variant) => {
                 const onHand = stock.get(variant.id) ?? 0

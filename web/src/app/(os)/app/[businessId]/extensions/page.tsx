@@ -1,16 +1,12 @@
-import { Suspense } from "react"
+"use client"
 
-import { AppsDirectory } from "@/components/floor/apps-directory"
+import { useParams } from "next/navigation"
 
-export default function Page({ params }: { params: Promise<{ businessId: string }> }) {
-  return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
-      <Screen params={params} />
-    </Suspense>
-  )
-}
+import { ExtensionsPage } from "@/components/floor/modules-page"
 
-async function Screen({ params }: { params: Promise<{ businessId: string }> }) {
-  const { businessId } = await params
-  return <AppsDirectory businessKey={businessId} />
+export default function Page() {
+  const params = useParams<{ businessId: string }>()
+  const businessId = params.businessId
+  if (!businessId) return null
+  return <ExtensionsPage businessKey={businessId} />
 }

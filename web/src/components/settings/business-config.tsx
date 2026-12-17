@@ -23,6 +23,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
+import { useCanManage } from "@/lib/access"
+import { ensureRetailIndustry, industryOptions } from "@/lib/industries"
 import { slugFromName } from "@/lib/businesses"
 import { useBusiness } from "@/lib/flow/use-business"
 import type { Json } from "@/lib/supabase/database.types"
@@ -62,6 +64,10 @@ function formSnapshot(values: {
   orderPrefix: string
   address: string
   industryId: string
+  sellBelowZero: boolean
+  acceptCash: boolean
+  acceptCard: boolean
+  acceptBank: boolean
 }) {
   return JSON.stringify(values)
 }
@@ -76,6 +82,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
   const router = useRouter()
   const pathname = usePathname()
   const { supabase, business, ready, error: loadError, reload } = useBusiness(businessKey)
+  const canManage = useCanManage(supabase, business?.id ?? null)
   const [name, setName] = useState("")
   const [currency, setCurrency] = useState("USD")
   const [locale, setLocale] = useState("en-US")
@@ -87,7 +94,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
   const [orderPrefix, setOrderPrefix] = useState("")
   const [address, setAddress] = useState("")
   const [industryId, setIndustryId] = useState("")
-  const [industries, setIndustries] = useState<{ id: string; name: string }[]>([])
+  const [sellBelowZero, setSellBelowZero] = useState(false)
+  const [acceptCash, setAcceptCash] = useState(true)
+  const [acceptCard, setAcceptCard] = useState(true)
+  const [acceptBank, setAcceptBank] = useState(true)
   const [saving, setSaving] = useState(false)
   const [baseline, setBaseline] = useState("")
   const current = formSnapshot({
@@ -102,6 +112,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     orderPrefix,
     address,
     industryId,
+    sellBelowZero,
+    acceptCash,
+    acceptCard,
+    acceptBank,
   })
   const dirty = baseline !== "" && baseline !== current
   const unsaved = useUnsavedChanges(dirty)
@@ -116,7 +130,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
         .maybeSingle(),
       supabase
         .from("business_settings")
-        .select("legal_name, tax_id, tax_rate, invoice_prefix, order_prefix, address")
+        .select("legal_name, tax_id, tax_rate, invoice_prefix, order_prefix, address, sell_below_zero, accept_cash, accept_card, accept_bank_transfer")
         .eq("business_id", business.id)
         .maybeSingle(),
     ])
@@ -125,14 +139,18 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       return
     }
     const organizationId = businessRow.data?.organization_id
-    const industryResult = organizationId
-      ? await supabase.from("organization_industries").select("id, name").eq("organization_id", organizationId).order("name")
-      : { data: [], error: null }
-    if (industryResult.error) {
-      toast.error(industryResult.error.message)
+    const retail = organizationId ? await ensureRetailIndustry(supabase, organizationId) : { id: null, error: null }
+    if (retail.error) {
+      toast.error(retail.error)
       return
     }
-    setIndustries(industryResult.data ?? [])
+    if (retail.id && businessRow.data?.industry_id !== retail.id) {
+      const assigned = await supabase.from("businesses").update({ industry_id: retail.id }).eq("id", business.id)
+      if (assigned.error) {
+        toast.error(assigned.error.message)
+        return
+      }
+    }
     const organization = businessRow.data?.organizations
     const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
     let address = addressLine(settingsRow.data?.address ?? null)
@@ -158,7 +176,11 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       invoicePrefix: settingsRow.data?.invoice_prefix ?? "",
       orderPrefix: settingsRow.data?.order_prefix ?? "",
       address,
-      industryId: businessRow.data?.industry_id ?? "",
+      industryId: retail.id ?? businessRow.data?.industry_id ?? "",
+      sellBelowZero: settingsRow.data?.sell_below_zero ?? false,
+      acceptCash: settingsRow.data?.accept_cash ?? true,
+      acceptCard: settingsRow.data?.accept_card ?? true,
+      acceptBank: settingsRow.data?.accept_bank_transfer ?? true,
     }
     setName(next.name)
     setCurrency(next.currency)
@@ -171,6 +193,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     setOrderPrefix(next.orderPrefix)
     setAddress(next.address)
     setIndustryId(next.industryId)
+    setSellBelowZero(next.sellBelowZero)
+    setAcceptCash(next.acceptCash)
+    setAcceptCard(next.acceptCard)
+    setAcceptBank(next.acceptBank)
     setBaseline(formSnapshot(next))
   }, [business, supabase])
 
@@ -204,6 +230,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
         invoice_prefix: invoicePrefix.trim() || "INV",
         order_prefix: orderPrefix.trim() || "ORD",
         address: { line: address.trim() },
+        sell_below_zero: sellBelowZero,
+        accept_cash: acceptCash,
+        accept_card: acceptCard,
+        accept_bank_transfer: acceptBank,
       })
       .eq("business_id", business.id)
     setSaving(false)
@@ -252,27 +282,17 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="business-industry">Industry</FieldLabel>
-              {industries.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Industries are added in organization setup.</p>
-              ) : (
-                <Select
-                  value={industryId || "none"}
-                  items={{ none: "No industry", ...Object.fromEntries(industries.map((industry) => [industry.id, industry.name])) }}
-                  onValueChange={(value) => setIndustryId(!value || value === "none" ? "" : value)}
-                >
-                  <SelectTrigger id="business-industry" className="w-full">
-                    <SelectValue placeholder="Industry" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No industry</SelectItem>
-                    {industries.map((industry) => (
-                      <SelectItem key={industry.id} value={industry.id}>
-                        {industry.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <select
+                id="business-industry"
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                value={industryOptions[0].value}
+                onChange={() => undefined}
+              >
+                {industryOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+              <p className="text-sm text-muted-foreground">Retail is the point of sale for this business.</p>
             </Field>
             <Field>
               <FieldLabel htmlFor="tax-id">Tax ID</FieldLabel>
@@ -289,6 +309,25 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
                 value={taxRate}
                 onValueChange={setTaxRate}
               />
+            </Field>
+            <Field className="sm:col-span-2">
+              <FieldLabel>Selling</FieldLabel>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={sellBelowZero} onChange={(event) => setSellBelowZero(event.target.checked)} />
+                Allow sales when stock is short
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={acceptCash} onChange={(event) => setAcceptCash(event.target.checked)} />
+                Cash
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={acceptCard} onChange={(event) => setAcceptCard(event.target.checked)} />
+                Card
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={acceptBank} onChange={(event) => setAcceptBank(event.target.checked)} />
+                Bank transfer
+              </label>
             </Field>
             <Field>
               <FieldLabel htmlFor="business-address">Address</FieldLabel>
@@ -350,7 +389,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
           </FieldGroup>
         </CardContent>
         <CardFooter>
-          <Button type="button" disabled={!ready || !business || saving} onClick={() => void save()}>
+          <Button type="button" disabled={!ready || !business || saving || !canManage} onClick={() => void save()}>
             {saving ? "Saving…" : "Save config"}
           </Button>
         </CardFooter>
