@@ -38,6 +38,7 @@ export type SetupRegister = {
   businessId: string
   locationId: string
   name: string
+  openedAt: string | null
 }
 
 export type Employee = {
@@ -112,10 +113,17 @@ export type SetupAction =
 
 export type FlowTone = "neutral" | "industry" | "flow" | "action" | "owner" | "staff" | "subordinate" | "muted"
 
+export type FlowStaffRow = {
+  name: string
+  position: string
+}
+
 export type FlowItem = {
   id: string
   title: string
   subtitle?: string
+  detail?: string
+  staffRows?: FlowStaffRow[]
   status?: "active" | "inactive"
   tone: FlowTone
   disabled?: boolean
@@ -123,6 +131,7 @@ export type FlowItem = {
   action: SetupAction
   compact?: boolean
   stack?: boolean
+  openedAt?: string | null
   children: FlowItem[]
 }
 

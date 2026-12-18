@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
-import { Background, Controls, ReactFlow, useReactFlow, type NodeChangeset } from "@xyflow/react"
+import { Background, Controls, Position, ReactFlow, useReactFlow, type NodeChangeset } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 
-import { layoutTree, organizationTree, setupAccessHeight, setupCardHeight, setupCardWidth, setupCompactHeight, setupGrid, setupNodeHeight, setupStep, staffTree, stockLinks } from "@/components/setup/graph"
+import { layoutTree, organizationTree, setupAccessHeight, setupCardHeight, setupCardWidth, setupCompactHeight, setupGrid, setupNodeHeight, setupStep, stockLinks } from "@/components/setup/graph"
 import {
+  type FlowItem,
   type SetupAction,
   type SetupData,
   addressLine,
@@ -24,8 +25,43 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { assignRetailIndustry, ensureRetailIndustry } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
 
+async function openRegisterSessions(supabase: ReturnType<typeof createClient>, businessIds: string[]) {
+  if (businessIds.length === 0) return new Map<string, string>()
+  const result = await supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open")
+  if (result.error) return null
+  return new Map((result.data ?? []).map((row) => [row.register_id, row.opened_at]))
+}
+
 type View = "organization" | "staff"
 type Point = { x: number; y: number }
+type Pose = { x: number; y: number; h: number }
+
+const viewMotion = 200
+
+function staffRowIndex(data: SetupData) {
+  const map = new Map<string, NonNullable<FlowItem["staffRows"]>>()
+  const walk = (item: FlowItem) => {
+    if (item.staffRows?.length) map.set(item.id, item.staffRows)
+    for (const child of item.children) walk(child)
+  }
+  walk(organizationTree(data, true))
+  return map
+}
+
+function easeOut(progress: number) {
+  return 1 - (1 - progress) ** 3
+}
+
+function flowHandles(width: number, height: number) {
+  return [
+    { id: "in", type: "target" as const, position: Position.Top, x: width / 2, y: 0 },
+    { id: "out", type: "source" as const, position: Position.Bottom, x: width / 2, y: height },
+    { id: "side-in", type: "target" as const, position: Position.Left, x: 0, y: height / 2 },
+    { id: "side-in-right", type: "target" as const, position: Position.Right, x: width, y: height / 2 },
+    { id: "side-out", type: "source" as const, position: Position.Right, x: width, y: height / 2 },
+    { id: "side-out-left", type: "source" as const, position: Position.Left, x: 0, y: height / 2 },
+  ]
+}
 
 function descendantIds(id: string, children: Map<string, string[]>) {
   const ids = [id]
@@ -46,9 +82,9 @@ function fullStep(origin: number, value: number) {
   return origin + Math.trunc((value - origin) / setupGrid) * setupGrid
 }
 
-function cardHeight(node?: { compact?: boolean; action: SetupAction; subtitle?: string } | null) {
+function cardHeight(node?: { compact?: boolean; action: SetupAction; subtitle?: string; detail?: string; staffRows?: { name: string }[] } | null) {
   if (!node) return setupCardHeight
-  return setupNodeHeight(node.action, node.compact, node.subtitle)
+  return setupNodeHeight(node.action, node.compact, node.subtitle, node.detail, node.staffRows?.length ?? 0)
 }
 
 type Box = { x: number; y: number; w: number; h: number }
@@ -77,14 +113,23 @@ function FitTop() {
         const zoom = instance.getZoom()
         const viewport = instance.getViewport()
         const placed = instance.getNodes()
-        const canvas = document.querySelector(".react-flow")?.clientHeight ?? 0
+        const canvasEl = document.querySelector(".react-flow")
+        const canvas = canvasEl?.clientHeight ?? 0
+        const canvasWidth = canvasEl?.clientWidth ?? 0
         if (placed.length === 0 || canvas === 0) return
-        const top = Math.min(...placed.map((node) => node.position.y * zoom + viewport.y))
-        const bottom = Math.max(...placed.map((node) => (node.position.y + (node.measured?.height ?? setupCardHeight)) * zoom + viewport.y))
-        const spareBelow = canvas - 28 - bottom
-        const wantUp = top - 28
-        const shift = -Math.min(wantUp, Math.max(0, spareBelow))
-        if (shift < -4) instance.setViewport({ x: viewport.x, y: viewport.y + shift, zoom })
+        const contentTop = Math.min(...placed.map((node) => node.position.y))
+        const contentBottom = Math.max(...placed.map((node) => node.position.y + (node.measured?.height ?? setupCardHeight)))
+        const contentHeight = Math.max(contentBottom - contentTop, 1)
+        const topInset = 56
+        const bottomInset = 20
+        const available = Math.max(canvas - topInset - bottomInset, 1)
+        const nextZoom = Math.min(zoom, available / contentHeight)
+        const centerWorldX = (canvasWidth / 2 - viewport.x) / zoom
+        instance.setViewport({
+          x: canvasWidth / 2 - centerWorldX * nextZoom,
+          y: topInset + available / 2 - (contentTop + contentHeight / 2) * nextZoom,
+          zoom: nextZoom,
+        })
       })
     })
     return () => cancelAnimationFrame(frame)
@@ -97,6 +142,10 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
   const [data, setData] = useState<SetupData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState<View>("organization")
+  const [blend, setBlend] = useState<{ from: Map<string, Pose>; started: number } | null>(null)
+  const [frameTime, setFrameTime] = useState(0)
+  const viewRef = useRef(view)
+  const poses = useRef<Map<string, Pose>>(new Map())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<SetupAction | null>(null)
   const [placed, setPlaced] = useState<Record<string, Point>>({})
@@ -146,7 +195,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
     const businessIds = businesses.map((business) => business.id)
     const employees = employeeResult.data ?? []
     const employeeIds = employees.map((employee) => employee.id)
-    const [placeResult, locationResult, registerResult, assignmentResult, organizationAssignmentResult, businessAssignmentResult, registerAssignmentResult] = await Promise.all([
+    const [placeResult, locationResult, registerResult, assignmentResult, organizationAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult] = await Promise.all([
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("places").select("id, business_id, name, address").in("business_id", businessIds).order("name"),
@@ -166,8 +215,11 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
       employeeIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("employee_register_assignments").select("employee_id, register_id").in("employee_id", employeeIds),
+      businessIds.length === 0
+        ? Promise.resolve({ data: [], error: null })
+        : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
     ])
-    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? organizationAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error
+    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? organizationAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error
     if (childError) {
       setError(childError.message)
       return
@@ -187,6 +239,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
       channel: asChannel(row.sales_channel),
     }))
     for (const location of locations) location.warehouseId = resolvedWarehouseId(locations, location.id)
+    const openSessions = new Map((sessionResult.data ?? []).map((row) => [row.register_id, row.opened_at]))
     setData({
       organization: { id: organization.id, name: organization.name, ownerId: organization.owner_id },
       ownerName: profileResult.data?.display_name || "Owner",
@@ -211,6 +264,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
         businessId: row.business_id,
         locationId: row.location_id,
         name: row.name,
+        openedAt: openSessions.get(row.id) ?? null,
       })),
       employees: employees.map((row) => ({
         id: row.id,
@@ -242,12 +296,49 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
     void load()
   }, [load])
 
+  const businessKey = data?.businesses.map((business) => business.id).join(",") ?? ""
+  useEffect(() => {
+    if (!businessKey) return
+    const businessIds = businessKey.split(",")
+    let stopped = false
+    const refresh = async () => {
+      const open = await openRegisterSessions(supabase, businessIds)
+      if (stopped || !open) return
+      setData((current) => {
+        if (!current) return current
+        let changed = false
+        const registers = current.registers.map((register) => {
+          const openedAt = open.get(register.id) ?? null
+          if (register.openedAt === openedAt) return register
+          changed = true
+          return { ...register, openedAt }
+        })
+        return changed ? { ...current, registers } : current
+      })
+    }
+    const channel = supabase
+      .channel(`setup-register-sessions-${organizationId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "register_sessions" }, () => {
+        void refresh()
+      })
+      .subscribe()
+    const poll = window.setInterval(() => { void refresh() }, 15000)
+    const onFocus = () => { void refresh() }
+    window.addEventListener("focus", onFocus)
+    return () => {
+      stopped = true
+      window.clearInterval(poll)
+      window.removeEventListener("focus", onFocus)
+      void supabase.removeChannel(channel)
+    }
+  }, [businessKey, organizationId, supabase])
+
   const layout = useMemo(() => {
     if (!data) return null
-    const tree = view === "staff" ? staffTree(data) : organizationTree(data)
+    const tree = organizationTree(data, view === "staff")
     const laid = layoutTree(tree)
     const positions = new Map(laid.nodes.map((node) => [node.id, node.position]))
-    const links = view === "organization" ? stockLinks(data, positions) : []
+    const links = stockLinks(data, positions)
     const children = new Map<string, string[]>()
     for (const node of laid.nodes) {
       if (!node.parentId) continue
@@ -257,6 +348,15 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
     }
     return { laid, links, children }
   }, [data, view])
+
+  if (viewRef.current !== view) {
+    viewRef.current = view
+    setBlend({ from: new Map(poses.current), started: performance.now() })
+  }
+
+  const motion = blend ? easeOut(Math.min(1, Math.max(0, (frameTime - blend.started) / viewMotion))) : 1
+  const heldStaff = blend && view === "organization" && data ? staffRowIndex(data) : null
+  const reveal = blend ? (view === "staff" ? motion : 1 - motion) : view === "staff" ? 1 : 0
 
   const swapTarget = useCallback((id: string, position: Point) => {
     if (!layout) return ""
@@ -316,28 +416,44 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
       }
       return { ghosts, shifted, draggedIds: new Set(draggedIds), targetIds }
     })() : null
-    const nodes: SetupFlowNode[] = layout.laid.nodes.map((node) => ({
+    const placedPose = (id: string, point: Point, height: number) => {
+      const from = blend?.from.get(id)
+      if (!from || motion >= 1) return { point, height }
+      return {
+        point: { x: from.x + (point.x - from.x) * motion, y: from.y + (point.y - from.y) * motion },
+        height: from.h + (height - from.h) * motion,
+      }
+    }
+    const nodes: SetupFlowNode[] = layout.laid.nodes.map((node) => {
+      const at = placedPose(node.id, pointOf(node.id), cardHeight(node))
+      return {
       id: node.id,
       type: "setup",
       className: preview?.targetIds.has(node.id) ? "swap-hidden" : undefined,
-      position: pointOf(node.id),
+      position: at.point,
       width: setupCardWidth,
-      height: cardHeight(node),
+      height: at.height,
+      measured: { width: setupCardWidth, height: at.height },
+      handles: flowHandles(setupCardWidth, at.height),
       data: {
         nodeId: node.id,
         title: node.title,
         subtitle: node.subtitle,
+        detail: node.detail,
+        staffRows: heldStaff?.get(node.id) ?? node.staffRows,
+        reveal,
         status: node.status,
         tone: node.tone,
         disabled: node.disabled,
         reason: node.reason,
         action: node.action,
         compact: node.compact,
+        openedAt: node.openedAt,
         selected: node.id === selectedId,
       },
       style: {
         width: setupCardWidth,
-        height: cardHeight(node),
+        height: at.height,
         background: "transparent",
         border: "none",
         padding: 0,
@@ -346,7 +462,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
         overflow: "visible",
         visibility: "visible",
       },
-    }))
+    }})
     if (preview) {
       for (const node of layout.laid.nodes) {
         const at = preview.ghosts.get(node.id) ?? preview.shifted.get(node.id)
@@ -359,16 +475,21 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
           position: at,
           width: setupCardWidth,
           height: cardHeight(node),
+          measured: { width: setupCardWidth, height: cardHeight(node) },
+          handles: flowHandles(setupCardWidth, cardHeight(node)),
           data: {
             nodeId: node.id,
             title: node.title,
             subtitle: node.subtitle,
+            detail: node.detail,
+            staffRows: node.staffRows,
             status: node.status,
             tone: node.tone,
             disabled: node.disabled,
             reason: node.reason,
             action: node.action,
             compact: node.compact,
+            openedAt: node.openedAt,
             selected: false,
             preview: true,
           },
@@ -429,7 +550,32 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
       }
     })
     return { nodes, edges }
-  }, [layout, placed, selectedId, swapPreview, draggingId])
+  }, [layout, placed, selectedId, swapPreview, draggingId, blend, motion, heldStaff, reveal])
+
+  useEffect(() => {
+    const map = new Map<string, Pose>()
+    for (const node of graph.nodes) {
+      if (node.id.startsWith("preview:")) continue
+      map.set(node.id, { x: node.position.x, y: node.position.y, h: node.height ?? setupCardHeight })
+    }
+    poses.current = map
+  })
+
+  useEffect(() => {
+    if (!blend) return
+    let frame = 0
+    const tick = (time: number) => {
+      const done = time - blend.started >= viewMotion
+      setFrameTime(done ? blend.started + viewMotion : time)
+      if (done) {
+        frame = requestAnimationFrame(() => setBlend(null))
+        return
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [blend])
 
   const shiftGroup = useCallback((id: string, position: Point, passThroughBusinesses: boolean, fromStart: boolean) => {
     if (!layout) return
@@ -553,21 +699,12 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
         <Button variant="outline" render={<Link href="/app" />}>Portfolio</Button>
       </div>
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      <div className="flex items-center justify-between gap-3">
-        <Tabs value={view} onValueChange={(value) => setView(value === "staff" ? "staff" : "organization")}>
-          <TabsList>
-            <TabsTrigger value="organization">Organization</TabsTrigger>
-            <TabsTrigger value="staff">Staff</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-background">
         {data ? (
           <SetupClickContext.Provider value={choose}>
             <SetupMenuContext.Provider value={{ data, onAction: openAction }}>
             <style>{"@keyframes setup-edge-travel { to { stroke-dashoffset: -28; } } .react-flow__node, .react-flow__node * { pointer-events: all; } .react-flow__node { overflow: visible; } .react-flow__edge-path { stroke: var(--foreground); stroke-width: 1.5px; } .react-flow__edge.drag-line .react-flow__edge-path { stroke-dasharray: 8 6; animation: setup-edge-travel 1.8s linear infinite; } .react-flow__node.swap-preview, .react-flow__node.swap-preview * { pointer-events: none; } .react-flow__node.swap-preview { opacity: 0.4; } .react-flow__node.swap-hidden, .react-flow__node.swap-hidden * { pointer-events: none; } .react-flow__node.swap-hidden { opacity: 0; } .react-flow__edge.swap-preview { opacity: 0.4; }"}</style>
             <ReactFlow
-              key={view}
               nodes={graph.nodes}
               edges={graph.edges}
               nodeTypes={setupNodeTypes}
@@ -577,6 +714,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
               elementsSelectable={false}
               onNodesChange={onNodesChange}
               onNodeDragStart={(_event, node) => {
+                setBlend(null)
                 dragStart.current = { x: node.position.x, y: node.position.y }
                 skipClick.current = false
                 setDraggingId(node.id)
@@ -610,6 +748,16 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
               <Background gap={gridSize} offset={-gridSize / 2} color="var(--muted-foreground)" bgColor="transparent" />
               <Controls showInteractive={false} />
             </ReactFlow>
+            <Tabs
+              value={view}
+              onValueChange={(value) => setView(value === "staff" ? "staff" : "organization")}
+              className="absolute top-3 left-1/2 z-10 -translate-x-1/2"
+            >
+              <TabsList>
+                <TabsTrigger value="organization">Organization</TabsTrigger>
+                <TabsTrigger value="staff">Staff</TabsTrigger>
+              </TabsList>
+            </Tabs>
             <Button
               type="button"
               variant="outline"

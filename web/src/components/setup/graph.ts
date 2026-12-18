@@ -1,5 +1,5 @@
 import { isRetailIndustry } from "@/lib/industries"
-import { attachedWarehouse, channelLabel, sells, type FlowItem, type SetupAction, type SetupData } from "@/components/setup/model"
+import { attachedWarehouse, channelLabel, sells, type FlowItem, type FlowStaffRow, type SetupAction, type SetupData } from "@/components/setup/model"
 
 export type Focus = {
   industryId: string | null
@@ -110,24 +110,6 @@ function compact(partial: Omit<FlowItem, "children" | "compact"> & { children?: 
   return item({ ...partial, compact: true })
 }
 
-function staffCard(data: SetupData, locationId: string, extraLocationIds: string[] = []): FlowItem | null {
-  const ids = new Set([locationId, ...extraLocationIds])
-  const people = data.assignments.flatMap((assignment) => {
-    if (!ids.has(assignment.locationId)) return []
-    const employee = data.employees.find((row) => row.id === assignment.employeeId)
-    return employee ? [employee.name] : []
-  })
-  const names = [...new Set(people)]
-  if (names.length === 0) return null
-  return compact({
-    id: `staff-${locationId}`,
-    title: names.join(", "),
-    subtitle: `Staff · ${names.length}`,
-    tone: "staff",
-    action: { type: "assign-staff", storeId: locationId },
-  })
-}
-
 function storeNode(data: SetupData, location: SetupData["locations"][number]): FlowItem {
   const children: FlowItem[] = []
   const warehouse = attachedWarehouse(data.locations, location.id)
@@ -151,11 +133,10 @@ function storeNode(data: SetupData, location: SetupData["locations"][number]): F
         subtitle: "Register",
         tone: "flow",
         action: { type: "register", id: register.id },
+        openedAt: register.openedAt,
       }),
     )
   }
-  const staff = staffCard(data, location.id, warehouse ? [warehouse.id] : [])
-  if (staff) children.push(staff)
   const role = channelLabel(location.channel)
   return item({
     id: `location-${location.id}`,
@@ -169,8 +150,7 @@ function storeNode(data: SetupData, location: SetupData["locations"][number]): F
   })
 }
 
-function standaloneNode(data: SetupData, location: SetupData["locations"][number]): FlowItem {
-  const staff = staffCard(data, location.id)
+function standaloneNode(_data: SetupData, location: SetupData["locations"][number]): FlowItem {
   const role = "Standalone location"
   return item({
     id: `location-${location.id}`,
@@ -180,7 +160,7 @@ function standaloneNode(data: SetupData, location: SetupData["locations"][number
     tone: location.isActive ? "flow" : "muted",
     action: { type: "location", id: location.id },
     stack: true,
-    children: staff ? [staff] : [],
+    children: [],
   })
 }
 
@@ -216,9 +196,56 @@ function industryNode(data: SetupData, industry: SetupData["industries"][number]
   })
 }
 
-export function organizationTree(data: SetupData): FlowItem {
+function staffPerson(data: SetupData, employeeId: string, fallback: string): FlowStaffRow | null {
+  const employee = data.employees.find((row) => row.id === employeeId)
+  if (!employee) return null
+  return { name: employee.name, position: employee.title || fallback }
+}
+
+function assignedRows(data: SetupData, node: FlowItem): FlowStaffRow[] {
+  const action = node.action
+  if (action.type === "organization") {
+    const people = data.organizationAssignments.flatMap((row) => {
+      const person = staffPerson(data, row.employeeId, "Full access")
+      return person ? [person] : []
+    })
+    return [{ name: data.ownerName || "Owner", position: "Owner" }, ...people]
+  }
+  if (action.type === "business") {
+    return data.businessAssignments.flatMap((row) => {
+      if (row.businessId !== action.id) return []
+      const person = staffPerson(data, row.employeeId, "Manager")
+      return person ? [person] : []
+    })
+  }
+  if (action.type === "register") {
+    return data.registerAssignments.flatMap((row) => {
+      if (row.registerId !== action.id) return []
+      const person = staffPerson(data, row.employeeId, "Cashier")
+      return person ? [person] : []
+    })
+  }
+  if (action.type === "location") {
+    const location = data.locations.find((row) => row.id === action.id)
+    if (!location || !sells(location.kind)) return []
+    return data.assignments.flatMap((row) => {
+      if (row.locationId !== action.id) return []
+      const person = staffPerson(data, row.employeeId, "Staff")
+      return person ? [person] : []
+    })
+  }
+  return []
+}
+
+function expandAssignedStaff(data: SetupData, node: FlowItem) {
+  const rows = assignedRows(data, node)
+  if (rows.length > 0) node.staffRows = rows
+  for (const child of node.children) expandAssignedStaff(data, child)
+}
+
+export function organizationTree(data: SetupData, expandStaff = false): FlowItem {
   const industries = [...data.industries].sort((a, b) => Number(isRetailIndustry(b.name)) - Number(isRetailIndustry(a.name)) || a.name.localeCompare(b.name))
-  return item({
+  const root = item({
     id: "organization",
     title: data.organization.name,
     subtitle: "Organization",
@@ -226,6 +253,32 @@ export function organizationTree(data: SetupData): FlowItem {
     action: { type: "organization" },
     children: industries.map((industry) => industryNode(data, industry)),
   })
+  if (expandStaff) expandAssignedStaff(data, root)
+  return root
+}
+
+function workplace(data: SetupData, employeeId: string) {
+  const names = new Map<string, string>()
+  const addLocation = (locationId: string | null) => {
+    if (!locationId) return
+    const location = data.locations.find((row) => row.id === locationId)
+    if (!location) return
+    if (sells(location.kind)) {
+      names.set(location.id, location.name)
+      return
+    }
+    const store = data.locations.find((row) => row.id === location.parentStoreId)
+    if (store) names.set(store.id, store.name)
+  }
+  for (const assignment of data.assignments) {
+    if (assignment.employeeId === employeeId) addLocation(assignment.locationId)
+  }
+  for (const assignment of data.registerAssignments) {
+    if (assignment.employeeId !== employeeId) continue
+    const register = data.registers.find((row) => row.id === assignment.registerId)
+    addLocation(register?.locationId ?? null)
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b)).join(", ")
 }
 
 function staffGroup(data: SetupData, reportsToId: string | null): FlowItem[] {
@@ -236,6 +289,7 @@ function staffGroup(data: SetupData, reportsToId: string | null): FlowItem[] {
         id: `employee-${employee.id}`,
         title: employee.name,
         subtitle: employee.title || "Staff",
+        detail: workplace(data, employee.id) || undefined,
         tone: reportsToId ? "subordinate" : "staff",
         action: { type: "employee", id: employee.id },
         children: staffGroup(data, employee.id),
@@ -258,36 +312,50 @@ export type LaidOut = {
   id: string
   title: string
   subtitle?: string
+  detail?: string
+  staffRows?: FlowStaffRow[]
   status?: FlowItem["status"]
   tone: FlowItem["tone"]
   disabled?: boolean
   reason?: string
   action: SetupAction
   compact?: boolean
+  openedAt?: string | null
   position: { x: number; y: number }
   parentId: string | null
 }
 
 export const setupGrid = 20
 export const setupStep = 40
-export const setupCardWidth = 160
+export const setupCardWidth = 200
 export const setupCardHeight = 80
 export const setupAccessHeight = 120
 export const setupCompactHeight = 40
+/** Space from the card edge to the first line, and from the last line to the card edge. */
+export const setupCardInset = 22
+const registerBody = 16 + 6 + 20 + 8 + 24
 
-export function setupNodeHeight(action: SetupAction, compact?: boolean, subtitle?: string) {
-  if (compact) return setupCompactHeight
-  if (action.type === "organization" || action.type === "business") return setupAccessHeight
-  if (action.type === "location" && subtitle !== "Warehouse" && subtitle !== "Standalone location") return setupAccessHeight
-  return setupCardHeight
+function staffListHeight(count: number) {
+  if (count === 0) return 0
+  return 80 + count * 28 + (count - 1) * 6
 }
 
-const columnWidth = 240
+export function setupNodeHeight(action: SetupAction, compact?: boolean, subtitle?: string, detail?: string, staffCount = 0) {
+  const extra = detail ? 22 : 0
+  let base = setupCardHeight
+  if (compact) base = subtitle === "Register" ? registerBody + setupCardInset * 2 + 2 : setupCompactHeight // +2 keeps the border from eating the inset
+  else if (action.type === "organization" || action.type === "business") base = setupAccessHeight
+  else if (action.type === "location" && subtitle !== "Warehouse" && subtitle !== "Standalone location") base = setupAccessHeight
+  if (staffCount === 0) return base + extra
+  const expanded = compact ? 74 + staffListHeight(staffCount) : 66 + staffListHeight(staffCount)
+  return Math.max(base, expanded) + extra
+}
+
+const columnWidth = 280
 const rowHeight = 160
 const cardWidth = setupCardWidth
 const cardHeight = setupCardHeight
 const compactWidth = setupCardWidth
-const compactHeight = setupCompactHeight
 const stackGap = setupGrid
 
 export function layoutTree(root: FlowItem) {
@@ -301,12 +369,15 @@ export function layoutTree(root: FlowItem) {
       id: node.id,
       title: node.title,
       subtitle: node.subtitle,
+      detail: node.detail,
+      staffRows: node.staffRows,
       status: node.status,
       tone: node.tone,
       disabled: node.disabled,
       reason: node.reason,
       action: node.action,
       compact,
+      openedAt: node.openedAt,
       position: {
         x: Math.round((column * columnWidth + (compact ? (cardWidth - compactWidth) / 2 : 0)) / setupStep) * setupStep + setupGrid / 2,
         y: Math.round(y / setupGrid) * setupGrid + setupGrid / 2,
@@ -332,16 +403,16 @@ export function layoutTree(root: FlowItem) {
       row += 1
       place(node, here, y, parentId)
       let above = node.id
-      let childY = y + setupNodeHeight(node.action, node.compact, node.subtitle) + stackGap
+      let childY = y + setupNodeHeight(node.action, node.compact, node.subtitle, node.detail, node.staffRows?.length ?? 0) + stackGap
       for (const child of node.children) {
         place(child, here, childY, above)
         above = child.id
-        childY += compactHeight + stackGap
+        childY += setupNodeHeight(child.action, child.compact, child.subtitle, child.detail, child.staffRows?.length ?? 0) + stackGap
       }
       return here
     }
     const rows: number[] = []
-    const childY = y + setupNodeHeight(node.action, node.compact, node.subtitle) + rowGap
+    const childY = y + setupNodeHeight(node.action, node.compact, node.subtitle, node.detail, node.staffRows?.length ?? 0) + rowGap
     node.children.forEach((child, index) => {
       if (node.action.type === "industry" && index > 0) row += cardWidth / columnWidth
       rows.push(walk(child, childY, node.id))

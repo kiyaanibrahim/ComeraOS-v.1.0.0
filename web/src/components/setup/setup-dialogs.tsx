@@ -17,6 +17,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
@@ -1033,7 +1034,20 @@ function AssignForm({
   )
 }
 
-const jobTitles = ["Staff", "Cashier", "Manager"]
+const presetTitles = ["Staff", "Cashier", "Manager"]
+
+function collectTitles(employees: Employee[], extra: string[], current: string) {
+  const titles: string[] = []
+  const seen = new Set<string>()
+  for (const title of [...presetTitles, ...extra, ...employees.map((employee) => employee.title), current]) {
+    const trimmed = title.trim()
+    const key = trimmed.toLowerCase()
+    if (!trimmed || seen.has(key)) continue
+    seen.add(key)
+    titles.push(trimmed)
+  }
+  return titles
+}
 
 function EmployeeForm({
   data,
@@ -1057,9 +1071,21 @@ function EmployeeForm({
   const [name, setName] = useState(current?.name ?? "")
   const [email, setEmail] = useState(current?.email ?? "")
   const [phone, setPhone] = useState(current?.phone ?? "")
-  const titles = jobTitles.includes(initialTitle) || initialTitle === "" ? jobTitles : [initialTitle, ...jobTitles]
   const [title, setTitle] = useState(initialTitle || "Staff")
+  const [created, setCreated] = useState<string[]>([])
+  const [creating, setCreating] = useState(false)
+  const [draftTitle, setDraftTitle] = useState("")
   const [manager, setManager] = useState(initialManager ?? "owner")
+  const titles = collectTitles(data.employees, created, title)
+  function addTitle() {
+    const next = draftTitle.trim().replace(/\s+/g, " ")
+    if (!next) return
+    const existing = titles.find((item) => item.toLowerCase() === next.toLowerCase())
+    if (!existing) setCreated((currentTitles) => [...currentTitles, next])
+    setTitle(existing ?? next)
+    setDraftTitle("")
+    setCreating(false)
+  }
   const blocked = current ? descendants(data.employees, current.id) : new Set<string>()
   const managers = data.employees.filter((employee) => !blocked.has(employee.id))
   const items = { owner: data.ownerName || "Owner", ...Object.fromEntries(managers.map((employee) => [employee.id, employee.name])) }
@@ -1076,16 +1102,51 @@ function EmployeeForm({
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-employee-title">Job title</FieldLabel>
-          <Select value={title} items={Object.fromEntries(titles.map((item) => [item, item]))} onValueChange={(value) => setTitle(value ?? "Staff")}>
-            <SelectTrigger id="setup-employee-title" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {titles.map((item) => (
-                <SelectItem key={item} value={item}>{item}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {creating ? (
+            <div className="flex gap-2">
+              <Input
+                id="setup-employee-title"
+                value={draftTitle}
+                autoFocus
+                placeholder="Job title"
+                onValueChange={setDraftTitle}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return
+                  event.preventDefault()
+                  addTitle()
+                }}
+              />
+              <Button type="button" variant="outline" onClick={() => { setDraftTitle(""); setCreating(false) }}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={draftTitle.trim() === ""} onClick={addTitle}>
+                Add
+              </Button>
+            </div>
+          ) : (
+            <Select
+              value={title}
+              items={{ ...Object.fromEntries(titles.map((item) => [item, item])), __create__: "Create job title" }}
+              onValueChange={(value) => {
+                if (value === "__create__") {
+                  setCreating(true)
+                  return
+                }
+                setTitle(value ?? "Staff")
+              }}
+            >
+              <SelectTrigger id="setup-employee-title" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {titles.map((item) => (
+                  <SelectItem key={item} value={item}>{item}</SelectItem>
+                ))}
+                <SelectSeparator />
+                <SelectItem value="__create__">Create job title</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-employee-email">Email</FieldLabel>

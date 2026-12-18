@@ -3,11 +3,17 @@
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronUpIcon, PackageIcon, Undo2Icon, UsersIcon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, MoreHorizontalIcon, PackageIcon, PenLineIcon, SquareIcon, Undo2Icon, UsersIcon } from "lucide-react"
 import { Bar, BarChart, Cell, Line, LineChart, XAxis, YAxis } from "recharts"
 
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import {
   Select,
@@ -274,6 +280,58 @@ function Metric({
   )
 }
 
+function StockCard({ snapshot }: { snapshot: HomeSnapshot }) {
+  const rows = [
+    { label: "Low stock items", value: snapshot.stock.low, href: `${snapshot.base}/inventory`, icon: SquareIcon },
+    { label: "In transit", value: snapshot.stock.inTransit, href: `${snapshot.base}/procurement`, icon: PenLineIcon },
+    { label: "Ready to receive", value: snapshot.stock.ready, href: `${snapshot.base}/procurement`, icon: CheckIcon },
+    { label: "Draft orders", value: snapshot.stock.drafts, href: `${snapshot.base}/procurement/drafts`, icon: ClockIcon },
+  ]
+  const inSync = snapshot.stock.low === 0
+  return (
+    <Card className="gap-0 py-0">
+      <div className="flex items-start justify-between gap-3 px-4 pt-4">
+        <div>
+          <h2 className="text-sm font-medium">Stock & buying</h2>
+          <p className="text-xs text-muted-foreground">At your locations</p>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label="Stock and buying" />}
+          >
+            <MoreHorizontalIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem render={<Link href={`${snapshot.base}/inventory`} />}>Inventory</DropdownMenuItem>
+            <DropdownMenuItem render={<Link href={`${snapshot.base}/procurement`} />}>Shipment tracker</DropdownMenuItem>
+            <DropdownMenuItem render={<Link href={`${snapshot.base}/procurement/drafts`} />}>Draft orders</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <ul className="mt-2">
+        {rows.map((row) => {
+          const Icon = row.icon
+          return (
+            <li key={row.label} className="border-t">
+              <Link href={row.href} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/60">
+                <span className="flex size-7 items-center justify-center rounded-md bg-muted text-foreground">
+                  <Icon className="size-3.5" />
+                </span>
+                <span className="min-w-0 flex-1 text-sm">{row.label}</span>
+                <span className="text-sm tabular-nums text-muted-foreground">{formatCount(row.value)}</span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+      <p className="flex items-center gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
+        <span className={cn("size-1.5 shrink-0 rounded-full", inSync ? "bg-positive" : "bg-foreground")} />
+        {inSync ? "Floor stock and purchases in sync" : "Some items are under the reorder level"}
+      </p>
+    </Card>
+  )
+}
+
 export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
   const router = useRouter()
   const [metric, setMetric] = useState<"revenue" | "count">("revenue")
@@ -427,6 +485,7 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
         </Card>
       </div>
 
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
       <Card className="gap-0 py-0">
         <div className="px-4 pt-4">
           <p className="text-sm font-medium">This month</p>
@@ -465,6 +524,8 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
           />
         </div>
       </Card>
+      <StockCard snapshot={snapshot} />
+      </div>
 
       <Card className="gap-0 py-0">
         <div className="px-4 pt-4 pb-2">

@@ -6,9 +6,10 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowDown, Ellipsis, Plus } from "lucide-react"
 
 import { isRetailIndustry, cafeIndustry } from "@/lib/industries"
-import { sells, type SetupAction, type SetupData } from "@/components/setup/model"
+import { sells, type FlowStaffRow, type SetupAction, type SetupData } from "@/components/setup/model"
 import type { FlowTone } from "@/components/setup/model"
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -18,14 +19,18 @@ export type SetupNodeData = {
   nodeId: string
   title: string
   subtitle?: string
+  detail?: string
+  staffRows?: FlowStaffRow[]
   status?: "active" | "inactive"
   tone: FlowTone
   disabled?: boolean
   reason?: string
   action: SetupAction
   compact?: boolean
+  openedAt?: string | null
   selected: boolean
   preview?: boolean
+  reveal?: number
 }
 
 export type SetupFlowNode = Node<SetupNodeData, "setup">
@@ -39,6 +44,24 @@ export const SetupMenuContext = createContext<{
   data: null,
   onAction: () => {},
 })
+
+const sessionOverdue = 18 * 60 * 60 * 1000
+
+function RegisterTag({ openedAt }: { openedAt: string | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+  const state = !openedAt ? "closed" : now - Date.parse(openedAt) >= sessionOverdue ? "overdue" : "open"
+  const label = state === "open" ? "Open" : state === "overdue" ? "Overdue" : "Closed"
+  const variant = state === "open" ? "positive" : state === "overdue" ? "warning" : "secondary"
+  return (
+    <Badge variant={variant} className="h-4 px-1.5 text-[10px]">
+      {label}
+    </Badge>
+  )
+}
 
 type MenuEntry = {
   label: string
@@ -81,17 +104,9 @@ function attachedWarehouse(data: SetupData, storeId: string) {
   return data.locations.find((row) => row.kind === "warehouse" && row.parentStoreId === storeId) ?? null
 }
 
-function columnHasStaff(data: SetupData, locationId: string, extraLocationIds: string[] = []) {
-  const ids = new Set([locationId, ...extraLocationIds])
-  return data.assignments.some(
-    (assignment) => ids.has(assignment.locationId) && data.employees.some((employee) => employee.id === assignment.employeeId),
-  )
-}
-
 function storeColumnTail(data: SetupData, store: SetupData["locations"][number]) {
   const warehouse = attachedWarehouse(data, store.id)
   const register = registerForStore(data, store.id)
-  if (columnHasStaff(data, store.id, warehouse ? [warehouse.id] : [])) return "staff" as const
   if (store.isActive && register) return "register" as const
   if (store.isActive && warehouse) return "warehouse" as const
   return "store" as const
@@ -152,14 +167,16 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
       if (!store || storeColumnTail(data, store) !== "warehouse") return []
       return [staffEntry(data, store.id)]
     }
-    if (location.kind === "warehouse") {
-      if (columnHasStaff(data, location.id)) return []
-      return [staffEntry(data, location.id)]
-    }
+    if (location.kind === "warehouse") return [staffEntry(data, location.id)]
     if (!sells(location.kind) || storeColumnTail(data, location) !== "store") return []
     return [staffEntry(data, location.id)]
   }
-  if (action.type === "register") return []
+  if (action.type === "register") {
+    const register = data.registers.find((row) => row.id === action.id)
+    const store = data.locations.find((row) => row.id === register?.locationId)
+    if (!store || storeColumnTail(data, store) !== "register") return []
+    return [staffEntry(data, store.id), cashierEntry(data, action.id)]
+  }
   if (action.type === "assign-staff") {
     const register = registerForStore(data, action.storeId)
     return register ? [staffEntry(data, action.storeId), cashierEntry(data, register.id)] : [staffEntry(data, action.storeId)]
@@ -229,6 +246,42 @@ function accessLabel(action: SetupAction) {
   if (action.type === "business") return "Manage managers for this business"
   if (action.type === "location") return "Manage staff for this store"
   return "Manage cashiers assigned to this register"
+}
+
+function editHint(action: SetupAction) {
+  if (action.type === "organization") return "Manage access"
+  if (action.type === "business") return "Edit managers"
+  if (action.type === "location") return "Edit staff"
+  return "Edit cashiers"
+}
+
+function StaffRows({ rows, label, onOpen }: { rows: FlowStaffRow[]; label: string; onOpen: () => void }) {
+  return (
+    <div className="flex w-full flex-col gap-1.5">
+      <span className="mb-1.5 flex h-4 items-center justify-center text-[11px] leading-4 text-muted-foreground">Assigned staff</span>
+      <span className="flex h-4 items-center justify-between px-2 text-[10px] leading-4 text-muted-foreground">
+        <span>Name</span>
+        <span>Position</span>
+      </span>
+      <button
+        type="button"
+        className="nodrag nopan flex w-full flex-col gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={label}
+        onClick={(event) => {
+          event.stopPropagation()
+          onOpen()
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {rows.map((row, index) => (
+          <span key={`${row.name}-${index}`} className="flex h-7 w-full items-center justify-between gap-2 rounded-md bg-muted px-2">
+            <span className="truncate text-left text-xs leading-4 font-medium">{row.name}</span>
+            <span className="shrink-0 text-[11px] leading-4 text-muted-foreground">{row.position}</span>
+          </span>
+        ))}
+      </button>
+    </div>
+  )
 }
 
 function StaffAvatars({ names, label, onOpen }: { names: string[]; label: string; onOpen: () => void }) {
@@ -423,6 +476,7 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
   const menu = useContext(SetupMenuContext)
   const entries = menuFor(data, menu.data)
   const [hover, setHover] = useState(false)
+  const [section, setSection] = useState<"card" | "staff" | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const showPlus = !data.preview && entries.length > 0 && (hover || menuOpen)
   const people = accessPeople(menu.data, data.action)
@@ -437,49 +491,112 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
     if (data.action.type === "register") menu.onAction({ type: "assign-cashier", registerId: data.action.id })
     if (data.action.type === "location") menu.onAction({ type: "assign-staff", storeId: data.action.id })
   }
+  const split = Boolean(data.staffRows?.length)
+  const reveal = split ? (data.reveal ?? 1) : 0
+  const cardHot = !data.preview && section !== "staff" && (hover || menuOpen)
+  const staffHot = !data.preview && section === "staff"
+  const identity = data.compact && data.subtitle === "Register" ? (
+    <>
+      <RegisterTag openedAt={data.openedAt ?? null} />
+      <span className="flex h-5 w-full items-center justify-center text-sm leading-5 font-medium text-foreground">Register</span>
+    </>
+  ) : data.compact && data.title === "Warehouse" ? (
+    <span className="flex h-5 w-full items-center justify-center truncate text-center text-sm leading-5 font-medium text-foreground">{data.subtitle}</span>
+  ) : (
+    <>
+      <span className="flex h-4 max-w-full items-center justify-center gap-1 truncate text-[11px] leading-4 text-muted-foreground">
+        {data.subtitle}
+        {data.status ? (
+          <span
+            className={cn("size-1 shrink-0 rounded-full", data.status === "active" ? "bg-positive" : "bg-destructive")}
+            aria-label={data.status === "active" ? "Active" : "Inactive"}
+          />
+        ) : null}
+      </span>
+      <span className="flex h-5 w-full items-center justify-center truncate text-sm leading-5 font-medium">{data.title}</span>
+      {data.detail ? (
+        <span className="flex h-4 max-w-full items-center justify-center truncate text-[11px] leading-4 text-muted-foreground">{data.detail}</span>
+      ) : null}
+    </>
+  )
 
   return (
     <div
       className="relative h-full w-full"
       onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+      onMouseLeave={() => {
+        setHover(false)
+        setSection(null)
+      }}
     >
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => onClick(data)}
-        onKeyDown={(event) => {
+        role={reveal === 0 ? "button" : undefined}
+        tabIndex={reveal === 0 ? 0 : undefined}
+        onClick={reveal === 0 ? () => onClick(data) : undefined}
+        onKeyDown={reveal === 0 ? (event) => {
           if (event.key === "Enter" || event.key === " ") onClick(data)
-        }}
+        } : undefined}
         className={cn(
-          "pointer-events-auto relative flex h-full w-full flex-col items-center justify-center rounded-lg border border-border bg-card text-center text-foreground shadow-sm",
-          data.compact ? "gap-1 px-3 py-1.5" : "px-3 py-2",
-          data.preview ? "border-border bg-muted text-muted-foreground" : (hover || menuOpen) && "bg-muted",
+          "pointer-events-auto relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-border bg-card text-center text-foreground shadow-sm",
+          data.preview ? "border-border bg-muted text-muted-foreground" : cardHot && "bg-muted",
         )}
       >
         <Handles />
-        {data.compact && data.subtitle === "Register" ? (
-          <span className="flex h-5 w-full items-center justify-between gap-2">
-            <span className="truncate text-sm leading-5 text-muted-foreground">Register</span>
-            {people ? <StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} /> : null}
-          </span>
-        ) : data.compact && data.title === "Warehouse" ? (
-          <span className="flex h-5 w-full items-center justify-center truncate text-center text-sm leading-5 text-muted-foreground">{data.subtitle}</span>
-        ) : (
-          <span className="flex w-full flex-col items-center gap-1.5">
-            <span className="flex h-4 max-w-full items-center justify-center gap-1 truncate text-[11px] leading-4 text-muted-foreground">
-              {data.subtitle}
-              {data.status ? (
-                <span
-                  className={cn("size-1 shrink-0 rounded-full", data.status === "active" ? "bg-positive" : "bg-destructive")}
-                  aria-label={data.status === "active" ? "Active" : "Inactive"}
-                />
-              ) : null}
-            </span>
-            <span className="flex h-5 w-full items-center justify-center truncate text-sm leading-5 font-medium">{data.title}</span>
-            {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} /></span> : null}
-          </span>
-        )}
+        {reveal < 1 ? (
+          <div
+            className={cn(
+              "flex h-full w-full flex-col",
+              data.compact ? "items-center justify-center gap-1 px-3 py-1.5" : "items-center justify-center px-3 py-2",
+              reveal > 0 && "pointer-events-none absolute inset-0",
+            )}
+            style={{ opacity: 1 - reveal }}
+          >
+            {data.compact && data.title === "Warehouse" ? (
+              identity
+            ) : (
+              <span className="flex w-full flex-col items-center gap-1.5">
+                {identity}
+                {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} /></span> : null}
+              </span>
+            )}
+          </div>
+        ) : null}
+        {reveal > 0 && data.staffRows?.length ? (
+          <div className={cn("flex h-full w-full flex-col items-stretch justify-start", reveal < 1 && "pointer-events-none absolute inset-0")} style={{ opacity: reveal }}>
+            <div
+              role="button"
+              tabIndex={0}
+              onMouseEnter={() => setSection("card")}
+              onClick={() => onClick(data)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") onClick(data)
+              }}
+              className="flex w-full flex-col items-center gap-1.5 rounded-t-lg px-3 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {identity}
+            </div>
+            <div
+              onMouseEnter={() => setSection("staff")}
+              onClick={(event) => {
+                event.stopPropagation()
+                openAccess()
+              }}
+              className="nodrag nopan relative mx-2 mb-3 cursor-pointer overflow-hidden rounded-lg border border-border bg-card"
+            >
+              <div className="px-2 py-2">
+                <StaffRows rows={data.staffRows} label={accessLabel(data.action)} onOpen={openAccess} />
+              </div>
+              <span
+                className={cn(
+                  "pointer-events-none absolute inset-0 flex items-center justify-center bg-muted text-sm font-medium tracking-tight text-foreground transition-opacity duration-150 ease-out",
+                  staffHot ? "opacity-100" : "opacity-0",
+                )}
+              >
+                {editHint(data.action)}
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
       {businessSlug ? <BusinessMenu slug={businessSlug} /> : null}
       {entries.length > 0 ? (

@@ -4,6 +4,7 @@ import Link from "next/link"
 import { HomeDesk } from "@/components/analytics/home-desk"
 import { Button } from "@/components/ui/button"
 import {
+  countStock,
   dayLabel,
   firstName,
   greetingFor,
@@ -80,6 +81,7 @@ function emptySnapshot(input: {
   weekdayName: string
   todayLabel: string
   nowHour: number
+  stock: HomeSnapshot["stock"]
 }): HomeSnapshot {
   const days = Array.from({ length: 30 }, () => "")
   return {
@@ -126,6 +128,7 @@ function emptySnapshot(input: {
       voidsPrior: 0,
     },
     top: [],
+    stock: input.stock,
   }
 }
 
@@ -148,13 +151,13 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
   const days = Array.from({ length: 30 }, (_, index) => shiftDay(today, index - 29))
   const dayIndex = new Map(days.map((day, index) => [day, index]))
   const since = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
-  const [profile, places, orders, returns, credit] = await Promise.all([
+  const [profile, places, orders, returns, credit, tracked, balances, shipments] = await Promise.all([
     user.data.user
       ? supabase.from("profiles").select("display_name").eq("id", user.data.user.id).maybeSingle()
       : Promise.resolve(null),
     supabase
       .from("locations")
-      .select("id, name")
+      .select("id, name, stock_warehouse_id")
       .eq("business_id", row.id)
       .eq("kind", "store")
       .eq("is_active", true)
@@ -187,9 +190,42 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
         .gte("created_at", since)
         .range(from, to),
     ),
+    pages<{ id: string; reorder_level: number; track_inventory: boolean; product_type: string; status: string }>((from, to) =>
+      supabase
+        .from("products")
+        .select("id, reorder_level, track_inventory, product_type, status")
+        .eq("business_id", row.id)
+        .eq("track_inventory", true)
+        .range(from, to),
+    ),
+    pages<{ product_id: string; location_id: string; quantity: number }>((from, to) =>
+      supabase
+        .from("inventory_balances")
+        .select("product_id, location_id, quantity")
+        .eq("business_id", row.id)
+        .range(from, to),
+    ),
+    pages<{ status: string; stage: string; location_id: string | null; direction: string }>((from, to) =>
+      supabase
+        .from("shipments")
+        .select("status, stage, location_id, direction")
+        .eq("business_id", row.id)
+        .eq("direction", "inbound")
+        .range(from, to),
+    ),
   ])
   const placeRows = places.data ?? []
   const selected = locationId && placeRows.some((place) => place.id === locationId) ? locationId : null
+  const selectedPlace = selected ? placeRows.find((place) => place.id === selected) : null
+  const stockPlaces = selected
+    ? [selected, selectedPlace?.stock_warehouse_id].filter((id): id is string => Boolean(id))
+    : null
+  const stock = countStock({
+    products: tracked,
+    balances,
+    shipments,
+    locationIds: stockPlaces,
+  })
   const greeting = greetingFor(now.hour, firstName(profile?.data?.display_name ?? "", user.data.user?.email ?? ""))
   let dateLine = today
   let monthLabel = monthStart
@@ -215,6 +251,7 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
     weekdayName: now.weekday,
     todayLabel: dayLabel(today),
     nowHour: now.hour,
+    stock,
   }
 
   const sales = selected ? orders.filter((order) => order.location_id === selected) : orders
@@ -386,6 +423,7 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
       voidsPrior: priorVoids,
     },
     top,
+    stock,
   }
 }
 

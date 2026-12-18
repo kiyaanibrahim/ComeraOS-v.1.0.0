@@ -44,6 +44,54 @@ export type HomeSnapshot = {
     voidsPrior: number
   }
   top: { name: string; revenue: number; sold: number; trend: number[] }[]
+  stock: {
+    low: number
+    inTransit: number
+    ready: number
+    drafts: number
+  }
+}
+
+const readyStages = new Set(["arrived", "customs", "cleared", "received"])
+
+export function countStock(input: {
+  products: { id: string; reorder_level: number; track_inventory: boolean; product_type: string; status: string }[]
+  balances: { product_id: string; location_id: string; quantity: number }[]
+  shipments: { status: string; stage: string; location_id: string | null; direction: string }[]
+  locationIds: string[] | null
+}) {
+  const places = input.locationIds ? new Set(input.locationIds) : null
+  const onHand = new Map<string, number>()
+  for (const balance of input.balances) {
+    if (places && !places.has(balance.location_id)) continue
+    onHand.set(balance.product_id, (onHand.get(balance.product_id) ?? 0) + Number(balance.quantity))
+  }
+  let low = 0
+  for (const product of input.products) {
+    if (!product.track_inventory || product.status !== "active") continue
+    if (product.product_type !== "standard" && product.product_type !== "variant") continue
+    const reorder = Number(product.reorder_level)
+    if (reorder <= 0) continue
+    if ((onHand.get(product.id) ?? 0) <= reorder) low += 1
+  }
+  let inTransit = 0
+  let ready = 0
+  let drafts = 0
+  for (const shipment of input.shipments) {
+    if (shipment.direction !== "inbound") continue
+    if (shipment.status === "cancelled" || shipment.status === "delivered") continue
+    if (places && (!shipment.location_id || !places.has(shipment.location_id))) continue
+    if (shipment.stage === "draft_order") {
+      drafts += 1
+      continue
+    }
+    if (readyStages.has(shipment.stage)) {
+      ready += 1
+      continue
+    }
+    if (shipment.status === "in_transit") inTransit += 1
+  }
+  return { low, inTransit, ready, drafts }
 }
 
 export function zonedParts(value: string | number, timeZone: string) {

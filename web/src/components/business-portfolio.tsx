@@ -1047,7 +1047,7 @@ export function BusinessPortfolio() {
 
   return (
     <>
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10">
+      <div className="flex w-full flex-col gap-10">
       {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
       <PortfolioSummary
         ready={ready}

@@ -592,9 +592,9 @@ export type Database = {
           business_id: string
           credit_enabled: boolean
           default_credit_limit: number
-          max_credit_limit: number
           invoice_prefix: string
           legal_name: string | null
+          max_credit_limit: number
           order_prefix: string
           sell_below_zero: boolean
           tax_id: string | null
@@ -610,9 +610,9 @@ export type Database = {
           business_id: string
           credit_enabled?: boolean
           default_credit_limit?: number
-          max_credit_limit?: number
           invoice_prefix?: string
           legal_name?: string | null
+          max_credit_limit?: number
           order_prefix?: string
           sell_below_zero?: boolean
           tax_id?: string | null
@@ -627,9 +627,9 @@ export type Database = {
           business_id?: string
           credit_enabled?: boolean
           default_credit_limit?: number
-          max_credit_limit?: number
           invoice_prefix?: string
           legal_name?: string | null
+          max_credit_limit?: number
           order_prefix?: string
           sell_below_zero?: boolean
           tax_id?: string | null
@@ -2453,6 +2453,8 @@ export type Database = {
           phone: string | null
           reports_to_id: string | null
           updated_at: string
+          user_id: string | null
+          username: string | null
         }
         ComputedFields: never
         Insert: {
@@ -2465,6 +2467,8 @@ export type Database = {
           phone?: string | null
           reports_to_id?: string | null
           updated_at?: string
+          user_id?: string | null
+          username?: string | null
         }
         Update: {
           created_at?: string
@@ -2476,6 +2480,8 @@ export type Database = {
           phone?: string | null
           reports_to_id?: string | null
           updated_at?: string
+          user_id?: string | null
+          username?: string | null
         }
         Relationships: [
           {
@@ -2898,6 +2904,51 @@ export type Database = {
         }
         Relationships: []
       }
+      print_templates: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          is_default: boolean
+          kind: string
+          name: string
+          options: NonNullable<Json>
+          paper: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          is_default?: boolean
+          kind: string
+          name: string
+          options?: NonNullable<Json>
+          paper: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          is_default?: boolean
+          kind?: string
+          name?: string
+          options?: NonNullable<Json>
+          paper?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "print_templates_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       procurement_requests: {
         Row: {
           business_id: string
@@ -2947,51 +2998,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "suppliers"
             referencedColumns: ["id", "business_id"]
-          },
-        ]
-      }
-      print_templates: {
-        Row: {
-          business_id: string
-          created_at: string
-          id: string
-          is_default: boolean
-          kind: string
-          name: string
-          options: Json
-          paper: string
-          updated_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          business_id: string
-          created_at?: string
-          id?: string
-          is_default?: boolean
-          kind: string
-          name: string
-          options?: Json
-          paper: string
-          updated_at?: string
-        }
-        Update: {
-          business_id?: string
-          created_at?: string
-          id?: string
-          is_default?: boolean
-          kind?: string
-          name?: string
-          options?: Json
-          paper?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "print_templates_business_id_fkey"
-            columns: ["business_id"]
-            isOneToOne: false
-            referencedRelation: "businesses"
-            referencedColumns: ["id"]
           },
         ]
       }
@@ -4783,6 +4789,10 @@ export type Database = {
         }
         Returns: string
       }
+      can_manage_staff_credentials: {
+        Args: { p_employee_id: string }
+        Returns: boolean
+      }
       close_register_session: {
         Args: {
           p_business_id: string
@@ -4960,6 +4970,10 @@ export type Database = {
         Returns: undefined
       }
       duplicate_shipment: { Args: { p_shipment_id: string }; Returns: string }
+      ensure_staff_membership: {
+        Args: { p_business_id: string; p_employee_id: string }
+        Returns: undefined
+      }
       force_close_register_session: {
         Args: { p_business_id: string; p_session_id: string }
         Returns: Json
@@ -4975,6 +4989,16 @@ export type Database = {
           p_register_id: string
         }
         Returns: Json
+      }
+      manageable_staff: {
+        Args: { p_organization_id: string }
+        Returns: {
+          display_name: string
+          id: string
+          job_title: string
+          user_id: string
+          username: string
+        }[]
       }
       match_bank_statement_line: {
         Args: {
@@ -5121,6 +5145,10 @@ export type Database = {
       }
       set_shipment_status: {
         Args: { p_note?: string; p_shipment_id: string; p_status: string }
+        Returns: undefined
+      }
+      sync_organization_directory: {
+        Args: { p_organization_id: string }
         Returns: undefined
       }
       take_pos_hold: {

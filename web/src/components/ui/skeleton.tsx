@@ -186,7 +186,9 @@ function ShellSkeleton() {
             <Skeleton className="ml-auto size-8 rounded-full" />
           </div>
           <div className="min-h-0 flex-1 overflow-hidden p-4 sm:p-6">
-            <PageSkeletonFrame />
+            <div className="mx-auto h-full w-full max-w-6xl">
+              <PageSkeletonFrame />
+            </div>
           </div>
         </div>
       </div>

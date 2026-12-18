@@ -307,7 +307,7 @@ export function PrintTemplatesDesk({ businessKey }: { businessKey: string }) {
         name,
         paper: selected.paper,
         is_default: selected.kind === "thermal",
-        options: (selected.kind === "thermal" ? selected.options : {}) as Json,
+        options: (selected.kind === "thermal" ? selected.options : {}) as NonNullable<Json>,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "business_id,kind" },
