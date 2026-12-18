@@ -1,18 +1,21 @@
 import { Suspense } from "react"
 import Link from "next/link"
 
-import { RankedBarCard, SeriesAreaCard, StatCard } from "@/components/analytics/stat-card"
+import { HomeDesk } from "@/components/analytics/home-desk"
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  dayLabel,
+  firstName,
+  greetingFor,
+  runningTotals,
+  shiftDay,
+  sumThrough,
+  zonedParts,
+  type HomeSnapshot,
+} from "@/lib/home-analytics"
 import { loadVisibleBusiness } from "@/lib/load-business"
-import { percentChange } from "@/lib/stat-series"
 import { createClient } from "@/lib/supabase/server"
+import { DashboardSkeleton } from "@/components/ui/skeleton"
 
 export default function HomePage({
   params,
@@ -22,7 +25,7 @@ export default function HomePage({
   searchParams: Promise<{ location?: string }>
 }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<DashboardSkeleton />}>
       <HomeContent params={params} searchParams={searchParams} />
     </Suspense>
   )
@@ -32,7 +35,7 @@ function BusinessMissing() {
   return (
     <div className="flex flex-col gap-3">
       <h1 className="font-heading text-xl font-medium tracking-tight">Business not found</h1>
-      <p className="text-sm text-muted-foreground">This business isn't available on your account.</p>
+      <p className="text-sm text-muted-foreground">This business is not available on your account.</p>
       <Button nativeButton={false} render={<Link href="/app" />} className="w-fit">
         Back to portfolio
       </Button>
@@ -40,166 +43,349 @@ function BusinessMissing() {
   )
 }
 
-function zonedDay(value: string | number, timeZone: string) {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date(value))
-  } catch {
-    return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value))
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type OrderRow = {
+  id: string
+  total: number
+  created_at: string
+  location_id: string | null
+  customer_id: string | null
+  status: string
+}
+
+async function pages<T>(
+  load: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+) {
+  const size = 1000
+  const rows: T[] = []
+  for (let from = 0; from < 8000; from += size) {
+    const result = await load(from, from + size - 1)
+    if (result.error) break
+    const batch = result.data ?? []
+    rows.push(...batch)
+    if (batch.length < size) break
+  }
+  return rows
+}
+
+function emptySnapshot(input: {
+  greeting: string
+  dateLine: string
+  currency: string
+  base: string
+  places: { id: string; name: string }[]
+  selectedLocation: string | null
+  monthLabel: string
+  weekdayName: string
+  todayLabel: string
+  nowHour: number
+}): HomeSnapshot {
+  const days = Array.from({ length: 30 }, () => "")
+  return {
+    greeting: input.greeting,
+    dateLine: input.dateLine,
+    currency: input.currency,
+    base: input.base,
+    analyticsHref: `${input.base}/analytics`,
+    places: input.places,
+    selectedLocation: input.selectedLocation,
+    net: {
+      days,
+      labels: days,
+      revenue: days.map(() => 0),
+      counts: days.map(() => 0),
+      totalRevenue: 0,
+      totalCount: 0,
+      todayRevenue: 0,
+      todayCount: 0,
+      todayLabel: input.todayLabel,
+    },
+    today: {
+      soFar: 0,
+      yesterdayNow: 0,
+      weekdayNow: 0,
+      yesterdayFull: 0,
+      credit: 0,
+      bills: 0,
+      nowHour: input.nowHour,
+      weekdayName: input.weekdayName,
+      todayRunning: Array.from({ length: 24 }, () => 0),
+      yesterdayRunning: Array.from({ length: 24 }, () => 0),
+      weekdayRunning: Array.from({ length: 24 }, () => 0),
+    },
+    month: {
+      label: input.monthLabel,
+      customers: 0,
+      customersPrior: 0,
+      units: 0,
+      unitsPrior: 0,
+      refunds: 0,
+      refundsPrior: 0,
+      voids: 0,
+      voidsPrior: 0,
+    },
+    top: [],
   }
 }
 
-function shiftDay(day: string, amount: number) {
-  const date = new Date(`${day}T12:00:00Z`)
-  date.setUTCDate(date.getUTCDate() + amount)
-  return date.toISOString().slice(0, 10)
-}
-
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-async function salesHome(slug: string, locationId: string | null) {
+async function loadSnapshot(slug: string, locationId: string | null): Promise<HomeSnapshot | null> {
   const supabase = await createClient()
-  const lookup = await supabase.from("businesses").select("id, currency, timezone").eq("slug", slug).maybeSingle()
+  const [lookup, user] = await Promise.all([
+    supabase.from("businesses").select("id, currency, timezone").eq("slug", slug).maybeSingle(),
+    supabase.auth.getUser(),
+  ])
   const row = lookup.data
   if (!row) return null
   const zone = row.timezone || "UTC"
-  const today = zonedDay(Date.now(), zone)
+  const now = zonedParts(Date.now(), zone)
+  const today = now.day
   const yesterday = shiftDay(today, -1)
+  const lastWeekday = shiftDay(today, -7)
   const monthStart = `${today.slice(0, 8)}01`
-  const since = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
-  const days = Array.from({ length: 14 }, (_, index) => shiftDay(today, index - 13))
-
-  const places = await supabase
-    .from("locations")
-    .select("id, name")
-    .eq("business_id", row.id)
-    .eq("kind", "store")
-    .eq("is_active", true)
-    .order("name")
-
-  let ordersQuery = supabase
-    .from("orders")
-    .select("id, total, created_at, location_id, customer_id")
-    .eq("business_id", row.id)
-    .eq("status", "completed")
-    .gte("created_at", since)
-    .limit(2000)
-  if (locationId && places.data?.some((place) => place.id === locationId)) {
-    ordersQuery = ordersQuery.eq("location_id", locationId)
-  }
-  const orders = await ordersQuery
-  const rows = orders.data ?? []
-  const dayOf = (createdAt: string) => zonedDay(createdAt, zone)
-  const sumOn = (day: string) => rows.filter((order) => dayOf(order.created_at) === day).reduce((sum, order) => sum + Number(order.total), 0)
-  const todaySales = sumOn(today)
-  const yesterdaySales = sumOn(yesterday)
-  const bills = rows.filter((order) => dayOf(order.created_at) === today).length
-  const yesterdayBills = rows.filter((order) => dayOf(order.created_at) === yesterday).length
-  const monthOrders = rows.filter((order) => dayOf(order.created_at) >= monthStart)
-  const monthSales = monthOrders.reduce((sum, order) => sum + Number(order.total), 0)
   const priorMonthEnd = shiftDay(monthStart, -1)
   const priorMonthStart = `${priorMonthEnd.slice(0, 8)}01`
-  const priorMonthSales = rows
-    .filter((order) => {
-      const day = dayOf(order.created_at)
-      return day >= priorMonthStart && day <= priorMonthEnd
-    })
-    .reduce((sum, order) => sum + Number(order.total), 0)
-  const customers = new Set(monthOrders.map((order) => order.customer_id).filter(Boolean)).size
-  const priorMonthCustomers = new Set(
-    rows
-      .filter((order) => {
-        const day = dayOf(order.created_at)
-        return day >= priorMonthStart && day <= priorMonthEnd
-      })
-      .map((order) => order.customer_id)
-      .filter(Boolean),
-  ).size
-  const series = days.map((day) => ({ day, total: sumOn(day) }))
-  const billSeries = days.map((day) => rows.filter((order) => dayOf(order.created_at) === day).length)
-  const customerSeries = days.map((day) => {
-    return new Set(
-      rows.filter((order) => dayOf(order.created_at) === day).map((order) => order.customer_id).filter(Boolean),
-    ).size
-  })
-  const chartPoints = series.map((item) => ({
-    label: new Date(`${item.day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-    value: item.total,
-  }))
-
-  const recentIds = rows.filter((order) => dayOf(order.created_at) >= days[0]).map((order) => order.id).slice(0, 200)
-  const lines = recentIds.length
-    ? await supabase
-        .from("order_lines")
-        .select("description, quantity, line_total, unit_cost, product_id")
+  const days = Array.from({ length: 30 }, (_, index) => shiftDay(today, index - 29))
+  const dayIndex = new Map(days.map((day, index) => [day, index]))
+  const since = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
+  const [profile, places, orders, returns, credit] = await Promise.all([
+    user.data.user
+      ? supabase.from("profiles").select("display_name").eq("id", user.data.user.id).maybeSingle()
+      : Promise.resolve(null),
+    supabase
+      .from("locations")
+      .select("id, name")
+      .eq("business_id", row.id)
+      .eq("kind", "store")
+      .eq("is_active", true)
+      .order("name"),
+    pages<OrderRow>((from, to) =>
+      supabase
+        .from("orders")
+        .select("id, total, created_at, location_id, customer_id, status")
         .eq("business_id", row.id)
-        .in("order_id", recentIds)
+        .in("status", ["completed", "void"])
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .range(from, to),
+    ),
+    pages<{ amount: number; created_at: string; order_id: string }>((from, to) =>
+      supabase
+        .from("sale_returns")
+        .select("amount, created_at, order_id")
+        .eq("business_id", row.id)
+        .gte("created_at", since)
+        .range(from, to),
+    ),
+    pages<{ amount: number; created_at: string; order_id: string | null }>((from, to) =>
+      supabase
+        .from("payments")
+        .select("amount, created_at, order_id")
+        .eq("business_id", row.id)
+        .eq("method", "on_account")
+        .eq("status", "succeeded")
+        .gte("created_at", since)
+        .range(from, to),
+    ),
+  ])
+  const placeRows = places.data ?? []
+  const selected = locationId && placeRows.some((place) => place.id === locationId) ? locationId : null
+  const greeting = greetingFor(now.hour, firstName(profile?.data?.display_name ?? "", user.data.user?.email ?? ""))
+  let dateLine = today
+  let monthLabel = monthStart
+  try {
+    dateLine = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }).format(new Date())
+    monthLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "long", year: "numeric" }).format(new Date())
+  } catch {
+    dateLine = today
+  }
+  const base = {
+    greeting,
+    dateLine,
+    currency: row.currency || "USD",
+    base: `/app/${slug}`,
+    places: placeRows,
+    selectedLocation: selected,
+    monthLabel,
+    weekdayName: now.weekday,
+    todayLabel: dayLabel(today),
+    nowHour: now.hour,
+  }
+
+  const sales = selected ? orders.filter((order) => order.location_id === selected) : orders
+  if (sales.length === 0) return emptySnapshot(base)
+
+  const scoped = new Set(sales.map((order) => order.id))
+
+  const gross = new Map(days.map((day) => [day, 0]))
+  const counts = new Map(days.map((day) => [day, 0]))
+  const refundByDay = new Map(days.map((day) => [day, 0]))
+  const hours = (day: string) => {
+    const buckets = Array.from({ length: 24 }, () => 0)
+    for (const order of sales) {
+      if (order.status !== "completed") continue
+      const when = zonedParts(order.created_at, zone)
+      if (when.day !== day) continue
+      buckets[when.hour] += Number(order.total)
+    }
+    return buckets
+  }
+  const todayHours = hours(today)
+  const yesterdayHours = hours(yesterday)
+  const weekdayHours = hours(lastWeekday)
+
+  const monthCustomers = new Set<string>()
+  const priorCustomers = new Set<string>()
+  let monthVoids = 0
+  let priorVoids = 0
+  let monthRefunds = 0
+  let priorRefunds = 0
+  const completedIds: string[] = []
+
+  for (const order of sales) {
+    const when = zonedParts(order.created_at, zone)
+    if (order.status === "void") {
+      if (when.day >= monthStart) monthVoids += 1
+      else if (when.day >= priorMonthStart && when.day <= priorMonthEnd) priorVoids += 1
+      continue
+    }
+    completedIds.push(order.id)
+    const total = Number(order.total)
+    if (gross.has(when.day)) {
+      gross.set(when.day, (gross.get(when.day) ?? 0) + total)
+      counts.set(when.day, (counts.get(when.day) ?? 0) + 1)
+    }
+    if (when.day >= monthStart && order.customer_id) monthCustomers.add(order.customer_id)
+    if (when.day >= priorMonthStart && when.day <= priorMonthEnd && order.customer_id) priorCustomers.add(order.customer_id)
+  }
+
+  for (const entry of returns) {
+    if (selected && !scoped.has(entry.order_id)) continue
+    const when = zonedParts(entry.created_at, zone)
+    if (refundByDay.has(when.day)) refundByDay.set(when.day, (refundByDay.get(when.day) ?? 0) + Number(entry.amount))
+    if (when.day >= monthStart) monthRefunds += 1
+    else if (when.day >= priorMonthStart && when.day <= priorMonthEnd) priorRefunds += 1
+  }
+
+  let creditSales = 0
+  for (const payment of credit) {
+    if (selected && (!payment.order_id || !scoped.has(payment.order_id))) continue
+    const when = zonedParts(payment.created_at, zone)
+    if (when.day === today) creditSales += Number(payment.amount)
+  }
+
+  const revenue = days.map((day) => (gross.get(day) ?? 0) - (refundByDay.get(day) ?? 0))
+  const billCounts = days.map((day) => counts.get(day) ?? 0)
+
+  const lines = []
+  for (let index = 0; index < completedIds.length; index += 150) {
+    const chunk = completedIds.slice(index, index + 150)
+    const batch = await pages<{
+      order_id: string
+      description: string
+      quantity: number
+      line_total: number
+      product_id: string | null
+    }>((from, to) =>
+      supabase
+        .from("order_lines")
+        .select("order_id, description, quantity, line_total, product_id")
+        .eq("business_id", row.id)
+        .in("order_id", chunk)
+        .range(from, to),
+    )
+    lines.push(...batch)
+  }
+
+  const productIds = [...new Set(lines.map((line) => line.product_id).filter(Boolean) as string[])]
+  const catalog = productIds.length
+    ? await supabase.from("products").select("id, name, parent_id").eq("business_id", row.id).in("id", productIds)
     : { data: [] }
-  const catalog =
-    (lines.data?.length ?? 0) > 0
-      ? await supabase
-          .from("products")
-          .select("id, name, parent_id")
-          .eq("business_id", row.id)
-          .in(
-            "id",
-            [...new Set((lines.data ?? []).map((line) => line.product_id).filter(Boolean) as string[])],
-          )
-      : { data: [] }
   const catalogById = new Map((catalog.data ?? []).map((product) => [product.id, product]))
   const parentIds = [...new Set((catalog.data ?? []).map((product) => product.parent_id).filter(Boolean) as string[])]
   const parents = parentIds.length
     ? await supabase.from("products").select("id, name").eq("business_id", row.id).in("id", parentIds)
     : { data: [] }
   const parentName = new Map((parents.data ?? []).map((product) => [product.id, product.name]))
-  const products = new Map<string, { quantity: number; total: number }>()
-  for (const line of lines.data ?? []) {
+  const orderDay = new Map(sales.map((order) => [order.id, zonedParts(order.created_at, zone).day]))
+
+  let monthUnits = 0
+  let priorUnits = 0
+  const products = new Map<string, { revenue: number; sold: number; trend: number[] }>()
+  for (const line of lines) {
+    const day = orderDay.get(line.order_id)
+    if (!day) continue
+    const quantity = Number(line.quantity)
+    const lineTotal = Number(line.line_total)
+    if (day >= monthStart) monthUnits += quantity
+    else if (day >= priorMonthStart && day <= priorMonthEnd) priorUnits += quantity
+    const slot = dayIndex.get(day)
+    if (slot == null) continue
     const product = line.product_id ? catalogById.get(line.product_id) : null
     const name = product?.parent_id
       ? parentName.get(product.parent_id) || product.name
       : product?.name || line.description || "Product"
-    const current = products.get(name) ?? { quantity: 0, total: 0 }
-    current.quantity += Number(line.quantity)
-    current.total += Number(line.line_total)
+    const current = products.get(name) ?? { revenue: 0, sold: 0, trend: days.map(() => 0) }
+    current.revenue += lineTotal
+    current.sold += quantity
+    current.trend[slot] += lineTotal
     products.set(name, current)
   }
+
   const top = [...products.entries()]
-    .sort((a, b) => b[1].total - a[1].total)
-    .slice(0, 5)
+    .sort((a, b) => b[1].revenue - a[1].revenue)
+    .slice(0, 8)
     .map(([name, figures]) => ({ name, ...figures }))
 
-  const money = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: row.currency || "USD",
-    maximumFractionDigits: 0,
-  })
-  const change = percentChange(todaySales, yesterdaySales)
-
   return {
-    places: places.data ?? [],
-    todaySales: money.format(todaySales),
-    yesterdaySales: money.format(yesterdaySales),
-    change,
-    bills,
-    billsChange: percentChange(bills, yesterdayBills),
-    monthSales: money.format(monthSales),
-    monthChange: percentChange(monthSales, priorMonthSales),
-    customers,
-    customersChange: percentChange(customers, priorMonthCustomers),
-    seriesValues: series.map((item) => item.total),
-    billSeries,
-    customerSeries,
-    chartPoints,
-    top: top.map((product) => ({
-      label: product.name,
-      value: product.total,
-      display: `${product.quantity} · ${money.format(product.total)}`,
-    })),
-    money,
+    greeting,
+    dateLine,
+    currency: row.currency || "USD",
+    base: `/app/${slug}`,
+    analyticsHref: `/app/${slug}/analytics`,
+    places: placeRows,
+    selectedLocation: selected,
+    net: {
+      days,
+      labels: days.map(dayLabel),
+      revenue,
+      counts: billCounts,
+      totalRevenue: revenue.reduce((sum, value) => sum + value, 0),
+      totalCount: billCounts.reduce((sum, value) => sum + value, 0),
+      todayRevenue: revenue[revenue.length - 1] ?? 0,
+      todayCount: billCounts[billCounts.length - 1] ?? 0,
+      todayLabel: dayLabel(today),
+    },
+    today: {
+      soFar: sumThrough(todayHours, now.hour),
+      yesterdayNow: sumThrough(yesterdayHours, now.hour),
+      weekdayNow: sumThrough(weekdayHours, now.hour),
+      yesterdayFull: yesterdayHours.reduce((sum, value) => sum + value, 0),
+      credit: creditSales,
+      bills: counts.get(today) ?? 0,
+      nowHour: now.hour,
+      weekdayName: now.weekday,
+      todayRunning: runningTotals(todayHours, now.hour),
+      yesterdayRunning: runningTotals(yesterdayHours, null).map((value) => value ?? 0),
+      weekdayRunning: runningTotals(weekdayHours, null).map((value) => value ?? 0),
+    },
+    month: {
+      label: monthLabel,
+      customers: monthCustomers.size,
+      customersPrior: priorCustomers.size,
+      units: monthUnits,
+      unitsPrior: priorUnits,
+      refunds: monthRefunds,
+      refundsPrior: priorRefunds,
+      voids: monthVoids,
+      voidsPrior: priorVoids,
+    },
+    top,
   }
 }
 
@@ -215,111 +401,7 @@ async function HomeContent({
   const business = await loadVisibleBusiness(businessId)
   if (!business) return <BusinessMissing />
   const selected = location && uuidPattern.test(location) ? location : null
-  const sales = await salesHome(business.id, selected)
-  const base = `/app/${business.id}`
-  const shortcuts = [
-    { label: "Open POS", href: `${base}/pos` },
-    { label: "Products", href: `${base}/products` },
-    { label: "Inventory", href: `${base}/inventory` },
-    { label: "Customers", href: `${base}/crm` },
-  ]
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-xl font-medium tracking-tight">Home</h1>
-          <p className="text-sm text-muted-foreground">Sales for {business.name}.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={selected ? "outline" : "secondary"} nativeButton={false} render={<Link href={base} />}>
-            All locations
-          </Button>
-          {sales?.places.map((place) => (
-            <Button
-              key={place.id}
-              size="sm"
-              variant={selected === place.id ? "secondary" : "outline"}
-              nativeButton={false}
-              render={<Link href={`${base}?location=${place.id}`} />}
-            >
-              {place.name}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Today"
-          value={sales?.todaySales ?? "—"}
-          delta={sales?.change}
-          chart={sales ? { kind: "area", values: sales.seriesValues } : null}
-        />
-        <StatCard
-          label="Bills today"
-          value={String(sales?.bills ?? 0)}
-          delta={sales?.billsChange}
-          chart={sales ? { kind: "area", values: sales.billSeries } : null}
-        />
-        <StatCard
-          label="This month"
-          value={sales?.monthSales ?? "—"}
-          delta={sales?.monthChange}
-          chart={sales ? { kind: "area", values: sales.seriesValues } : null}
-        />
-        <StatCard
-          label="Customers this month"
-          value={String(sales?.customers ?? 0)}
-          delta={sales?.customersChange}
-          chart={sales ? { kind: "area", values: sales.customerSeries } : null}
-        />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <SeriesAreaCard
-          label="Last 14 days"
-          description="Completed sales, by day."
-          points={sales?.chartPoints ?? []}
-        />
-        <RankedBarCard
-          label="Top products"
-          description="By sales in the last 14 days."
-          items={sales?.top ?? []}
-          empty="No completed sales in this range."
-        />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <Card>
-          <CardHeader>
-            <CardTitle>Getting started</CardTitle>
-            <CardDescription>Connect Supabase, then staff and catalog.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ol className="list-decimal space-y-2 pl-4 text-sm text-muted-foreground">
-              <li>
-                Add the project URL and anon key to{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">web/.env.local</code>
-              </li>
-              <li>Invite staff from Settings</li>
-              <li>Load products, then open POS</li>
-            </ol>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Shortcuts</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
-            {shortcuts.map((item) => (
-              <Button key={item.href} variant="outline" nativeButton={false} render={<Link href={item.href} />}>
-                {item.label}
-              </Button>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  )
+  const snapshot = await loadSnapshot(business.id, selected)
+  if (!snapshot) return <BusinessMissing />
+  return <HomeDesk snapshot={snapshot} />
 }

@@ -134,7 +134,7 @@ function Check() {
 
 export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
   return (
-    <div className="overflow-x-hidden bg-background text-foreground">
+    <div className="overflow-x-clip bg-background text-foreground">
       {skipIntro ? null : <Intro />}
       <SiteHeader />
 
@@ -161,14 +161,14 @@ export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
               Your numbers stay with that business.
             </p>
             <div className="mt-8 flex justify-center">
-              <Link href="/signup" className="button-02">
-                <div className="inner">Get started</div>
+              <Link href="/login" className="button-02">
+                <div className="inner">Log in</div>
                 <div className="circle" aria-hidden="true">
                   <span>→</span>
                 </div>
               </Link>
             </div>
-            <p className="mt-6 text-sm text-white/60">A new account opens an empty desk.</p>
+            <p className="mt-6 text-sm text-white/60">Open a desk that already belongs to you.</p>
           </div>
         </section>
 

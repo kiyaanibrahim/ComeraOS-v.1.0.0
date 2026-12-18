@@ -4,16 +4,12 @@ export type SalesChannel = "physical" | "online" | "both"
 
 export type Industry = { id: string; name: string }
 
-export type IndustryChoice = {
-  value: string
-  options: { value: string; label: string }[]
-}
-
 export type SetupBusiness = {
   id: string
   name: string
   slug: string
   industryId: string | null
+  mapPosition: number
 }
 
 export type Place = {
@@ -31,6 +27,8 @@ export type SetupLocation = {
   kind: "store" | "warehouse" | "site"
   line: string
   isActive: boolean
+  parentStoreId: string | null
+  stockWarehouseId: string | null
   warehouseId: string | null
   channel: SalesChannel | null
 }
@@ -56,6 +54,24 @@ export type Assignment = {
   locationId: string
 }
 
+export type RegisterAssignment = {
+  employeeId: string
+  registerId: string
+}
+
+export type OrganizationAssignment = {
+  employeeId: string
+}
+
+export type BusinessAssignment = {
+  employeeId: string
+  businessId: string
+}
+
+export function isCashier(employee: Employee) {
+  return employee.title.trim().toLowerCase() === "cashier"
+}
+
 export type SetupData = {
   organization: { id: string; name: string; ownerId: string }
   ownerName: string
@@ -67,24 +83,32 @@ export type SetupData = {
   registers: SetupRegister[]
   employees: Employee[]
   assignments: Assignment[]
+  organizationAssignments: OrganizationAssignment[]
+  businessAssignments: BusinessAssignment[]
+  registerAssignments: RegisterAssignment[]
 }
 
 export type SetupAction =
   | { type: "organization" }
   | { type: "industry"; id: string }
   | { type: "business"; id: string }
-  | { type: "add-business"; industryId: string }
+  | { type: "add-industry" }
+  | { type: "add-business"; industryId: string; side: "left" | "right" }
   | { type: "place"; id: string }
   | { type: "add-place"; businessId: string }
   | { type: "location"; id: string }
   | { type: "add-store"; businessId: string; placeId: string | null }
+  | { type: "link-stock"; storeId: string }
   | { type: "add-warehouse"; businessId: string; placeId: string | null; storeId: string | null }
   | { type: "register"; id: string }
   | { type: "add-register"; storeId: string }
   | { type: "assign-staff"; storeId: string }
+  | { type: "assign-organization" }
+  | { type: "assign-business"; businessId: string }
+  | { type: "assign-cashier"; registerId: string }
   | { type: "owner" }
   | { type: "employee"; id: string }
-  | { type: "add-employee"; reportsToId: string | null }
+  | { type: "add-employee"; reportsToId: string | null; role?: "cashier" }
 
 export type FlowTone = "neutral" | "industry" | "flow" | "action" | "owner" | "staff" | "subordinate" | "muted"
 
@@ -92,11 +116,13 @@ export type FlowItem = {
   id: string
   title: string
   subtitle?: string
+  status?: "active" | "inactive"
   tone: FlowTone
   disabled?: boolean
   reason?: string
   action: SetupAction
-  choice?: IndustryChoice
+  compact?: boolean
+  stack?: boolean
   children: FlowItem[]
 }
 
@@ -117,14 +143,22 @@ export function asChannel(value: string | null): SalesChannel | null {
 }
 
 export function channelLabel(channel: SalesChannel | null) {
-  if (channel === "physical") return "Physical shop"
-  if (channel === "online") return "Online shop"
-  if (channel === "both") return "Physical / online shop"
-  return "Shop"
+  if (channel === "physical") return "Physical store"
+  if (channel === "online") return "Online store"
+  if (channel === "both") return "Physical / online store"
+  return "Store"
 }
 
 export function sells(kind: SetupLocation["kind"]) {
   return kind === "store" || kind === "site"
+}
+
+export function attachedWarehouse(locations: SetupLocation[], storeId: string) {
+  return locations.find((location) => location.kind === "warehouse" && location.parentStoreId === storeId) ?? null
+}
+
+export function resolvedWarehouseId(locations: SetupLocation[], storeId: string) {
+  return attachedWarehouse(locations, storeId)?.id ?? locations.find((location) => location.id === storeId)?.stockWarehouseId ?? null
 }
 
 export function actionKey(action: SetupAction) {
@@ -132,5 +166,5 @@ export function actionKey(action: SetupAction) {
 }
 
 export function opensDialog(action: SetupAction) {
-  return action.type !== "organization" && action.type !== "owner" && action.type !== "industry"
+  return action.type !== "organization" && action.type !== "owner"
 }

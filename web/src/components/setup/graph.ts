@@ -1,5 +1,5 @@
-import { industryOptions } from "@/lib/industries"
-import { channelLabel, sells, type FlowItem, type IndustryChoice, type SetupAction, type SetupData } from "@/components/setup/model"
+import { isRetailIndustry } from "@/lib/industries"
+import { attachedWarehouse, channelLabel, sells, type FlowItem, type SetupAction, type SetupData } from "@/components/setup/model"
 
 export type Focus = {
   industryId: string | null
@@ -26,6 +26,8 @@ export function focusOf(data: SetupData, action: SetupAction | null): Focus {
   switch (action.type) {
     case "industry":
       return { ...emptyFocus, industryId: action.id }
+    case "add-industry":
+      return emptyFocus
     case "add-business":
       return { ...emptyFocus, industryId: action.industryId }
     case "business": {
@@ -75,12 +77,17 @@ export function focusOf(data: SetupData, action: SetupAction | null): Focus {
       }
     }
     case "add-register":
-    case "assign-staff": {
-      const location = locationOf(action.storeId)
+    case "assign-staff":
+    case "link-stock":
+    case "assign-cashier": {
+      const storeId = action.type === "assign-cashier"
+        ? data.registers.find((row) => row.id === action.registerId)?.locationId ?? null
+        : action.storeId
+      const location = locationOf(storeId)
       const business = businessOf(location?.businessId ?? null)
       return {
         ...emptyFocus,
-        storeId: action.storeId,
+        storeId,
         placeId: location?.placeId ?? null,
         businessId: location?.businessId ?? null,
         industryId: business?.industryId ?? null,
@@ -99,212 +106,151 @@ function item(partial: Omit<FlowItem, "children"> & { children?: FlowItem[] }): 
   return { children: [], ...partial }
 }
 
-function locationNodes(data: SetupData, locations: SetupData["locations"]): FlowItem[] {
-  return locations.map((location) => {
-    const assigned = data.assignments.filter((row) => row.locationId === location.id)
-    const children: FlowItem[] = []
-    if (sells(location.kind)) {
-      if (!location.warehouseId) {
-        children.push(
-          item({
-            id: `link-warehouse-${location.id}`,
-            title: "Add warehouse",
-            subtitle: "An active store needs one",
-            tone: "action",
-            action: {
-              type: "add-warehouse",
-              businessId: location.businessId,
-              placeId: location.placeId,
-              storeId: location.id,
-            },
-          }),
-        )
-      }
-      children.push(
-        item({
-          id: `add-register-${location.id}`,
-          title: "Add register",
-          tone: "action",
-          disabled: !location.warehouseId,
-          reason: location.warehouseId ? undefined : "A register needs the store’s warehouse.",
-          action: { type: "add-register", storeId: location.id },
-        }),
-      )
-      for (const register of data.registers.filter((row) => row.locationId === location.id)) {
-        children.push(
-          item({
-            id: `register-${register.id}`,
-            title: register.name,
-            subtitle: "Register",
-            tone: "flow",
-            action: { type: "register", id: register.id },
-          }),
-        )
-      }
-      children.push(
-        item({
-          id: `assign-${location.id}`,
-          title: "Add staff",
-          tone: "action",
-          disabled: !data.isOwner || data.employees.length === 0,
-          reason: !data.isOwner
-            ? "Only the organization owner can assign staff."
-            : data.employees.length === 0
-              ? "Add people in the Staff view first."
-              : undefined,
-          action: { type: "assign-staff", storeId: location.id },
-        }),
-      )
-      for (const assignment of assigned) {
-        const employee = data.employees.find((row) => row.id === assignment.employeeId)
-        if (!employee) continue
-        children.push(
-          item({
-            id: `assigned-${location.id}-${employee.id}`,
-            title: employee.name,
-            subtitle: "Assigned",
-            tone: "staff",
-            action: { type: "employee", id: employee.id },
-          }),
-        )
-      }
-    }
-    const role = location.kind === "warehouse" ? "Warehouse" : channelLabel(location.channel)
-    return item({
-      id: `location-${location.id}`,
-      title: location.name,
-      subtitle: location.isActive ? role : `${role} · Inactive`,
-      tone: location.isActive ? "flow" : "muted",
-      action: { type: "location", id: location.id },
-      children,
-    })
+function compact(partial: Omit<FlowItem, "children" | "compact"> & { children?: FlowItem[] }): FlowItem {
+  return item({ ...partial, compact: true })
+}
+
+function staffCard(data: SetupData, locationId: string, extraLocationIds: string[] = []): FlowItem | null {
+  const ids = new Set([locationId, ...extraLocationIds])
+  const people = data.assignments.flatMap((assignment) => {
+    if (!ids.has(assignment.locationId)) return []
+    const employee = data.employees.find((row) => row.id === assignment.employeeId)
+    return employee ? [employee.name] : []
+  })
+  const names = [...new Set(people)]
+  if (names.length === 0) return null
+  return compact({
+    id: `staff-${locationId}`,
+    title: names.join(", "),
+    subtitle: `Staff · ${names.length}`,
+    tone: "staff",
+    action: { type: "assign-staff", storeId: locationId },
   })
 }
 
-function placeBranch(data: SetupData, businessId: string, placeId: string | null, title: string, subtitle: string, id: string): FlowItem {
-  const locations = data.locations.filter((location) => location.businessId === businessId && location.placeId === placeId)
+function storeNode(data: SetupData, location: SetupData["locations"][number]): FlowItem {
+  const children: FlowItem[] = []
+  const warehouse = attachedWarehouse(data.locations, location.id)
+  if (location.isActive && warehouse) {
+    children.push(
+      compact({
+        id: `location-${warehouse.id}`,
+        title: "Warehouse",
+        subtitle: "Warehouse",
+        tone: "flow",
+        action: { type: "location", id: warehouse.id },
+      }),
+    )
+  }
+  const register = data.registers.find((row) => row.locationId === location.id) ?? null
+  if (location.isActive && register) {
+    children.push(
+      compact({
+        id: `register-${register.id}`,
+        title: "Location",
+        subtitle: "Register",
+        tone: "flow",
+        action: { type: "register", id: register.id },
+      }),
+    )
+  }
+  const staff = staffCard(data, location.id, warehouse ? [warehouse.id] : [])
+  if (staff) children.push(staff)
+  const role = channelLabel(location.channel)
   return item({
-    id,
-    title,
-    subtitle,
-    tone: placeId ? "flow" : "muted",
-    action: placeId ? { type: "place", id: placeId } : { type: "business", id: businessId },
-    children: [
-      ...locationNodes(data, locations),
-      item({
-        id: `add-store-${id}`,
-        title: "Add store",
-        tone: "action",
-        action: { type: "add-store", businessId, placeId },
-      }),
-      item({
-        id: `add-warehouse-${id}`,
-        title: "Add warehouse",
-        subtitle: "A warehouse can stand alone",
-        tone: "action",
-        action: { type: "add-warehouse", businessId, placeId, storeId: null },
-      }),
-    ],
+    id: `location-${location.id}`,
+    title: location.name,
+    subtitle: role,
+    status: location.isActive ? "active" : "inactive",
+    tone: location.isActive ? "flow" : "muted",
+    action: { type: "location", id: location.id },
+    stack: true,
+    children,
+  })
+}
+
+function standaloneNode(data: SetupData, location: SetupData["locations"][number]): FlowItem {
+  const staff = staffCard(data, location.id)
+  const role = "Standalone location"
+  return item({
+    id: `location-${location.id}`,
+    title: location.name,
+    subtitle: role,
+    status: location.isActive ? "active" : "inactive",
+    tone: location.isActive ? "flow" : "muted",
+    action: { type: "location", id: location.id },
+    stack: true,
+    children: staff ? [staff] : [],
   })
 }
 
 function businessNode(data: SetupData, business: SetupData["businesses"][number]): FlowItem {
-  const places = data.places.filter((place) => place.businessId === business.id)
-  const ungrouped = data.locations.some((location) => location.businessId === business.id && !location.placeId)
+  const stores = data.locations.filter((location) => location.businessId === business.id && sells(location.kind))
+  const standalone = data.locations.filter(
+    (location) => location.businessId === business.id && location.kind === "warehouse" && !location.parentStoreId,
+  )
   return item({
     id: `business-${business.id}`,
     title: business.name,
     subtitle: "Business",
     tone: "flow",
     action: { type: "business", id: business.id },
-    children: [
-      ...places.map((place) => placeBranch(data, business.id, place.id, place.name, place.line || "Location", `place-${place.id}`)),
-      ...(ungrouped ? [placeBranch(data, business.id, null, "Ungrouped", "No place yet", `ungrouped-${business.id}`)] : []),
-      item({
-        id: `add-place-${business.id}`,
-        title: "Add location",
-        tone: "action",
-        action: { type: "add-place", businessId: business.id },
-      }),
-    ],
+    children: [...stores.map((store) => storeNode(data, store)), ...standalone.map((warehouse) => standaloneNode(data, warehouse))],
   })
 }
 
-const retailChoice: IndustryChoice = {
-  value: industryOptions[0].value,
-  options: industryOptions.map((option) => ({ value: option.value, label: option.label })),
+function industryNode(data: SetupData, industry: SetupData["industries"][number]): FlowItem {
+  const retail = isRetailIndustry(industry.name)
+  return item({
+    id: `industry-${industry.id}`,
+    title: industry.name,
+    subtitle: retail ? "Industry" : "Placeholder",
+    tone: "industry",
+    action: { type: "industry", id: industry.id },
+    children: retail
+      ? data.businesses
+          .filter((business) => business.industryId === industry.id)
+          .sort((a, b) => a.mapPosition - b.mapPosition || a.name.localeCompare(b.name))
+          .map((business) => businessNode(data, business))
+      : [],
+  })
 }
 
 export function organizationTree(data: SetupData): FlowItem {
-  const retail = data.industries.find((industry) => industry.name.trim().toLowerCase() === "retail") ?? data.industries[0] ?? null
-  const children: FlowItem[] = []
-  if (retail) {
-    children.push(
-      item({
-        id: `industry-${retail.id}`,
-        title: retail.name,
-        subtitle: "Industry",
-        tone: "industry",
-        action: { type: "industry", id: retail.id },
-        choice: retailChoice,
-        children: [
-          ...data.businesses.map((business) => businessNode(data, business)),
-          item({
-            id: `add-business-${retail.id}`,
-            title: "Add business",
-            tone: "action",
-            disabled: !data.isOwner,
-            reason: data.isOwner ? undefined : "Only the organization owner can add a business.",
-            action: { type: "add-business", industryId: retail.id },
-          }),
-        ],
-      }),
-    )
-  }
+  const industries = [...data.industries].sort((a, b) => Number(isRetailIndustry(b.name)) - Number(isRetailIndustry(a.name)) || a.name.localeCompare(b.name))
   return item({
     id: "organization",
     title: data.organization.name,
     subtitle: "Organization",
     tone: "neutral",
     action: { type: "organization" },
-    children,
+    children: industries.map((industry) => industryNode(data, industry)),
   })
 }
 
-function staffGroup(data: SetupData, reportsToId: string | null, label: string): FlowItem[] {
-  const people = data.employees.filter((employee) => employee.reportsToId === reportsToId)
-  const nodes = people.map((employee) =>
-    item({
-      id: `employee-${employee.id}`,
-      title: employee.name,
-      subtitle: employee.title || "Staff",
-      tone: reportsToId ? "subordinate" : "staff",
-      action: { type: "employee", id: employee.id },
-      children: staffGroup(data, employee.id, "Add subordinate"),
-    }),
-  )
-  nodes.push(
-    item({
-      id: `add-employee-${reportsToId ?? "owner"}`,
-      title: label,
-      tone: "action",
-      disabled: !data.isOwner,
-      reason: data.isOwner ? undefined : "Only the organization owner can add staff.",
-      action: { type: "add-employee", reportsToId },
-    }),
-  )
-  return nodes
+function staffGroup(data: SetupData, reportsToId: string | null): FlowItem[] {
+  return data.employees
+    .filter((employee) => employee.reportsToId === reportsToId)
+    .map((employee) =>
+      item({
+        id: `employee-${employee.id}`,
+        title: employee.name,
+        subtitle: employee.title || "Staff",
+        tone: reportsToId ? "subordinate" : "staff",
+        action: { type: "employee", id: employee.id },
+        children: staffGroup(data, employee.id),
+      }),
+    )
 }
 
 export function staffTree(data: SetupData): FlowItem {
-  const hasRoots = data.employees.some((employee) => !employee.reportsToId)
   return item({
     id: "owner",
     title: data.ownerName || "Owner",
     subtitle: "Owner",
     tone: "owner",
     action: { type: "owner" },
-    children: staffGroup(data, null, hasRoots ? "+ same level" : "Add staff"),
+    children: staffGroup(data, null),
   })
 }
 
@@ -312,31 +258,59 @@ export type LaidOut = {
   id: string
   title: string
   subtitle?: string
+  status?: FlowItem["status"]
   tone: FlowItem["tone"]
   disabled?: boolean
   reason?: string
   action: SetupAction
-  choice?: IndustryChoice
+  compact?: boolean
   position: { x: number; y: number }
   parentId: string | null
 }
+
+export const setupGrid = 20
+export const setupStep = 40
+export const setupCardWidth = 160
+export const setupCardHeight = 80
+export const setupAccessHeight = 120
+export const setupCompactHeight = 40
+
+export function setupNodeHeight(action: SetupAction, compact?: boolean, subtitle?: string) {
+  if (compact) return setupCompactHeight
+  if (action.type === "organization" || action.type === "business") return setupAccessHeight
+  if (action.type === "location" && subtitle !== "Warehouse" && subtitle !== "Standalone location") return setupAccessHeight
+  return setupCardHeight
+}
+
+const columnWidth = 240
+const rowHeight = 160
+const cardWidth = setupCardWidth
+const cardHeight = setupCardHeight
+const compactWidth = setupCardWidth
+const compactHeight = setupCompactHeight
+const stackGap = setupGrid
 
 export function layoutTree(root: FlowItem) {
   const nodes: LaidOut[] = []
   const edges: { id: string; source: string; target: string; sourceHandle: string; targetHandle: string }[] = []
   let row = 0
 
-  function place(node: FlowItem, depth: number, at: number, parentId: string | null) {
+  function place(node: FlowItem, column: number, y: number, parentId: string | null) {
+    const compact = Boolean(node.compact)
     nodes.push({
       id: node.id,
       title: node.title,
       subtitle: node.subtitle,
+      status: node.status,
       tone: node.tone,
       disabled: node.disabled,
       reason: node.reason,
       action: node.action,
-      choice: node.choice,
-      position: { x: at * 220, y: depth * 136 },
+      compact,
+      position: {
+        x: Math.round((column * columnWidth + (compact ? (cardWidth - compactWidth) / 2 : 0)) / setupStep) * setupStep + setupGrid / 2,
+        y: Math.round(y / setupGrid) * setupGrid + setupGrid / 2,
+      },
       parentId,
     })
     if (parentId) {
@@ -350,16 +324,30 @@ export function layoutTree(root: FlowItem) {
     }
   }
 
-  function walk(node: FlowItem, depth: number, parentId: string | null): number {
-    if (node.children.length === 0) {
+  const rowGap = rowHeight - cardHeight
+
+  function walk(node: FlowItem, y: number, parentId: string | null): number {
+    if (node.stack || node.children.length === 0) {
       const here = row
       row += 1
-      place(node, depth, here, parentId)
+      place(node, here, y, parentId)
+      let above = node.id
+      let childY = y + setupNodeHeight(node.action, node.compact, node.subtitle) + stackGap
+      for (const child of node.children) {
+        place(child, here, childY, above)
+        above = child.id
+        childY += compactHeight + stackGap
+      }
       return here
     }
-    const rows = node.children.map((child) => walk(child, depth + 1, node.id))
+    const rows: number[] = []
+    const childY = y + setupNodeHeight(node.action, node.compact, node.subtitle) + rowGap
+    node.children.forEach((child, index) => {
+      if (node.action.type === "industry" && index > 0) row += cardWidth / columnWidth
+      rows.push(walk(child, childY, node.id))
+    })
     const center = (rows[0] + rows[rows.length - 1]) / 2
-    place(node, depth, center, parentId)
+    place(node, center, y, parentId)
     return center
   }
 
@@ -367,14 +355,23 @@ export function layoutTree(root: FlowItem) {
   return { nodes, edges }
 }
 
-export function fulfillmentEdges(data: SetupData) {
-  return data.locations
-    .filter((location) => location.warehouseId && data.locations.some((row) => row.id === location.warehouseId))
-    .map((location) => ({
-      id: `fulfill-${location.id}`,
-      source: `location-${location.id}`,
-      target: `location-${location.warehouseId}`,
-      sourceHandle: "side-out",
-      targetHandle: "side-in",
-    }))
+export function stockLinks(data: SetupData, positions: Map<string, { x: number }>) {
+  return data.locations.flatMap((store) => {
+    if (!sells(store.kind) || !store.stockWarehouseId) return []
+    const warehouse = data.locations.find((row) => row.id === store.stockWarehouseId && row.kind === "warehouse" && !row.parentStoreId)
+    if (!warehouse) return []
+    const storeX = positions.get(`location-${store.id}`)?.x ?? 0
+    const warehouseX = positions.get(`location-${warehouse.id}`)?.x ?? 0
+    const storeIsRight = storeX >= warehouseX
+    return [
+      {
+        id: `stock-${store.id}`,
+        source: `location-${store.id}`,
+        target: `location-${warehouse.id}`,
+        sourceHandle: storeIsRight ? "side-out-left" : "side-out",
+        targetHandle: storeIsRight ? "side-in-right" : "side-in",
+        dashed: true,
+      },
+    ]
+  })
 }

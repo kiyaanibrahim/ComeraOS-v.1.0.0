@@ -46,7 +46,7 @@ export type StatChart =
   | { kind: "pie"; items: { label: string; value: number }[] }
   | { kind: "radial"; value: number; total: number; label?: string }
 
-/** Keep the fill seated on the bottom edge of the card; pad only above. */
+/** Seat the series on the bottom of its plot, with headroom above the peak. */
 function sparkDomain(values: number[]): [number, number] {
   const low = Math.min(...values)
   const high = Math.max(...values)
@@ -54,12 +54,12 @@ function sparkDomain(values: number[]): [number, number] {
   return [low, high + span * 0.28]
 }
 
-function MiniArea({ values, tone }: { values: number[]; tone: ReturnType<typeof trendTone> }) {
+function MiniArea({ values, tone, color }: { values: number[]; tone: ReturnType<typeof trendTone>; color?: string }) {
   const fillId = `stat-area-${useId().replace(/:/g, "")}`
   const config = {
     value: {
       label: "Value",
-      color: tone === "negative" ? "var(--destructive)" : "var(--chart-1)",
+      color: tone === "negative" ? "var(--destructive)" : (color ?? "var(--chart-1)"),
     },
   } satisfies ChartConfig
   const data = values.map((value, index) => ({ index, value }))
@@ -289,6 +289,7 @@ export function StatCard({
   delta,
   invert = false,
   chart,
+  color,
   size = "compact",
   className,
   description,
@@ -298,6 +299,7 @@ export function StatCard({
   delta?: number | null
   invert?: boolean
   chart?: StatChart | null
+  color?: string
   size?: "compact" | "full"
   className?: string
   description?: string
@@ -320,7 +322,7 @@ export function StatCard({
         <CardHeader className="grid grid-cols-[1fr_auto] items-center gap-3 py-(--card-spacing)">
           <div className="min-w-0 space-y-1">
             <CardDescription>{label}</CardDescription>
-            <CardTitle className="text-2xl tabular-nums tracking-tight">{value}</CardTitle>
+            <CardTitle className="text-2xl! tabular-nums tracking-tight">{value}</CardTitle>
             {description ? <CardDescription>{description}</CardDescription> : null}
             {showDelta ? <TrendBadge delta={delta!} invert={invert} /> : null}
           </div>
@@ -330,7 +332,7 @@ export function StatCard({
         <>
           <CardHeader className={cn("gap-2 pt-(--card-spacing)", flush ? "pb-0" : undefined)}>
             <CardDescription>{label}</CardDescription>
-            <CardTitle className={cn("tabular-nums tracking-tight", size === "compact" ? "text-2xl" : undefined)}>
+            <CardTitle className={cn("tabular-nums tracking-tight", size === "compact" ? "text-2xl!" : undefined)}>
               {value}
             </CardTitle>
             {description ? <CardDescription>{description}</CardDescription> : null}
@@ -342,9 +344,9 @@ export function StatCard({
           </CardHeader>
           {chart ? (
             flush ? (
-              <CardContent className="mt-auto flex min-h-20 flex-1 flex-col justify-end px-0 pb-0 pt-3">
-                <div className="min-h-20 flex-1 overflow-hidden">
-                  {chart.kind === "area" ? <MiniArea values={chart.values} tone={tone} /> : null}
+              <CardContent className="px-0 pt-6 pb-5">
+                <div className="h-20 overflow-hidden">
+                  {chart.kind === "area" ? <MiniArea values={chart.values} tone={tone} color={color} /> : null}
                   {chart.kind === "line" ? <MiniLine values={chart.values} tone={tone} /> : null}
                 </div>
               </CardContent>
@@ -355,7 +357,7 @@ export function StatCard({
                     <FullArea points={chart.values.map((point, index) => ({ label: String(index + 1), value: point }))} />
                   ) : (
                     <div className="h-20 overflow-hidden">
-                      <MiniArea values={chart.values} tone={tone} />
+                      <MiniArea values={chart.values} tone={tone} color={color} />
                     </div>
                   )
                 ) : null}

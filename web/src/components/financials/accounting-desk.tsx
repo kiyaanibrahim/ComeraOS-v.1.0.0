@@ -8,6 +8,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { FinanceScreen, FinanceSelect, FinanceTable, FinanceTabs, MetricRow, TabsContent } from "@/components/financials/finance-shell"
 import { StatusBadge } from "@/components/status-badge"
+import { useListReady } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -84,6 +85,7 @@ export function AccountingDesk({ businessKey }: { businessKey: string }) {
 }
 
 function AccountingBody({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const { ready: listReady, markReady } = useListReady(business.id)
   const [tab, setTab] = useState("accounts")
   const [accounts, setAccounts] = useState<AccountRow[]>([])
   const [ledger, setLedger] = useState<LedgerRow[]>([])
@@ -138,8 +140,14 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
   }, [business.id, org, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   const balances = useMemo(() => {
     const map = new Map<string, { kind: string; name: string; code: string; debit: number; credit: number }>()
@@ -440,7 +448,7 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
               New bank account
             </Button>
           </div>
-          <FinanceTable columns={accountColumns} data={accounts} filterColumn="code" filterPlaceholder="Search accounts…" empty="No accounts" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={accountColumns} data={accounts} filterColumn="code" filterPlaceholder="Search accounts…" empty="No accounts" getRowId={(row) => row.id} />
           {banks.length > 0 ? (
             <p className="pt-3 text-sm text-muted-foreground">
               Bank accounts: {banks.map((bank) => bank.name).join(", ")}
@@ -448,11 +456,11 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
           ) : null}
         </TabsContent>
         <TabsContent value="ledger" className="pt-4">
-          <FinanceTable columns={journalColumns} data={journals} filterColumn="memo" filterPlaceholder="Search journals…" empty="No journals posted yet" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={journalColumns} data={journals} filterColumn="memo" filterPlaceholder="Search journals…" empty="No journals posted yet" getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="reconciliation" className="pt-4">
           <div className="grid gap-4">
-            <FinanceTable columns={sessionColumns} data={sessions} filterColumn="register" filterPlaceholder="Search sessions…" empty="No register sessions" getRowId={(row) => row.id} />
+            <FinanceTable loading={!listReady} columns={sessionColumns} data={sessions} filterColumn="register" filterPlaceholder="Search sessions…" empty="No register sessions" getRowId={(row) => row.id} />
             <div className="flex flex-wrap items-end gap-2">
               <FinanceSelect
                 value={statement.bankId || "none"}
@@ -466,7 +474,7 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
                 Add line
               </Button>
             </div>
-            <FinanceTable columns={lineColumns} data={lines} filterColumn="description" filterPlaceholder="Search lines…" empty="Enter statement lines to match against posted payments." getRowId={(row) => row.id} />
+            <FinanceTable loading={!listReady} columns={lineColumns} data={lines} filterColumn="description" filterPlaceholder="Search lines…" empty="Enter statement lines to match against posted payments." getRowId={(row) => row.id} />
           </div>
         </TabsContent>
         <TabsContent value="reports" className="pt-4">
@@ -477,7 +485,7 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
               items={Object.fromEntries(reports.map((item) => [item.id, item.label]))}
             />
           </div>
-          <FinanceTable columns={reportColumns} data={reportRows} filterColumn="code" filterPlaceholder="Search accounts…" empty="No posted activity for this report." getRowId={(row) => row.code} />
+          <FinanceTable loading={!listReady} columns={reportColumns} data={reportRows} filterColumn="code" filterPlaceholder="Search accounts…" empty="No posted activity for this report." getRowId={(row) => row.code} />
         </TabsContent>
       </FinanceTabs>
 

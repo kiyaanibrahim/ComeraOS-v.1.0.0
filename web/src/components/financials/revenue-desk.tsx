@@ -19,6 +19,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/sonner"
 import { money, statusLabel } from "@/lib/flow/format"
+import { useListReady } from "@/components/ui/skeleton"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import { dayKey, seriesWithDelta } from "@/lib/stat-series"
@@ -90,6 +91,7 @@ export function RevenueDesk({ businessKey }: { businessKey: string }) {
 }
 
 function RevenueBody({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const { ready: listReady, markReady } = useListReady(business.id)
   const [tab, setTab] = useState("transactions")
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [bills, setBills] = useState<BillRow[]>([])
@@ -149,8 +151,14 @@ function RevenueBody({ business, supabase }: { business: BusinessRecord; supabas
   }, [business.id, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   const collectedByOrder = useMemo(() => {
     const map = new Map<string, number>()
@@ -410,16 +418,16 @@ function RevenueBody({ business, supabase }: { business: BusinessRecord; supabas
         ]}
       >
         <TabsContent value="transactions" className="pt-4">
-          <FinanceTable columns={orderColumns} data={filteredOrders} filterColumn="number" filterPlaceholder="Search sales…" empty="No sales yet" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={orderColumns} data={filteredOrders} filterColumn="number" filterPlaceholder="Search sales…" empty="No sales yet" getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="invoices" className="pt-4">
-          <FinanceTable columns={billColumns} data={filteredBills} filterColumn="number" filterPlaceholder="Search invoices…" empty="No invoices yet. Invoices come from POS and accepted quotes." getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={billColumns} data={filteredBills} filterColumn="number" filterPlaceholder="Search invoices…" empty="No invoices yet. Invoices come from POS and accepted quotes." getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="other" className="pt-4">
           <div className="flex justify-end pb-3">
             <Button onClick={() => setIncomeOpen(true)}>New other income</Button>
           </div>
-          <FinanceTable columns={otherColumns} data={other} filterColumn="source" filterPlaceholder="Search income…" empty="No other income" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={otherColumns} data={other} filterColumn="source" filterPlaceholder="Search income…" empty="No other income" getRowId={(row) => row.id} />
         </TabsContent>
       </FinanceTabs>
 

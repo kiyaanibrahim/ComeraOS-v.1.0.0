@@ -1,0 +1,177 @@
+export type HomePlace = { id: string; name: string }
+
+export type HomeSnapshot = {
+  greeting: string
+  dateLine: string
+  currency: string
+  base: string
+  analyticsHref: string
+  places: HomePlace[]
+  selectedLocation: string | null
+  net: {
+    days: string[]
+    labels: string[]
+    revenue: number[]
+    counts: number[]
+    totalRevenue: number
+    totalCount: number
+    todayRevenue: number
+    todayCount: number
+    todayLabel: string
+  }
+  today: {
+    soFar: number
+    yesterdayNow: number
+    weekdayNow: number
+    yesterdayFull: number
+    credit: number
+    bills: number
+    nowHour: number
+    weekdayName: string
+    todayRunning: (number | null)[]
+    yesterdayRunning: number[]
+    weekdayRunning: number[]
+  }
+  month: {
+    label: string
+    customers: number
+    customersPrior: number
+    units: number
+    unitsPrior: number
+    refunds: number
+    refundsPrior: number
+    voids: number
+    voidsPrior: number
+  }
+  top: { name: string; revenue: number; sold: number; trend: number[] }[]
+}
+
+export function zonedParts(value: string | number, timeZone: string) {
+  const date = new Date(value)
+  let zone = timeZone || "UTC"
+  try {
+    Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(date)
+  } catch {
+    zone = "UTC"
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    weekday: "long",
+  }).formatToParts(date)
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? ""
+  let hour = Number(read("hour"))
+  if (!Number.isFinite(hour) || hour === 24) hour = 0
+  hour = Math.min(23, Math.max(0, hour))
+  return {
+    day: `${read("year")}-${read("month")}-${read("day")}`,
+    hour,
+    weekday: read("weekday") || "day",
+  }
+}
+
+export function shiftDay(day: string, amount: number) {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + amount)
+  return date.toISOString().slice(0, 10)
+}
+
+export function dayLabel(day: string) {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  })
+}
+
+export function greetingFor(hour: number, name: string) {
+  const part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"
+  return `Good ${part}, ${name}`
+}
+
+export function firstName(display: string, email: string) {
+  const fromName = display.trim().split(/\s+/)[0]
+  if (fromName) return fromName
+  const local = email.split("@")[0]?.trim()
+  if (!local) return "there"
+  return local.charAt(0).toUpperCase() + local.slice(1)
+}
+
+export function runningTotals(buckets: number[], lastHour: number | null) {
+  let sum = 0
+  return buckets.map((value, hour) => {
+    sum += value
+    if (lastHour != null && hour > lastHour) return null
+    return sum
+  })
+}
+
+export function sumThrough(buckets: number[], hour: number) {
+  return buckets.slice(0, hour + 1).reduce((sum, value) => sum + value, 0)
+}
+
+export function hourTick(hour: number) {
+  if (hour === 6) return "by 6 am"
+  if (hour === 12) return "by 12 pm"
+  if (hour === 18) return "by 6 pm"
+  if (hour === 23) return "by midnight"
+  return ""
+}
+
+export function hourName(hour: number) {
+  if (hour === 0) return "12 am"
+  if (hour < 12) return `${hour} am`
+  if (hour === 12) return "12 pm"
+  return `${hour - 12} pm`
+}
+
+export function formatMoney(value: number, currency: string) {
+  const amount = Number.isFinite(value) ? value : 0
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency || "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount)
+  }
+}
+
+export function formatCount(value: number) {
+  const amount = Number.isFinite(value) ? value : 0
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+  }).format(amount)
+}
+
+export function axisTick(value: number) {
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return ""
+  const abs = Math.abs(amount)
+  if (abs >= 1000) {
+    const compact = amount / 1000
+    const digits = Math.abs(compact) >= 10 || Number.isInteger(compact) ? 0 : 1
+    return `${compact.toFixed(digits)}K`
+  }
+  return String(Math.round(amount))
+}
+
+export function chartCeiling(values: number[]) {
+  const high = Math.max(0, ...values.filter((value) => Number.isFinite(value)))
+  if (high <= 0) return 4
+  const power = 10 ** Math.floor(Math.log10(high))
+  const step = high / power
+  const nice = step <= 1 ? 1 : step <= 2 ? 2 : step <= 5 ? 5 : 10
+  return nice * power
+}

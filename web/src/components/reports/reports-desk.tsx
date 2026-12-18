@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { Button } from "@/components/ui/button"
+import { TableSkeleton, useListReady } from "@/components/ui/skeleton"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/sonner"
@@ -50,6 +51,7 @@ function Reports({ business, supabase }: { business: BusinessRecord; supabase: F
   const [sales, setSales] = useState<SalesRow | null>(null)
   const [payments, setPayments] = useState<PayRow[]>([])
   const [stock, setStock] = useState<StockRow[]>([])
+  const { ready: listReady, markReady } = useListReady(business.id)
 
   const load = useCallback(async () => {
     const [orderRes, returnRes, paymentRes, balanceRes, productRes, locationRes] = await Promise.all([
@@ -113,8 +115,14 @@ function Reports({ business, supabase }: { business: BusinessRecord; supabase: F
   }, [business.id, from, supabase, to])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   return (
     <div className="flex flex-col gap-4">
@@ -131,6 +139,8 @@ function Reports({ business, supabase }: { business: BusinessRecord; supabase: F
           Refresh
         </Button>
       </div>
+      {listReady ? (
+      <>
       <Card>
         <CardHeader>
           <CardTitle>Sales</CardTitle>
@@ -227,6 +237,10 @@ function Reports({ business, supabase }: { business: BusinessRecord; supabase: F
           </Button>
         </CardContent>
       </Card>
+      </>
+      ) : (
+        <TableSkeleton rows={6} columns={3} toolbar={false} />
+      )}
     </div>
   )
 }

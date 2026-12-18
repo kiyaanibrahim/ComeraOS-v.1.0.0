@@ -7,6 +7,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { FinanceScreen, FinanceSelect, FinanceTable, FinanceTabs, MetricRow, TabsContent } from "@/components/financials/finance-shell"
 import { StatusBadge } from "@/components/status-badge"
+import { useListReady } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -79,6 +80,7 @@ export function CapitalDesk({ businessKey }: { businessKey: string }) {
 }
 
 function CapitalBody({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const { ready: listReady, markReady } = useListReady(business.id)
   const [tab, setTab] = useState("equity")
   const [equity, setEquity] = useState<EquityRow[]>([])
   const [assets, setAssets] = useState<AssetRow[]>([])
@@ -121,8 +123,14 @@ function CapitalBody({ business, supabase }: { business: BusinessRecord; supabas
   }, [business.id, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   const equityTotal = equity.reduce((sum, row) => {
     if (row.kind === "withdrawal") return sum - Number(row.amount)
@@ -310,13 +318,13 @@ function CapitalBody({ business, supabase }: { business: BusinessRecord; supabas
         ]}
       >
         <TabsContent value="equity" className="pt-4">
-          <FinanceTable columns={equityColumns} data={equity} filterColumn="description" filterPlaceholder="Search equity…" empty="No equity entries" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={equityColumns} data={equity} filterColumn="description" filterPlaceholder="Search equity…" empty="No equity entries" getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="assets" className="pt-4">
-          <FinanceTable columns={assetColumns} data={assets} filterColumn="name" filterPlaceholder="Search assets…" empty="No assets. Receive a capitalized line in procurement, or add one here." getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={assetColumns} data={assets} filterColumn="name" filterPlaceholder="Search assets…" empty="No assets. Receive a capitalized line in procurement, or add one here." getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="loans" className="pt-4">
-          <FinanceTable columns={loanColumns} data={loans} filterColumn="name" filterPlaceholder="Search loans…" empty="No loans" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={loanColumns} data={loans} filterColumn="name" filterPlaceholder="Search loans…" empty="No loans" getRowId={(row) => row.id} />
         </TabsContent>
       </FinanceTabs>
 

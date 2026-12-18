@@ -196,43 +196,79 @@
   color: var(--destructive);
 }
 
+#print-root {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 80mm;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 @media print {
-  body * {
+  body:not([data-print="slip"]) * {
     visibility: hidden;
+  }
+
+  body[data-print="slip"] > *:not(#print-root) {
+    display: none !important;
+  }
+
+  body[data-print="slip"] #print-root {
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    background: white !important;
+    color: black !important;
+  }
+
+  body[data-print="slip"] #print-root,
+  body[data-print="slip"] #print-root * {
+    visibility: visible !important;
+    color: black !important;
   }
 
   #session-print,
   #session-print *,
   #island-receipt,
-  #island-receipt * {
+  #island-receipt *,
+  #thermal-receipt,
+  #thermal-receipt * {
     visibility: visible;
     color: black;
   }
 
   #session-print,
-  #island-receipt {
+  #island-receipt,
+  #thermal-receipt {
     display: block !important;
-    position: absolute;
-    top: 0;
-    left: 0;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
     background: white;
     color: black;
+    box-shadow: none;
   }
 
-  #island-receipt {
+  #island-receipt,
+  #thermal-receipt,
+  body[data-print="thermal"] #session-print {
     width: 80mm;
-    padding: 4mm;
+    margin: 0;
+    padding: 2mm 4mm 8mm;
     font-size: 12px;
+    border: 0 !important;
   }
 
   body[data-print="a4"] #session-print {
     width: 210mm;
     padding: 16mm;
-  }
-
-  body[data-print="thermal"] #session-print {
-    width: 80mm;
-    padding: 4mm;
-    font-size: 12px;
+    font-size: 14px;
   }
 }

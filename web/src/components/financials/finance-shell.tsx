@@ -138,6 +138,7 @@ export function FinanceTable<TData extends RowData>({
   filterPlaceholder,
   empty,
   getRowId,
+  loading = false,
 }: {
   columns: ColumnDef<DataTableFeatures, TData>[]
   data: TData[]
@@ -145,6 +146,7 @@ export function FinanceTable<TData extends RowData>({
   filterPlaceholder?: string
   empty: string
   getRowId: (row: TData) => string
+  loading?: boolean
 }) {
   return (
     <Card className="gap-0 py-0">
@@ -156,6 +158,7 @@ export function FinanceTable<TData extends RowData>({
           filterPlaceholder={filterPlaceholder}
           empty={empty}
           getRowId={getRowId}
+          loading={loading}
         />
       </CardContent>
     </Card>

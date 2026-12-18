@@ -13,9 +13,10 @@ import {
   type SortingState,
 } from "@tanstack/react-table"
 import { cn } from "cn"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { TableSkeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import {
   Table,
@@ -40,6 +41,7 @@ function columnClassName<TData extends RowData>(column: Column<DataTableFeatures
   const meta = column.columnDef.meta
   const action = isActionColumn(column)
   return cn(
+    meta?.className,
     meta?.align === "right" && "text-right",
     kind === "cell" && meta?.cellClassName,
     action && "w-px text-right",
@@ -57,6 +59,10 @@ export function DataTable<TData extends RowData>({
   getRowId,
   getSubRows,
   toolbar,
+  showViewOptions = true,
+  loading = false,
+  onRowClick,
+  isRowSelected,
 }: {
   columns: ColumnDef<DataTableFeatures, TData>[]
   data: TData[]
@@ -68,6 +74,10 @@ export function DataTable<TData extends RowData>({
   /** Return null when the row cannot expand. Return a list (possibly empty) when it can. */
   getSubRows?: (row: TData) => TData[] | null
   toolbar?: React.ReactNode
+  showViewOptions?: boolean
+  loading?: boolean
+  onRowClick?: (row: TData) => void
+  isRowSelected?: (row: TData) => boolean
 }) {
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
@@ -125,9 +135,13 @@ export function DataTable<TData extends RowData>({
     return value == null ? null : String(value)
   }
 
+  if (loading) {
+    return <TableSkeleton columns={Math.max(columns.length, 1)} toolbar={Boolean(filterColumn) || showViewOptions} />
+  }
+
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2 py-4">
+    <div className="min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 px-2 py-2">
         {filterColumn ? (
           <Input
             placeholder={filterPlaceholder}
@@ -137,7 +151,7 @@ export function DataTable<TData extends RowData>({
           />
         ) : null}
         {toolbar}
-        <DataTableViewOptions table={table} />
+        {showViewOptions ? <DataTableViewOptions table={table} /> : null}
       </div>
       <div className="rounded-md border">
         <Table>
@@ -160,7 +174,11 @@ export function DataTable<TData extends RowData>({
                 const open = Boolean(expanded[row.id])
                 return (
                   <React.Fragment key={row.id}>
-                    <TableRow>
+                    <TableRow
+                      data-state={isRowSelected?.(row.original) ? "selected" : undefined}
+                      className={onRowClick ? "cursor-pointer" : undefined}
+                      onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                    >
                       {row.getVisibleCells().map((cell) => {
                         const action = isActionColumn(cell.column)
                         const content =
@@ -174,7 +192,7 @@ export function DataTable<TData extends RowData>({
                                 aria-label={open ? "Collapse row" : "Expand row"}
                                 onClick={() => setExpanded((current) => ({ ...current, [row.id]: !open }))}
                               >
-                                {open ? <ChevronDown /> : <ChevronRight />}
+                                <ChevronRight className={cn("transition-transform duration-300 ease-out", open && "rotate-90")} />
                               </Button>
                             ) : null
                           ) : (
@@ -187,36 +205,66 @@ export function DataTable<TData extends RowData>({
                         )
                       })}
                     </TableRow>
-                    {open && canExpand ? (
-                      subItems.length ? (
-                        subItems.map((child, index) => {
-                          const childId = getRowId?.(child) ?? `${row.id}:${index}`
-                          return (
-                            <TableRow key={childId} className="bg-muted/30 hover:bg-muted/40">
-                              {row.getVisibleCells().map((cell) => {
-                                const action = isActionColumn(cell.column)
-                                const content =
-                                  cell.column.id === "expander" || action ? null : renderLooseCell(cell.column, child)
-                                return (
-                                  <TableCell
-                                    key={`${childId}-${cell.column.id}`}
-                                    className={columnClassName(cell.column, "cell")}
-                                  >
-                                    {action ? <div className="flex justify-end gap-1">{content}</div> : content}
-                                  </TableCell>
-                                )
-                              })}
+                    {canExpand
+                      ? subItems.length
+                        ? subItems.map((child, index) => {
+                            const childId = getRowId?.(child) ?? `${row.id}:${index}`
+                            return (
+                              <TableRow
+                                key={childId}
+                                aria-hidden={!open}
+                                className={cn(
+                                  "bg-muted/30 hover:bg-muted/40",
+                                  !open && "pointer-events-none border-b-0 hover:bg-transparent",
+                                )}
+                              >
+                                {row.getVisibleCells().map((cell) => {
+                                  const action = isActionColumn(cell.column)
+                                  const content =
+                                    cell.column.id === "expander" || action ? null : renderLooseCell(cell.column, child)
+                                  return (
+                                    <TableCell
+                                      key={`${childId}-${cell.column.id}`}
+                                      className={cn(columnClassName(cell.column, "cell"), "min-w-max p-0")}
+                                    >
+                                      <div
+                                        className={cn(
+                                          "grid transition-[grid-template-rows] duration-300 ease-out",
+                                          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                                        )}
+                                      >
+                                        <div
+                                          className={cn(
+                                            "min-h-0 min-w-max overflow-hidden transition-opacity duration-300",
+                                            open ? "opacity-100" : "opacity-0",
+                                          )}
+                                        >
+                                          <div className={cn("px-2 py-2", action && "flex justify-end gap-1")}>{content}</div>
+                                        </div>
+                                      </div>
+                                    </TableCell>
+                                  )
+                                })}
+                              </TableRow>
+                            )
+                          })
+                        : (
+                            <TableRow aria-hidden={!open} className={cn(!open && "pointer-events-none border-b-0")}>
+                              <TableCell colSpan={columnCount} className="p-0">
+                                <div
+                                  className={cn(
+                                    "grid transition-[grid-template-rows] duration-300 ease-out",
+                                    open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+                                  )}
+                                >
+                                  <div className={cn("min-h-0 overflow-hidden", open ? "opacity-100" : "opacity-0")}>
+                                    <div className="bg-muted/30 px-2 py-2 text-muted-foreground">{emptySubRows}</div>
+                                  </div>
+                                </div>
+                              </TableCell>
                             </TableRow>
                           )
-                        })
-                      ) : (
-                        <TableRow>
-                          <TableCell colSpan={columnCount} className="bg-muted/30 text-muted-foreground">
-                            {emptySubRows}
-                          </TableCell>
-                        </TableRow>
-                      )
-                    ) : null}
+                      : null}
                   </React.Fragment>
                 )
               })

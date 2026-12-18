@@ -9,9 +9,6 @@ import { createClient } from "@/lib/supabase/client"
 
 const later = [
   { name: "Human Resources", detail: "Attendance, payroll, leave, and employee management." },
-  { name: "Manufacturing", detail: "Raw materials, bills of materials, and production." },
-  { name: "CRM", detail: "Customer segmentation, loyalty, and marketing." },
-  { name: "Advanced Reporting", detail: "Custom reports, forecasting, and deeper analytics." },
 ]
 
 export function ExtensionsPage({ businessKey }: { businessKey: string }) {

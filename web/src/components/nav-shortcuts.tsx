@@ -15,7 +15,6 @@ import {
   PlusIcon,
   ScrollTextIcon,
   Settings2Icon,
-  ShoppingCartIcon,
   Trash2Icon,
   TruckIcon,
   UsersIcon,
@@ -55,8 +54,6 @@ const defaults: Shortcut[] = [
 const sectionIcons: Record<string, LucideIcon> = {
   Home: LayoutDashboardIcon,
   "Point of Sale": MonitorIcon,
-  "Online orders": ShoppingCartIcon,
-  Sales: ShoppingCartIcon,
   Customers: UsersIcon,
   Procurement: TruckIcon,
   Products: PackageIcon,

@@ -8,12 +8,13 @@ import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { DataTableRowActions } from "@/components/data-table/data-table-row-actions"
-import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
+import { useListReady } from "@/components/ui/skeleton"
 import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -36,6 +37,7 @@ import {
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/sonner"
+import { useCanManage } from "@/lib/access"
 import { useBusiness } from "@/lib/flow/use-business"
 import type { Json } from "@/lib/supabase/database.types"
 
@@ -54,9 +56,12 @@ type LocationRow = {
   line: string
   is_active: boolean
   fulfillment_warehouse_id: string | null
+  parent_store_id: string | null
+  stock_warehouse_id: string | null
   warehouse: string
-  place_id: string | null
-  place: string
+  register: string
+  attachedWarehouseId: string | null
+  registerId: string | null
   sales_channel: string | null
 }
 
@@ -77,75 +82,125 @@ function asKind(value: string): Kind {
   return "store"
 }
 
+function warehouseLabel(
+  row: { id: string; kind: string; stock_warehouse_id: string | null },
+  rows: { id: string; name: string; kind: string; parent_store_id: string | null; is_active: boolean }[],
+) {
+  if (asKind(row.kind) === "warehouse") return "External"
+  const attached = rows.find((item) => asKind(item.kind) === "warehouse" && item.parent_store_id === row.id)
+  if (attached) return "Warehouse"
+  if (!row.stock_warehouse_id) return "—"
+  return rows.find((item) => item.id === row.stock_warehouse_id)?.name ?? "Warehouse"
+}
+
+function locationCount(rows: LocationRow[]) {
+  if (rows.length === 0) return "No locations yet."
+  const stores = rows.filter((row) => row.kind !== "warehouse").length
+  const standalone = rows.length - stores
+  const parts: string[] = []
+  if (stores > 0) parts.push(`${stores} store${stores === 1 ? "" : "s"}`)
+  if (standalone > 0) parts.push(`${standalone} external warehouse${standalone === 1 ? "" : "s"}`)
+  return parts.join(", ")
+}
+
+type SetupStep = "kind" | "channel" | "address" | "warehouse" | "register"
+
 const emptyDraft = {
   id: null as string | null,
   name: "",
-  kind: "warehouse" as Kind,
+  kind: "store" as Kind,
   line: "",
   isActive: true,
   fulfillmentWarehouseId: "",
-  placeId: "",
-  newPlace: "",
   channel: "" as "" | keyof typeof channels,
+  addRegister: false,
 }
 
 export function LocationsDesk({ businessKey }: { businessKey: string }) {
   const { supabase, business, ready, error: loadError } = useBusiness(businessKey)
+  const { ready: listReady, markReady } = useListReady(business?.id)
+  const canManage = useCanManage(supabase, business?.id ?? null)
   const [rows, setRows] = useState<LocationRow[]>([])
-  const [places, setPlaces] = useState<{ id: string; name: string }[]>([])
+  const [attachedWarehouses, setAttachedWarehouses] = useState<{ id: string; parent_store_id: string; is_active: boolean }[]>([])
+  const [registers, setRegisters] = useState<{ id: string; location_id: string }[]>([])
   const [draft, setDraft] = useState(emptyDraft)
+  const [step, setStep] = useState<SetupStep>("kind")
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<LocationRow | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [businessAddress, setBusinessAddress] = useState("")
+  const [savingAddress, setSavingAddress] = useState(false)
 
   const reload = useCallback(async () => {
     if (!business) return
-    const [locationResult, placeResult] = await Promise.all([
+    const [locationResult, registerResult, settingsResult] = await Promise.all([
       supabase
         .from("locations")
-        .select("id, name, kind, address, is_active, fulfillment_warehouse_id, place_id, sales_channel")
+        .select("id, name, kind, address, is_active, fulfillment_warehouse_id, parent_store_id, stock_warehouse_id, place_id, sales_channel")
         .eq("business_id", business.id)
         .order("name"),
-      supabase.from("places").select("id, name, address").eq("business_id", business.id).order("name"),
+      supabase.from("registers").select("id, location_id").eq("business_id", business.id),
+      supabase.from("business_settings").select("address").eq("business_id", business.id).maybeSingle(),
     ])
-    if (locationResult.error || placeResult.error) {
-      toast.error(locationResult.error?.message ?? placeResult.error?.message ?? "Couldn't load locations.")
+    if (locationResult.error || registerResult.error || settingsResult.error) {
+      toast.error(locationResult.error?.message ?? registerResult.error?.message ?? settingsResult.error?.message ?? "Couldn't load locations.")
       return
     }
+    setBusinessAddress(addressLine(settingsResult.data?.address ?? null))
     const data = locationResult.data ?? []
-    const placeRows = placeResult.data ?? []
-    setPlaces(placeRows)
-    const names = new Map(data.map((row) => [row.id, row.name]))
-    const placeNames = new Map(placeRows.map((row) => [row.id, row.name]))
-    const placeLines = new Map(placeRows.map((row) => [row.id, addressLine(row.address)]))
+    const registerRows = registerResult.data ?? []
+    setRegisters(registerRows)
+    setAttachedWarehouses(
+      data
+        .filter((row) => asKind(row.kind) === "warehouse" && row.parent_store_id)
+        .map((row) => ({ id: row.id, parent_store_id: row.parent_store_id as string, is_active: row.is_active })),
+    )
+    const visible = data.filter((row) => !(asKind(row.kind) === "warehouse" && row.parent_store_id))
     setRows(
-      data.map((row) => ({
+      visible.map((row) => {
+        const attached = data.find((item) => asKind(item.kind) === "warehouse" && item.parent_store_id === row.id)
+        const register = registerRows.find((item) => item.location_id === row.id)
+        const selling = asKind(row.kind) !== "warehouse"
+        const hidden = selling && !row.is_active
+        return {
         id: row.id,
         name: row.name,
         kind: asKind(row.kind),
-        line: addressLine(row.address) || (row.place_id ? placeLines.get(row.place_id) ?? "" : ""),
+        line: addressLine(row.address),
         is_active: row.is_active,
         fulfillment_warehouse_id: row.fulfillment_warehouse_id,
-        warehouse: row.fulfillment_warehouse_id ? names.get(row.fulfillment_warehouse_id) ?? "Warehouse" : "—",
-        place_id: row.place_id,
-        place: row.place_id ? placeNames.get(row.place_id) ?? "Place" : "—",
+        parent_store_id: row.parent_store_id,
+        stock_warehouse_id: row.stock_warehouse_id,
+        warehouse: hidden ? "—" : warehouseLabel(row, data),
+        register: !selling || hidden ? "—" : register ? "Register" : "—",
+        attachedWarehouseId: attached?.id ?? null,
+        registerId: register?.id ?? null,
         sales_channel: row.sales_channel,
-      })),
+        }
+      }),
     )
   }, [business, supabase])
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    if (!business) return
+    let stop = false
+    void reload().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [business, reload, markReady])
 
   const warehouses = rows.filter((row) => row.kind === "warehouse")
   const warehouseItems = Object.fromEntries(warehouses.map((row) => [row.id, row.name]))
-  const placeItems = Object.fromEntries(places.map((place) => [place.id, place.name]))
   const sells = draft.kind === "store" || draft.kind === "site"
+  const editing = draft.id !== null
 
   function openCreate() {
     setDraft(emptyDraft)
+    setStep("kind")
     setOpen(true)
   }
 
@@ -156,63 +211,136 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       kind: row.kind,
       line: row.line,
       isActive: row.is_active,
-      fulfillmentWarehouseId: row.fulfillment_warehouse_id ?? "",
-      placeId: row.place_id ?? "",
-      newPlace: "",
+      fulfillmentWarehouseId: row.stock_warehouse_id ?? "",
       channel: row.sales_channel === "online" || row.sales_channel === "both" || row.sales_channel === "physical" ? row.sales_channel : "",
+      addRegister: false,
     })
+    setStep("address")
     setOpen(true)
   }
 
-  async function save() {
+  function chooseKind(kind: "store" | "warehouse") {
+    setDraft((current) => ({ ...current, kind, addRegister: false }))
+    setStep("channel")
+  }
+
+  function chooseChannel(channel: keyof typeof channels) {
+    setDraft((current) => ({ ...current, channel }))
+    setStep("address")
+  }
+
+  function continueFromAddress() {
+    const name = draft.name.trim()
+    if (!name) {
+      toast.error("Enter a name for the location.")
+      return
+    }
+    if (!sells) {
+      void save(false)
+      return
+    }
+    setStep("warehouse")
+  }
+
+  async function save(addRegister: boolean) {
     if (!business) return
     const name = draft.name.trim()
     if (!name) {
       toast.error("Enter a name for the location.")
       return
     }
-    if (sells && draft.isActive && !draft.fulfillmentWarehouseId) {
-      toast.error("An active store needs a warehouse.")
-      return
-    }
     setSaving(true)
-    let placeId = draft.placeId || null
-    const placeName = draft.newPlace.trim()
-    if (placeName) {
-      const created = await supabase
-        .from("places")
-        .insert({ business_id: business.id, name: placeName, address: { line: draft.line.trim() } })
-        .select("id")
-        .single()
-      if (created.error || !created.data) {
-        setSaving(false)
-        toast.error(created.error?.message ?? "Couldn't add the place.")
-        return
-      }
-      placeId = created.data.id
-    }
-    const channel = sells && (draft.channel === "physical" || draft.channel === "online" || draft.channel === "both") ? draft.channel : null
+    const channel = draft.channel === "physical" || draft.channel === "online" || draft.channel === "both" ? draft.channel : null
+    const line = draft.line.trim()
     const payload = {
       name,
-      kind: draft.kind,
-      address: { line: draft.line.trim() },
+      kind: draft.kind === "site" ? "site" : sells ? "store" : "warehouse",
+      address: { line },
       is_active: draft.isActive,
-      fulfillment_warehouse_id: sells ? draft.fulfillmentWarehouseId || null : null,
-      place_id: placeId,
+      parent_store_id: null,
+      stock_warehouse_id: sells ? draft.fulfillmentWarehouseId || null : null,
       sales_channel: channel,
     }
     const result = draft.id
-      ? await supabase.from("locations").update(payload).eq("id", draft.id).eq("business_id", business.id)
-      : await supabase.from("locations").insert({ ...payload, business_id: business.id })
-    setSaving(false)
-    if (result.error) {
-      toast.error(result.error.message)
+      ? await supabase.from("locations").update(payload).eq("id", draft.id).eq("business_id", business.id).select("id").single()
+      : await supabase.from("locations").insert({ ...payload, business_id: business.id }).select("id").single()
+    if (result.error || !result.data) {
+      setSaving(false)
+      toast.error(result.error?.message ?? "Couldn't save the location.")
       return
     }
+    if (sells) {
+      const warehouse = await ensureWarehouse(result.data.id, line)
+      if (warehouse.error || !warehouse.id) {
+        setSaving(false)
+        toast.error(warehouse.error ?? "Couldn't assign the warehouse.")
+        await reload()
+        return
+      }
+      if (addRegister) {
+        const registerError = await ensureRegister(result.data.id, warehouse.id, true)
+        if (registerError) {
+          setSaving(false)
+          toast.error(registerError)
+          await reload()
+          return
+        }
+      }
+    }
+    setSaving(false)
     toast.success(draft.id ? "Location saved." : "Location added.")
     setOpen(false)
     setDraft(emptyDraft)
+    setStep("kind")
     await reload()
+  }
+
+  async function ensureWarehouse(storeId: string, line: string) {
+    const existing = attachedWarehouses.find((item) => item.parent_store_id === storeId)
+    if (existing) {
+      const result = await supabase.from("locations").update({ address: { line }, is_active: draft.isActive }).eq("id", existing.id).eq("business_id", business?.id ?? "")
+      return { id: existing.id, error: result.error?.message ?? null }
+    }
+    const created = await supabase
+      .from("locations")
+      .insert({
+        business_id: business?.id ?? "",
+        name: "Warehouse",
+        kind: "warehouse",
+        address: { line },
+        is_active: true,
+        parent_store_id: storeId,
+      })
+      .select("id")
+      .single()
+    return { id: created.data?.id ?? null, error: created.error?.message ?? (created.data ? null : "Couldn't assign the warehouse.") }
+  }
+
+  async function ensureRegister(storeId: string, warehouseId: string, create: boolean) {
+    const existing = registers.find((item) => item.location_id === storeId)
+    if (existing || !create) return null
+    const result = await supabase.from("registers").insert({
+      business_id: business?.id ?? "",
+      name: "Register",
+      location_id: storeId,
+      warehouse_id: warehouseId,
+    })
+    return result.error?.message ?? null
+  }
+
+  async function saveAddress() {
+    if (!business) return
+    setSavingAddress(true)
+    const { error } = await supabase
+      .from("business_settings")
+      .update({ address: { line: businessAddress.trim() } })
+      .eq("business_id", business.id)
+    setSavingAddress(false)
+    if (error) {
+      toast.error(error.message)
+      return
+    }
+    toast.success("Address saved.")
   }
 
   async function remove() {
@@ -235,19 +363,15 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
         accessorKey: "name",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Name" />,
         filterFn: "includesString",
-      },
-      {
-        accessorKey: "kind",
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Kind" />,
-        cell: ({ row }) => kinds[row.original.kind],
+        cell: ({ row }) => row.original.name,
       },
       {
         accessorKey: "warehouse",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Warehouse" />,
       },
       {
-        accessorKey: "place",
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Place" />,
+        accessorKey: "register",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Register" />,
       },
       {
         accessorKey: "line",
@@ -263,7 +387,11 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
         accessorKey: "is_active",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Active" />,
         cell: ({ row }) => (
-          <StatusBadge status={row.original.is_active ? "active" : "inactive"} />
+          <span
+            className={`inline-block size-2 rounded-full ${row.original.is_active ? "bg-positive" : "bg-destructive"}`}
+            title={row.original.is_active ? "Active" : "Inactive"}
+            aria-label={row.original.is_active ? "Active" : "Inactive"}
+          />
         ),
       },
       {
@@ -273,7 +401,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
         cell: ({ row }) => <DataTableRowActions onEdit={() => openEdit(row.original)} onDelete={() => setPendingDelete(row.original)} />,
       },
     ],
-    [],
+    [attachedWarehouses, registers],
   )
 
   return (
@@ -282,7 +410,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-xl font-medium tracking-tight">Locations</h1>
           <p className="text-sm text-muted-foreground">
-            Stores, warehouses, and other sites for {business?.name ?? "this business"}. A store sells stock from one warehouse.
+            Stores for {business?.name ?? "this business"}. A store gets its own warehouse, and a register when you set it up. An external warehouse is a separate location a store can connect to.
           </p>
         </div>
         <Button type="button" disabled={!ready || !business} onClick={openCreate}>
@@ -292,112 +420,60 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
       <Card>
         <CardHeader>
-          <CardTitle>Sites</CardTitle>
-          <CardDescription>{rows.length === 0 ? "No locations yet." : `${rows.length} locations`}</CardDescription>
+          <CardTitle>Business address</CardTitle>
+          <CardDescription>Printed on receipts. Each store still keeps its own address.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={columns} data={rows} filterColumn="name" filterPlaceholder="Search locations…" empty="Add a warehouse or store to start." getRowId={(row) => row.id} />
+          <Field>
+            <FieldLabel htmlFor="business-address">Address</FieldLabel>
+            <Input id="business-address" value={businessAddress} disabled={!canManage} onValueChange={setBusinessAddress} />
+          </Field>
+        </CardContent>
+        <CardFooter>
+          <Button type="button" disabled={!ready || !business || savingAddress || !canManage} onClick={() => void saveAddress()}>
+            {savingAddress ? "Saving…" : "Save address"}
+          </Button>
+        </CardFooter>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Sites</CardTitle>
+          <CardDescription>{locationCount(rows)}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <DataTable columns={columns} data={rows} filterColumn="name" filterPlaceholder="Search locations…" empty="Add a store or an external warehouse to start." getRowId={(row) => row.id} loading={!listReady} />
         </CardContent>
       </Card>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{draft.id ? "Edit location" : "Add a location"}</DialogTitle>
-            <DialogDescription>Warehouses receive stock. Stores and sites sell from a warehouse.</DialogDescription>
+            <DialogTitle>
+              {editing ? (sells ? "Edit store" : "Edit external warehouse") : step === "kind" ? "Add a location" : step === "channel" ? (sells ? "Store" : "External warehouse") : step === "warehouse" ? "Warehouse" : step === "register" ? "Register" : "Address"}
+            </DialogTitle>
+            <DialogDescription>
+              {editing
+                ? sells
+                  ? "The warehouse and register stay with this store. An external warehouse is a separate location this store can connect to."
+                  : "An external warehouse is its own location. Stores can connect to it."
+                : step === "kind"
+                  ? "Add a store or an external warehouse."
+                  : step === "channel"
+                    ? "Choose physical, online, or both."
+                    : step === "warehouse"
+                      ? "A warehouse is assigned to this store, at the same address."
+                      : step === "register"
+                        ? "A store needs a register. It sells from the warehouse assigned to the store."
+                        : "The address is the place for this location."}
+            </DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="location-name">Name</FieldLabel>
-              <Input
-                id="location-name"
-                value={draft.name}
-                placeholder="North warehouse"
-                onValueChange={(value) => setDraft((current) => ({ ...current, name: value }))}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="location-place">Place</FieldLabel>
-              {places.length > 0 ? (
-                <Select
-                  value={draft.placeId}
-                  items={placeItems}
-                  onValueChange={(value) => setDraft((current) => ({ ...current, placeId: value ?? "" }))}
-                >
-                  <SelectTrigger id="location-place" className="w-full">
-                    <SelectValue placeholder="Choose a place" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {places.map((place) => (
-                      <SelectItem key={place.id} value={place.id}>
-                        {place.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <p className="text-sm text-muted-foreground">No places yet. Create one below, or leave this location ungrouped.</p>
-              )}
-              <Input
-                value={draft.newPlace}
-                placeholder="Or create a place"
-                onValueChange={(value) => setDraft((current) => ({ ...current, newPlace: value }))}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="location-kind">Kind</FieldLabel>
-              <Select
-                value={draft.kind}
-                items={kinds}
-                onValueChange={(value) =>
-                  setDraft((current) => ({
-                    ...current,
-                    kind: asKind(value ?? "warehouse"),
-                    fulfillmentWarehouseId: asKind(value ?? "warehouse") === "warehouse" ? "" : current.fulfillmentWarehouseId,
-                  }))
-                }
-              >
-                <SelectTrigger id="location-kind" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(kinds).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            {sells ? (
+          {editing ? (
+            <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="location-warehouse">Warehouse</FieldLabel>
-                {warehouses.filter((row) => row.id !== draft.id).length > 0 ? (
-                  <Select
-                    value={draft.fulfillmentWarehouseId}
-                    items={warehouseItems}
-                    onValueChange={(value) => setDraft((current) => ({ ...current, fulfillmentWarehouseId: value ?? "" }))}
-                  >
-                    <SelectTrigger id="location-warehouse" className="w-full">
-                      <SelectValue placeholder="Choose a warehouse" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {warehouses
-                        .filter((row) => row.id !== draft.id)
-                        .map((row) => (
-                          <SelectItem key={row.id} value={row.id}>
-                            {row.name}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Add a warehouse before this store can sell.</p>
-                )}
+                <FieldLabel htmlFor="location-name">Name</FieldLabel>
+                <Input id="location-name" value={draft.name} onValueChange={(value) => setDraft((current) => ({ ...current, name: value }))} />
               </Field>
-            ) : null}
-            {sells ? (
               <Field>
-                <FieldLabel htmlFor="location-channel">Sales channel</FieldLabel>
+                <FieldLabel htmlFor="location-channel">Channel</FieldLabel>
                 <Select
                   value={draft.channel}
                   items={channels}
@@ -413,39 +489,119 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
                   </SelectTrigger>
                   <SelectContent>
                     {Object.entries(channels).map(([value, label]) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </Field>
-            ) : null}
-            <Field>
-              <FieldLabel htmlFor="location-address">Address</FieldLabel>
-              <Input
-                id="location-address"
-                value={draft.line}
-                placeholder="Street, city"
-                onValueChange={(value) => setDraft((current) => ({ ...current, line: value }))}
-              />
-            </Field>
-            <Field orientation="horizontal">
-              <Switch
-                id="location-active"
-                checked={draft.isActive}
-                onCheckedChange={(checked) => setDraft((current) => ({ ...current, isActive: checked }))}
-              />
-              <FieldLabel htmlFor="location-active">Active</FieldLabel>
-            </Field>
-          </FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="location-address">Address</FieldLabel>
+                <Input id="location-address" value={draft.line} placeholder="Street, city" onValueChange={(value) => setDraft((current) => ({ ...current, line: value }))} />
+              </Field>
+              {sells ? (
+                <Field>
+                  <FieldLabel>Warehouse</FieldLabel>
+                  <p className="text-sm text-muted-foreground">
+                    {attachedWarehouses.some((item) => item.parent_store_id === draft.id) ? "Warehouse" : "A warehouse will be assigned when you save."}
+                  </p>
+                </Field>
+              ) : null}
+              {sells ? (
+                <Field>
+                  <FieldLabel>Register</FieldLabel>
+                  {registers.some((item) => item.location_id === draft.id) || draft.addRegister ? (
+                    <p className="text-sm text-muted-foreground">Register</p>
+                  ) : (
+                    <Button type="button" variant="outline" onClick={() => setDraft((current) => ({ ...current, addRegister: true }))}>
+                      Add register
+                    </Button>
+                  )}
+                </Field>
+              ) : null}
+              {sells && warehouses.length > 0 ? (
+                <Field>
+                  <FieldLabel htmlFor="location-warehouse">External warehouse</FieldLabel>
+                  <Select
+                    value={draft.fulfillmentWarehouseId || "none"}
+                    items={{ none: "None", ...warehouseItems }}
+                    onValueChange={(value) => setDraft((current) => ({ ...current, fulfillmentWarehouseId: !value || value === "none" ? "" : value }))}
+                  >
+                    <SelectTrigger id="location-warehouse" className="w-full">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {warehouses.map((row) => (
+                        <SelectItem key={row.id} value={row.id}>{row.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : null}
+              <Field orientation="horizontal">
+                <Switch id="location-active" checked={draft.isActive} onCheckedChange={(checked) => setDraft((current) => ({ ...current, isActive: checked }))} />
+                <FieldLabel htmlFor="location-active">Active</FieldLabel>
+              </Field>
+            </FieldGroup>
+          ) : step === "kind" ? (
+            <div className="flex flex-col gap-2">
+              <Button type="button" variant="outline" onClick={() => chooseKind("store")}>Store</Button>
+              <Button type="button" variant="outline" onClick={() => chooseKind("warehouse")}>External warehouse</Button>
+            </div>
+          ) : step === "channel" ? (
+            <div className="flex flex-col gap-2">
+              {Object.entries(channels).map(([value, label]) => (
+                <Button key={value} type="button" variant="outline" onClick={() => chooseChannel(value as keyof typeof channels)}>{label}</Button>
+              ))}
+            </div>
+          ) : step === "address" ? (
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="location-name">Name</FieldLabel>
+                <Input id="location-name" value={draft.name} placeholder={sells ? "Store name" : "Warehouse name"} onValueChange={(value) => setDraft((current) => ({ ...current, name: value }))} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="location-address">Address</FieldLabel>
+                <Input id="location-address" value={draft.line} placeholder="Street, city" onValueChange={(value) => setDraft((current) => ({ ...current, line: value }))} />
+              </Field>
+            </FieldGroup>
+          ) : step === "warehouse" ? (
+            <p className="text-sm text-muted-foreground">Warehouse</p>
+          ) : (
+            <p className="text-sm text-muted-foreground">Register</p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="button" disabled={!ready || !business || saving} onClick={() => void save()}>
-              {saving ? "Saving…" : draft.id ? "Save location" : "Add location"}
-            </Button>
+            {step !== "kind" && !editing ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setStep(step === "channel" ? "kind" : step === "address" ? "channel" : step === "warehouse" ? "address" : "warehouse")}
+              >
+                Back
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            )}
+            {editing ? (
+              <Button type="button" disabled={!ready || !business || saving} onClick={() => void save(draft.addRegister)}>
+                {saving ? "Saving…" : "Save location"}
+              </Button>
+            ) : step === "address" ? (
+              <Button type="button" disabled={!ready || !business || saving} onClick={continueFromAddress}>
+                {saving ? "Saving…" : sells ? "Continue" : "Set up warehouse"}
+              </Button>
+            ) : step === "warehouse" ? (
+              <Button type="button" onClick={() => setStep("register")}>Continue</Button>
+            ) : step === "register" ? (
+              <>
+                <Button type="button" variant="outline" disabled={!ready || !business || saving} onClick={() => void save(false)}>
+                  Set up without a register
+                </Button>
+                <Button type="button" disabled={!ready || !business || saving} onClick={() => void save(true)}>
+                  {saving ? "Saving…" : "Add register"}
+                </Button>
+              </>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>

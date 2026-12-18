@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 
 import { AuthCard, AuthProviders, type SocialProvider } from "@/components/auth-card"
 import { Button } from "@/components/ui/button"
@@ -11,7 +10,6 @@ import { startGoogleSignIn } from "@/lib/auth/google"
 import { createClient } from "@/lib/supabase/client"
 
 export function LoginForm() {
-  const router = useRouter()
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -34,8 +32,7 @@ export function LoginForm() {
       setMessage(error.message)
       return
     }
-    router.push("/app")
-    router.refresh()
+    window.location.assign("/app")
   }
 
   async function resetPassword(event: React.MouseEvent<HTMLButtonElement>) {

@@ -8,6 +8,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { FinanceScreen, FinanceSelect, FinanceTable, FinanceTabs, MetricRow, TabsContent } from "@/components/financials/finance-shell"
 import { StatusBadge } from "@/components/status-badge"
+import { useListReady } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -86,6 +87,7 @@ export function ExpensesDesk({ businessKey }: { businessKey: string }) {
 }
 
 function ExpensesBody({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const { ready: listReady, markReady } = useListReady(business.id)
   const [tab, setTab] = useState("all")
   const [rows, setRows] = useState<ExpenseRow[]>([])
   const [schedules, setSchedules] = useState<ScheduleRow[]>([])
@@ -118,8 +120,14 @@ function ExpensesBody({ business, supabase }: { business: BusinessRecord; supaba
   }, [business.id, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   const total = rows.filter((row) => row.status !== "void").reduce((sum, row) => sum + Number(row.amount), 0)
   const paid = rows.reduce((sum, row) => sum + Number(row.amount_paid), 0)
@@ -330,10 +338,10 @@ function ExpensesBody({ business, supabase }: { business: BusinessRecord; supaba
         ]}
       >
         <TabsContent value="all" className="pt-4">
-          <FinanceTable columns={columns} data={rows} filterColumn="vendor" filterPlaceholder="Search expenses…" empty="No expenses yet" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={columns} data={rows} filterColumn="vendor" filterPlaceholder="Search expenses…" empty="No expenses yet" getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="recurring" className="pt-4">
-          <FinanceTable columns={scheduleColumns} data={schedules} filterColumn="vendor" filterPlaceholder="Search schedules…" empty="No recurring schedules" getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={scheduleColumns} data={schedules} filterColumn="vendor" filterPlaceholder="Search schedules…" empty="No recurring schedules" getRowId={(row) => row.id} />
         </TabsContent>
       </FinanceTabs>
 

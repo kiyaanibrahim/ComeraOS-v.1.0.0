@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
 
 import { AuthCard, AuthProviders, type SocialProvider } from "@/components/auth-card"
 import { Button } from "@/components/ui/button"
@@ -17,7 +16,6 @@ const planNames: Record<string, string> = {
 }
 
 export function SignupForm({ plan }: { plan?: string }) {
-  const router = useRouter()
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const chosen = plan ? planNames[plan] : null
@@ -43,8 +41,7 @@ export function SignupForm({ plan }: { plan?: string }) {
       return
     }
     if (data.session) {
-      router.push("/app")
-      router.refresh()
+      window.location.assign("/app")
       return
     }
     setMessage("Check your email to confirm the account, then log in.")

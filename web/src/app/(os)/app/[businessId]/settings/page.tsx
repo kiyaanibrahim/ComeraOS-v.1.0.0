@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 
 import { SettingsOverview } from "@/components/settings/settings-overview"
+import { PageSkeleton } from "@/components/ui/skeleton"
 
 export default function SettingsPage({
   params,
@@ -8,7 +9,7 @@ export default function SettingsPage({
   params: Promise<{ businessId: string }>
 }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <Overview params={params} />
     </Suspense>
   )

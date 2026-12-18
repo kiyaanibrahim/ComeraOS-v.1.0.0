@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 
 import { BusinessConfig } from "@/components/settings/business-config"
+import { PageSkeleton } from "@/components/ui/skeleton"
 
 export default function Page({
   params,
@@ -8,7 +9,7 @@ export default function Page({
   params: Promise<{ businessId: string }>
 }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <Config params={params} />
     </Suspense>
   )

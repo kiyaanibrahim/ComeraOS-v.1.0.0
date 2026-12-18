@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 
+import { TableSkeleton } from "@/components/ui/skeleton"
 import { type BusinessRecord, type FlowClient, useBusiness } from "@/lib/flow/use-business"
 
 const steps = [
@@ -31,12 +32,14 @@ export function FlowFrame({
   title,
   description,
   aside,
+  nav,
   children,
 }: {
   businessKey: string
   title: string
   description: string
   aside?: React.ReactNode
+  nav?: React.ReactNode
   children: (ctx: { business: BusinessRecord; supabase: FlowClient }) => React.ReactNode
 }) {
   const flow = useBusiness(businessKey)
@@ -53,11 +56,11 @@ export function FlowFrame({
         <div className="flex flex-col gap-2">
           <h1 className="font-heading text-xl font-medium tracking-tight">{title}</h1>
           <p className="text-sm text-muted-foreground">{description}</p>
-          <Chain businessKey={businessKey} />
+          {nav ?? <Chain businessKey={businessKey} />}
         </div>
         {aside}
       </div>
-      {!flow.ready ? <div className="h-40 animate-pulse rounded-xl bg-muted" /> : null}
+      {!flow.ready ? <TableSkeleton /> : null}
       {flow.ready && flow.error ? (
         <p className="text-sm text-destructive">{flow.error}</p>
       ) : null}

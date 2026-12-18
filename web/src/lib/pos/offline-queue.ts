@@ -63,6 +63,9 @@ export type CatalogCache = {
   acceptCash: boolean
   acceptCard: boolean
   acceptBank: boolean
+  creditEnabled?: boolean
+  defaultCreditLimit?: number
+  maxCreditLimit?: number
 }
 
 const catalogKey = (businessId: string) => `comera.offline.catalog.${businessId}`

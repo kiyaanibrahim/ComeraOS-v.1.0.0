@@ -2,6 +2,8 @@
 
 import { useSyncExternalStore } from "react"
 
+import type { ReceiptDocument } from "@/lib/print/receipt"
+
 export type IslandReceipt = {
   billNumber: string
   lines: { name: string; quantity: number; amount: number }[]
@@ -12,6 +14,8 @@ export type IslandReceipt = {
   currency: string
   tendered: number | null
   change: number | null
+  document?: ReceiptDocument
+  printNow?: boolean
 }
 
 export type IslandConfirm = {

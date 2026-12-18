@@ -3,10 +3,11 @@ import { Suspense } from "react"
 import { RankedBarCard, SeriesAreaCard } from "@/components/analytics/stat-card"
 import { loadVisibleBusiness } from "@/lib/load-business"
 import { createClient } from "@/lib/supabase/server"
+import { PageSkeleton } from "@/components/ui/skeleton"
 
 export default function Page({ params }: { params: Promise<{ businessId: string }> }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <Analytics params={params} />
     </Suspense>
   )

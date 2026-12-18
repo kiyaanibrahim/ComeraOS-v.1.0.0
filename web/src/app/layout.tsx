@@ -1,4 +1,4 @@
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import "./globals.css"
 import { cn } from "@/lib/utils"
@@ -7,6 +7,11 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" })
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" })
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+}
 
 export const metadata: Metadata = {
   title: "ComeraOS",
@@ -34,7 +39,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn("h-full antialiased", geist.variable, geistMono.variable)}
+      className={cn("min-h-dvh overflow-x-clip antialiased", geist.variable, geistMono.variable)}
     >
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -44,7 +49,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-full bg-background font-sans text-foreground">
+      <body className="min-h-dvh overflow-x-clip bg-background font-sans text-foreground">
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"

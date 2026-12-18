@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 
 import { CashCounter, countPayload, countTotal, emptyCount } from "@/components/pos/pos-cash"
 import { PosScreen } from "@/components/pos/pos-screen"
@@ -17,7 +17,7 @@ type LocationRow = {
   id: string
   name: string
   kind: string
-  fulfillment_warehouse_id: string | null
+  parent_store_id: string | null
   is_active: boolean
 }
 type RegisterRow = {
@@ -27,13 +27,24 @@ type RegisterRow = {
   warehouse_id: string
   status: string
 }
-type SessionRow = {
+type PaymentRow = { method: string; amount: number; status: string }
+type SessionView = {
   id: string
   register_id: string
   opening_cash: number
   opened_at: string
   opened_by: string | null
   status: string
+  openerName: string | null
+  payments: PaymentRow[]
+  cashMoveNet: number
+}
+type SessionTotals = {
+  cashSales: number
+  cardSales: number
+  bankSales: number
+  saleCount: number
+  expectedCash: number
 }
 
 function openDuration(opened: string, now: number) {
@@ -63,7 +74,19 @@ function openedClock(opened: string, timeZone: string) {
     minute: "2-digit",
   })
 }
-type PaymentRow = { method: string; amount: number; status: string }
+function totalsFor(view: SessionView): SessionTotals {
+  const succeeded = view.payments.filter((row) => row.status === "succeeded")
+  const by = (want: string) => succeeded.filter((row) => row.method === want).reduce((sum, row) => sum + Number(row.amount), 0)
+  const cashSales = by("cash")
+  return {
+    cashSales,
+    cardSales: by("card"),
+    bankSales: by("bank_transfer"),
+    saleCount: succeeded.length,
+    expectedCash: view.opening_cash + cashSales + view.cashMoveNet,
+  }
+}
+
 type CountMode = "idle" | "open" | "close"
 type CloseSummary = {
   opening_cash: number
@@ -81,7 +104,7 @@ export function PosRegister({ businessKey }: { businessKey: string }) {
     <PosScreen
       businessKey={businessKey}
       title="Register"
-      description="Open and close the register."
+      description="Open and close each register."
       action={
         <Button nativeButton={false} variant="outline" render={<Link href={`/app/${businessKey}/pos`} />}>
           Go to Sell
@@ -96,23 +119,20 @@ export function PosRegister({ businessKey }: { businessKey: string }) {
 function RegisterDesk({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
   const [locations, setLocations] = useState<LocationRow[]>([])
   const [registers, setRegisters] = useState<RegisterRow[]>([])
-  const [session, setSession] = useState<SessionRow | null>(null)
-  const [opener, setOpener] = useState<string | null>(null)
-  const [payments, setPayments] = useState<PaymentRow[]>([])
+  const [sessions, setSessions] = useState<SessionView[]>([])
   const [now, setNow] = useState(() => Date.now())
   const [registerId, setRegisterId] = useState("")
   const [mode, setMode] = useState<CountMode>("idle")
   const [summary, setSummary] = useState<CloseSummary | null>(null)
   const [cashCount, setCashCount] = useState(() => emptyCount(business.currency))
   const [userId, setUserId] = useState<string | null>(null)
-  const [cashMoveNet, setCashMoveNet] = useState(0)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const [locationRes, registerRes] = await Promise.all([
+    const [locationRes, registerRes, authRes] = await Promise.all([
       supabase
         .from("locations")
-        .select("id, name, kind, fulfillment_warehouse_id, is_active")
+        .select("id, name, kind, parent_store_id, is_active")
         .eq("business_id", business.id)
         .order("name"),
       supabase
@@ -121,9 +141,11 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
         .eq("business_id", business.id)
         .eq("status", "active")
         .order("name"),
+      supabase.auth.getUser(),
     ])
     const error = locationRes.error || registerRes.error
     if (error) toast.error(error.message)
+    setUserId(authRes.data.user?.id ?? null)
 
     const places = locationRes.data ?? []
     const tills = (registerRes.data ?? []).filter(
@@ -132,105 +154,106 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
     setLocations(places)
     setRegisters(tills)
 
-    const nextRegisterId = registerId && tills.some((row) => row.id === registerId) ? registerId : tills[0]?.id || ""
-    setRegisterId(nextRegisterId)
-    if (!nextRegisterId) {
-      setSession(null)
-      setOpener(null)
-      setPayments([])
+    const sessionRes = await supabase
+      .from("register_sessions")
+      .select("id, register_id, opening_cash, opened_at, opened_by, status")
+      .eq("business_id", business.id)
+      .eq("status", "open")
+    if (sessionRes.error) toast.error(sessionRes.error.message)
+    const openSessions = (sessionRes.data ?? [])
+      .filter((row) => tills.some((till) => till.id === row.register_id))
+      .map((row) => ({
+        id: row.id,
+        register_id: row.register_id,
+        opening_cash: Number(row.opening_cash),
+        opened_at: row.opened_at,
+        opened_by: row.opened_by,
+        status: row.status,
+      }))
+    if (openSessions.length === 0) {
+      setSessions([])
       return
     }
 
-    const [{ data: auth }, sessionRes] = await Promise.all([
-      supabase.auth.getUser(),
-      supabase
-        .from("register_sessions")
-        .select("id, register_id, opening_cash, opened_at, opened_by, status")
-        .eq("business_id", business.id)
-        .eq("status", "open"),
-    ])
-    setUserId(auth.user?.id ?? null)
-    if (sessionRes.error) toast.error(sessionRes.error.message)
-    const mapped = (sessionRes.data ?? []).map((row) => ({
-      id: row.id,
-      register_id: row.register_id,
-      opening_cash: Number(row.opening_cash),
-      opened_at: row.opened_at,
-      opened_by: row.opened_by,
-      status: row.status,
-    }))
-    const open = mapped.find((row) => row.register_id === nextRegisterId) ?? null
-    setSession(
-      open
-        ? {
-            id: open.id,
-            register_id: open.register_id,
-            opening_cash: Number(open.opening_cash),
-            opened_at: open.opened_at,
-            opened_by: open.opened_by,
-            status: open.status,
-          }
-        : null,
-    )
-    if (!open) {
-      setOpener(null)
-      setPayments([])
-      setCashMoveNet(0)
-      return
-    }
-    const [paymentRes, profileRes, moveRes] = await Promise.all([
+    const sessionIds = openSessions.map((row) => row.id)
+    const openerIds = [...new Set(openSessions.map((row) => row.opened_by).filter((id): id is string => Boolean(id)))]
+    const [paymentRes, moveRes, profiles] = await Promise.all([
       supabase
         .from("payments")
-        .select("method, amount, status")
+        .select("method, amount, status, register_session_id")
         .eq("business_id", business.id)
-        .eq("register_session_id", open.id),
-      open.opened_by
-        ? supabase.from("profiles").select("display_name, email").eq("id", open.opened_by).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-      supabase.from("register_cash_moves").select("kind, amount").eq("business_id", business.id).eq("register_session_id", open.id),
+        .in("register_session_id", sessionIds),
+      supabase
+        .from("register_cash_moves")
+        .select("kind, amount, register_session_id")
+        .eq("business_id", business.id)
+        .in("register_session_id", sessionIds),
+      openerIds.length
+        ? supabase.from("profiles").select("id, display_name, email").in("id", openerIds)
+        : Promise.resolve({ data: [] as { id: string; display_name: string | null; email: string | null }[], error: null }),
     ])
     if (paymentRes.error) toast.error(paymentRes.error.message)
-    if (profileRes.error) toast.error(profileRes.error.message)
     if (moveRes.error) toast.error(moveRes.error.message)
-    setPayments(paymentRes.data ?? [])
-    const net = (moveRes.data ?? []).reduce((sum, row) => sum + (row.kind === "in" ? Number(row.amount) : -Number(row.amount)), 0)
-    setCashMoveNet(net)
-    const person = profileRes.data
-    setOpener(person?.display_name || person?.email || null)
-  }, [business.id, registerId, supabase])
+    if (profiles.error) toast.error(profiles.error.message)
+
+    const names = new Map((profiles.data ?? []).map((person) => [person.id, person.display_name || person.email || null]))
+    const paymentsBySession = new Map<string, PaymentRow[]>()
+    for (const row of paymentRes.data ?? []) {
+      if (!row.register_session_id) continue
+      const list = paymentsBySession.get(row.register_session_id) ?? []
+      list.push({ method: row.method, amount: Number(row.amount), status: row.status })
+      paymentsBySession.set(row.register_session_id, list)
+    }
+    const netBySession = new Map<string, number>()
+    for (const row of moveRes.data ?? []) {
+      const delta = row.kind === "in" ? Number(row.amount) : -Number(row.amount)
+      netBySession.set(row.register_session_id, (netBySession.get(row.register_session_id) ?? 0) + delta)
+    }
+    setSessions(
+      openSessions.map((row) => ({
+        ...row,
+        openerName: row.opened_by ? (names.get(row.opened_by) ?? null) : null,
+        payments: paymentsBySession.get(row.id) ?? [],
+        cashMoveNet: netBySession.get(row.id) ?? 0,
+      })),
+    )
+  }, [business.id, supabase])
 
   useEffect(() => {
     void load()
   }, [load])
 
   useEffect(() => {
-    if (!session) return
+    if (sessions.length === 0) return
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
     return () => window.clearInterval(timer)
-  }, [session?.id])
+  }, [sessions.length])
 
-  const selected = registers.find((row) => row.id === registerId) ?? null
   const placeName = useMemo(() => {
-    const map = new Map(locations.map((location) => [location.id, location.name]))
-    return (id: string) => map.get(id) ?? "Location"
+    return (id: string) => {
+      const location = locations.find((row) => row.id === id)
+      if (!location) return "Location"
+      if (location.parent_store_id) return locations.find((row) => row.id === location.parent_store_id)?.name ?? location.name
+      return location.name
+    }
   }, [locations])
   const counted = countTotal(cashCount, business.currency)
-  const sessionTotals = useMemo(() => {
-    const succeeded = payments.filter((row) => row.status === "succeeded")
-    const by = (want: string) => succeeded.filter((row) => row.method === want).reduce((sum, row) => sum + Number(row.amount), 0)
-    const cashSales = by("cash")
-    return {
-      cashSales,
-      cardSales: by("card"),
-      bankSales: by("bank_transfer"),
-      saleCount: succeeded.length,
-      expectedCash: (session?.opening_cash ?? 0) + cashSales + cashMoveNet,
-    }
-  }, [cashMoveNet, payments, session?.opening_cash])
-  const registerOpen = Boolean(session)
-  const heldByMe = Boolean(session && userId && session.opened_by === userId)
-  const heldByOther = Boolean(session && userId && session.opened_by !== userId)
+  const sessionByRegister = useMemo(() => {
+    const map = new Map<string, SessionView>()
+    for (const row of sessions) map.set(row.register_id, row)
+    return map
+  }, [sessions])
+  const ordered = useMemo(() => {
+    return [...registers].sort((a, b) => {
+      const aOpen = sessionByRegister.has(a.id) ? 0 : 1
+      const bOpen = sessionByRegister.has(b.id) ? 0 : 1
+      if (aOpen !== bOpen) return aOpen - bOpen
+      return placeName(a.location_id).localeCompare(placeName(b.location_id))
+    })
+  }, [placeName, registers, sessionByRegister])
+  const activeSession = sessionByRegister.get(registerId) ?? null
+  const activeRegister = registers.find((row) => row.id === registerId) ?? null
 
   function setDenom(value: number, raw: string) {
     const qty = Math.max(0, Math.floor(Number(raw) || 0))
@@ -238,12 +261,12 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
   }
 
   async function openRegister() {
-    if (!selected) return
+    if (!activeRegister) return
     setBusy(true)
     try {
       await callRpc(supabase, "open_register_session", {
         p_business_id: business.id,
-        p_register_id: selected.id,
+        p_register_id: activeRegister.id,
         p_opening_cash: counted,
         p_opening_count: countPayload(cashCount, business.currency),
       })
@@ -259,7 +282,7 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
   }
 
   async function closeRegister() {
-    if (!session) return
+    if (!activeSession) return
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       toast.error("Reconnect before closing the register.")
       return
@@ -271,7 +294,7 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
         "close_register_session",
         {
           p_business_id: business.id,
-          p_session_id: session.id,
+          p_session_id: activeSession.id,
           p_counted_cash: counted,
           p_closing_count: countPayload(cashCount, business.currency),
         },
@@ -300,13 +323,12 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
     }
   }
 
-  async function forceClose() {
-    if (!session) return
+  async function forceClose(target: SessionView) {
     setBusy(true)
     try {
       await callRpc(supabase, "force_close_register_session", {
         p_business_id: business.id,
-        p_session_id: session.id,
+        p_session_id: target.id,
       })
       toast.success("Register force closed.")
       await load()
@@ -341,146 +363,147 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
           </CardContent>
         </Card>
       ) : null}
-      <Card>
-        <CardHeader className="gap-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <CardTitle>Current state</CardTitle>
-              <CardDescription>
-                {selected
-                  ? `${selected.name} · ${placeName(selected.location_id)} · stock from ${placeName(selected.warehouse_id)}`
-                  : "No register yet."}
-              </CardDescription>
-            </div>
-            <StatusBadge status={registerOpen ? "open" : "closed"} />
-          </div>
-          {registers.length > 0 ? (
-            <div className="grid gap-2">
-              {registers.map((row) => (
-                  <button
-                    key={row.id}
-                    type="button"
-                    onClick={() => {
-                      setRegisterId(row.id)
-                      setMode("idle")
-                      setCashCount(emptyCount(business.currency))
-                    }}
-                    className={`rounded-xl border px-3 py-3 text-left ${registerId === row.id ? "ring-2 ring-ring" : ""}`}
-                  >
-                    <span className="font-medium">{row.name}</span>
-                    <p className="text-sm text-muted-foreground">{placeName(row.location_id)}</p>
-                  </button>
-                ))}
-            </div>
-          ) : null}
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          {registerOpen && session ? (
-            <div className="flex flex-col gap-4">
-              <div>
-                <p className="text-2xl font-medium tabular-nums">{openDuration(session.opened_at, now)}</p>
-                <p className="text-sm text-muted-foreground">
-                  Since {openedClock(session.opened_at, business.timezone)}
-                  {opener ? ` · ${opener}` : ""}
-                </p>
-              </div>
-              {heldByOther ? (
-                <p className="text-sm text-muted-foreground">Held by {opener ?? "another login"}. You can view this register.</p>
-              ) : null}
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
-                <div>
-                  <dt className="text-muted-foreground">Opening</dt>
-                  <dd className="tabular-nums">{money(session.opening_cash, business.currency)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Expected cash</dt>
-                  <dd className="tabular-nums">{money(sessionTotals.expectedCash, business.currency)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Sales</dt>
-                  <dd className="tabular-nums">{sessionTotals.saleCount}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Cash</dt>
-                  <dd className="tabular-nums">{money(sessionTotals.cashSales, business.currency)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Card</dt>
-                  <dd className="tabular-nums">{money(sessionTotals.cardSales, business.currency)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Bank transfer</dt>
-                  <dd className="tabular-nums">{money(sessionTotals.bankSales, business.currency)}</dd>
-                </div>
-              </dl>
-            </div>
-          ) : (
+      {registers.length === 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Current state</CardTitle>
+            <CardDescription>No register yet.</CardDescription>
+          </CardHeader>
+          <CardContent>
             <p className="text-sm text-muted-foreground">
-              {registers.length === 0 ? (
-                <>
-                  No register yet.{" "}
-                  <Link href={`/app/${business.slug}/settings/registers`} className="text-foreground underline">
-                    Add one in Business settings.
-                  </Link>
-                </>
-              ) : (
-                "Sell is locked until you open a register."
-              )}
+              No register yet.{" "}
+              <Link href={`/app/${business.slug}/settings/registers`} className="text-foreground underline">
+                Add one in Business settings.
+              </Link>
             </p>
-          )}
-          {selected && mode === "idle" && !heldByOther ? (
-            <Button
-              type="button"
-              className="w-full"
-              onClick={() => {
-                setCashCount(emptyCount(business.currency))
-                setMode(registerOpen ? "close" : "open")
-              }}
-            >
-              {registerOpen ? "Close register" : "Open register"}
-            </Button>
-          ) : null}
-          {heldByMe && mode === "idle" ? (
-            <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void forceClose()}>
-              Force close
-            </Button>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      {mode === "open" || mode === "close" ? (
-        <CashCounter
-          title={mode === "open" ? "Opening cash count" : "Closing cash count"}
-          description={
-            mode === "open" ? "Count the notes and coins already in the drawer." : "Count the cash left in the drawer, then close."
-          }
-          currency={business.currency}
-          count={cashCount}
-          total={counted}
-          onChange={setDenom}
-          breakdown={
-            mode === "close" && session
-              ? [
-                  ["Opening cash", session.opening_cash],
-                  ["Cash sales", sessionTotals.cashSales],
-                  ["Expected cash", sessionTotals.expectedCash],
-                  ["Counted cash", counted],
-                  ["Over / short", counted - sessionTotals.expectedCash],
-                  ["Card", sessionTotals.cardSales],
-                  ["Bank transfer", sessionTotals.bankSales],
-                  ["Sales", sessionTotals.saleCount],
-                ]
-              : null
-          }
-          onCancel={() => {
-            setCashCount(emptyCount(business.currency))
-            setMode("idle")
-          }}
-          actionLabel={mode === "open" ? (busy ? "Opening…" : "Open register") : busy ? "Closing…" : "Close register"}
-          actionDisabled={busy || !selected}
-          onAction={() => void (mode === "open" ? openRegister() : closeRegister())}
-        />
-      ) : null}
+          </CardContent>
+        </Card>
+      ) : (
+        ordered.map((row) => {
+          const session = sessionByRegister.get(row.id) ?? null
+          const totals = session ? totalsFor(session) : null
+          const heldByMe = Boolean(session && userId && session.opened_by === userId)
+          const heldByOther = Boolean(session && userId && session.opened_by !== userId)
+          const countingThis = mode !== "idle" && registerId === row.id
+          const title = placeName(row.location_id)
+          return (
+            <Fragment key={row.id}>
+              <Card>
+                <CardHeader>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <CardTitle>{title}</CardTitle>
+                      <CardDescription>
+                        {title} · stock from {placeName(row.warehouse_id)}
+                      </CardDescription>
+                    </div>
+                    <StatusBadge status={session ? "open" : "closed"} />
+                  </div>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  {session && totals ? (
+                    <div className="flex flex-col gap-4">
+                      <div>
+                        <p className="text-2xl font-medium tabular-nums">{openDuration(session.opened_at, now)}</p>
+                        <p className="text-sm text-muted-foreground">
+                          Since {openedClock(session.opened_at, business.timezone)}
+                          {session.openerName ? ` · ${session.openerName}` : ""}
+                        </p>
+                      </div>
+                      {heldByOther ? (
+                        <p className="text-sm text-muted-foreground">
+                          Held by {session.openerName ?? "another login"}. You can view this register.
+                        </p>
+                      ) : null}
+                      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                        <div>
+                          <dt className="text-muted-foreground">Opening</dt>
+                          <dd className="tabular-nums">{money(session.opening_cash, business.currency)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Expected cash</dt>
+                          <dd className="tabular-nums">{money(totals.expectedCash, business.currency)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Sales</dt>
+                          <dd className="tabular-nums">{totals.saleCount}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Cash</dt>
+                          <dd className="tabular-nums">{money(totals.cashSales, business.currency)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Card</dt>
+                          <dd className="tabular-nums">{money(totals.cardSales, business.currency)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted-foreground">Bank transfer</dt>
+                          <dd className="tabular-nums">{money(totals.bankSales, business.currency)}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Sell is locked until you open a register.</p>
+                  )}
+                  {mode === "idle" && !heldByOther ? (
+                    <Button
+                      type="button"
+                      className="w-full"
+                      onClick={() => {
+                        setRegisterId(row.id)
+                        setCashCount(emptyCount(business.currency))
+                        setMode(session ? "close" : "open")
+                      }}
+                    >
+                      {session ? "Close register" : "Open register"}
+                    </Button>
+                  ) : null}
+                  {mode === "idle" && heldByMe && session ? (
+                    <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void forceClose(session)}>
+                      Force close
+                    </Button>
+                  ) : null}
+                </CardContent>
+              </Card>
+              {countingThis ? (
+                <CashCounter
+                  title={mode === "open" ? "Opening cash count" : "Closing cash count"}
+                  description={
+                    mode === "open"
+                      ? "Count the notes and coins already in the drawer."
+                      : "Count the cash left in the drawer, then close."
+                  }
+                  currency={business.currency}
+                  count={cashCount}
+                  total={counted}
+                  onChange={setDenom}
+                  breakdown={
+                    mode === "close" && session && totals
+                      ? [
+                          ["Opening cash", session.opening_cash],
+                          ["Cash sales", totals.cashSales],
+                          ["Expected cash", totals.expectedCash],
+                          ["Counted cash", counted],
+                          ["Over / short", counted - totals.expectedCash],
+                          ["Card", totals.cardSales],
+                          ["Bank transfer", totals.bankSales],
+                          ["Sales", totals.saleCount],
+                        ]
+                      : null
+                  }
+                  onCancel={() => {
+                    setCashCount(emptyCount(business.currency))
+                    setMode("idle")
+                  }}
+                  actionLabel={mode === "open" ? (busy ? "Opening…" : "Open register") : busy ? "Closing…" : "Close register"}
+                  actionDisabled={busy || !activeRegister}
+                  onAction={() => void (mode === "open" ? openRegister() : closeRegister())}
+                />
+              ) : null}
+            </Fragment>
+          )
+        })
+      )}
     </div>
   )
 }

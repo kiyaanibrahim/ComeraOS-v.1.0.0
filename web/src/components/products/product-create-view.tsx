@@ -391,7 +391,7 @@ export function ProductCreateView({
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <div className="flex flex-col gap-3">
           <FormSection title="Product type" description="Choose how this product is sold.">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {TYPE_CARDS.map((item) => {
                 const Icon = item.icon
                 const selected = productType === item.id
@@ -703,7 +703,7 @@ export function ProductCreateView({
                     </button>
                   ))}
                   {components.map((component) => (
-                    <div key={component.component_id} className="grid items-center gap-2 sm:grid-cols-[1fr_88px_auto]">
+                    <div key={component.component_id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_auto]">
                       <div className="text-sm">{component.label}</div>
                       <Input
                         aria-label={`Quantity for ${component.label}`}

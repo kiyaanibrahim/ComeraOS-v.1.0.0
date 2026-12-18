@@ -325,7 +325,7 @@ export function OrganizationRegister({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[min(40rem,calc(100%-2rem))] overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Register your business</DialogTitle>
           <DialogDescription>

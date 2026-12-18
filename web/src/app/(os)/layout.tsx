@@ -4,6 +4,7 @@ import { connection } from "next/server"
 import { AppHeader } from "@/components/app-header"
 import { AppSidebar } from "@/components/app-sidebar"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { ShellSkeleton } from "@/components/ui/skeleton"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 
@@ -13,7 +14,7 @@ export default function OsLayout({
   children: React.ReactNode
 }>) {
   return (
-    <Suspense fallback={<div className="min-h-svh bg-background" />}>
+    <Suspense fallback={<ShellSkeleton />}>
       <AuthenticatedOs>{children}</AuthenticatedOs>
     </Suspense>
   )
@@ -28,9 +29,9 @@ async function AuthenticatedOs({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
       <AppSidebar />
-      <SidebarInset>
+      <SidebarInset className="min-h-0 min-w-0">
         <AppHeader />
-        <div className="flex flex-1 flex-col gap-4 p-4 pt-6">{children}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-clip overflow-y-auto p-4 sm:p-6">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   )

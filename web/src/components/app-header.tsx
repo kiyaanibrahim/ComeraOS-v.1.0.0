@@ -6,9 +6,7 @@ import { createPortal } from "react-dom"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowLeftIcon, BadgeCheckIcon, BellIcon, CheckCheckIcon, LogOutIcon, SearchIcon, SunIcon } from "lucide-react"
-import { motion, useReducedMotion } from "motion/react"
-
-import { DynamicIsland, DynamicIslandView, SHELL_SPRING } from "@/components/motion/dynamic-island"
+import { DynamicIsland, DynamicIslandView } from "@/components/motion/dynamic-island"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -61,7 +59,9 @@ function islandTone(notice: IslandToast | null, showing: boolean) {
 }
 import { useTheme } from "next-themes"
 
+import { ThermalReceipt } from "@/components/print/thermal-receipt"
 import { money } from "@/lib/flow/format"
+import { printReceiptNow } from "@/lib/print/receipt"
 import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
 import { profileUpdatedEvent } from "@/lib/profile"
 import { resolveShell } from "@/lib/shell"
@@ -385,6 +385,23 @@ function HeaderBreadcrumb() {
     .sort((a, b) => b.href.length - a.href.length)[0]
   const match = module ? null : matchNav(pathname, navForShell(shell))
 
+  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  if (path === "/app/setup" || path.startsWith("/app/setup/")) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink render={<Link href="/app" />}>Business portfolio</BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>
+            <BreadcrumbPage>Organization setup</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    )
+  }
+
   const section = module?.title ?? match?.section
   const page = moduleItem?.label ?? match?.label
   const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
@@ -579,52 +596,9 @@ export function AppHeader() {
     router.push(href)
   }
 
-  const reduceMotion = useReducedMotion()
-  const headerRef = React.useRef<HTMLElement>(null)
-  const [floating, setFloating] = React.useState(false)
-  const [barHeight, setBarHeight] = React.useState(48)
-
-  React.useEffect(() => {
-    const update = () => {
-      const scrolling = document.scrollingElement
-      const header = headerRef.current
-      if (!scrolling || !header) return
-      setBarHeight(header.clientHeight)
-      const canScroll = scrolling.scrollHeight > scrolling.clientHeight + 1
-      setFloating(canScroll && scrolling.scrollTop > 8)
-    }
-    update()
-    window.addEventListener("scroll", update, { passive: true })
-    window.addEventListener("resize", update)
-    const observer = new ResizeObserver(update)
-    observer.observe(document.body)
-    if (headerRef.current) observer.observe(headerRef.current)
-    return () => {
-      window.removeEventListener("scroll", update)
-      window.removeEventListener("resize", update)
-      observer.disconnect()
-    }
-  }, [])
-
   return (
-    <header ref={headerRef} className="pointer-events-none sticky top-0 z-30 h-12 overflow-visible">
-      <motion.div
-        initial={false}
-        animate={
-          floating
-            ? { left: 12, right: 12, top: 8, height: barHeight, borderRadius: 16 }
-            : { left: 0, right: 0, top: 0, height: barHeight, borderRadius: 0 }
-        }
-        transition={
-          reduceMotion
-            ? { duration: 0 }
-            : floating
-              ? SHELL_SPRING
-              : { type: "spring", duration: 0.22, bounce: 0 }
-        }
-        className="pointer-events-auto absolute bg-background/60 ring-1 ring-foreground/10 backdrop-blur-xl"
-      >
-      <div className="absolute inset-y-0 left-0 z-10 flex items-center gap-2 px-4">
+    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center border-b bg-background">
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-4">
         {sidebarHidden(pathname) ? (
           back ? (
             <Button variant="outline" size="icon" className={outlineControl} aria-label="Back" render={<Link href={back} />}>
@@ -632,16 +606,18 @@ export function AppHeader() {
             </Button>
           ) : null
         ) : (
-          <SidebarTrigger className="-ml-1 transition-none!" />
+          <SidebarTrigger className="-ml-1 shrink-0 transition-none!" />
         )}
-        <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
-        <Suspense fallback={<div className="h-4 w-28 rounded bg-muted" />}>
-          <HeaderBreadcrumb />
+        <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
+        <Suspense fallback={<div className="hidden h-4 w-28 rounded bg-muted sm:block" />}>
+          <div className="hidden min-w-0 sm:block">
+            <HeaderBreadcrumb />
+          </div>
         </Suspense>
       </div>
-      <div className="absolute inset-y-0 right-0 z-10 flex items-center gap-1 px-4">
+      <div className="flex shrink-0 items-center gap-1 px-3 sm:px-4">
         {shell.businessId ? (
-          <Button variant="outline" size="sm" className={`h-8 ${outlineControl}`} render={<Link href={`/app/${shell.businessId}/help`} />}>
+          <Button variant="outline" size="sm" className={`hidden h-8 md:inline-flex ${outlineControl}`} render={<Link href={`/app/${shell.businessId}/help`} />}>
             Help
           </Button>
         ) : null}
@@ -649,7 +625,7 @@ export function AppHeader() {
           type="button"
           variant="outline"
           size="sm"
-          className={`h-8 ${outlineControl}`}
+          className={`hidden h-8 md:inline-flex ${outlineControl}`}
           onClick={() => setFeedbackOpen(true)}
         >
           Feedback
@@ -689,7 +665,7 @@ export function AppHeader() {
               </Link>
             }
           >
-            <DynamicIslandView id="search" stable className="relative h-9 w-60 items-center">
+            <DynamicIslandView id="search" stable className="relative h-9 w-[min(11rem,calc(100vw-8rem))] items-center sm:w-60">
               <Link href={home} className="absolute inset-y-0 left-3 z-10 flex items-center justify-center text-foreground" aria-label="Comera">
                 <Mark className="size-5" />
               </Link>
@@ -719,7 +695,7 @@ export function AppHeader() {
             </DynamicIslandView>
           </DynamicIsland>
           {!notice && view === "search" && hits.length > 0 ? (
-            <div id="island-search-results" role="listbox" className="absolute top-full left-1/2 z-50 mt-2 w-72 -translate-x-1/2 rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
+            <div id="island-search-results" role="listbox" className="absolute top-full left-1/2 z-50 mt-2 max-h-[90dvh] w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
               {hits.map((hit, index) => (
                 <button
                   key={hit.key}
@@ -739,7 +715,6 @@ export function AppHeader() {
           ) : null}
         </div>
       </IslandLayer>
-      </motion.div>
       <Dialog
         open={card?.kind === "receipt"}
         onOpenChange={(open) => {
@@ -753,12 +728,24 @@ export function AppHeader() {
               {card?.kind === "receipt" ? card.receipt.billNumber : "Sale complete"}
             </DialogDescription>
           </DialogHeader>
-          {card?.kind === "receipt" ? <ReceiptBody receipt={card.receipt} /> : null}
+          {card?.kind === "receipt" && card.receipt.document ? (
+            <ThermalReceipt receipt={card.receipt.document} printable />
+          ) : card?.kind === "receipt" ? (
+            <ReceiptBody receipt={card.receipt} />
+          ) : null}
           <DialogFooter className="print:hidden">
             <Button type="button" variant="outline" onClick={() => dismissIslandCard()}>
               Close
             </Button>
-            <Button type="button" onClick={() => window.print()}>
+            <Button
+              type="button"
+              onClick={() => {
+                if (card?.kind !== "receipt" || !card.receipt.document) return
+                void printReceiptNow(card.receipt.document).catch((error) => {
+                  toast.error(error instanceof Error ? error.message : "Couldn't reach the printer.")
+                })
+              }}
+            >
               Print
             </Button>
           </DialogFooter>

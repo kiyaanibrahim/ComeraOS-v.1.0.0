@@ -7,6 +7,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { FinanceScreen, FinanceSelect, FinanceTable, FinanceTabs, MetricRow, TabsContent } from "@/components/financials/finance-shell"
 import { StatusBadge } from "@/components/status-badge"
+import { useListReady } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -63,6 +64,7 @@ export function PurchasingDesk({ businessKey }: { businessKey: string }) {
 }
 
 function PurchasingBody({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const { ready: listReady, markReady } = useListReady(business.id)
   const [tab, setTab] = useState("purchases")
   const [shipments, setShipments] = useState<ShipmentRow[]>([])
   const [payments, setPayments] = useState<PaymentRow[]>([])
@@ -98,8 +100,14 @@ function PurchasingBody({ business, supabase }: { business: BusinessRecord; supa
   }, [business.id, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [load, markReady])
 
   const paidByShipment = useMemo(() => {
     const map = new Map<string, number>()
@@ -246,10 +254,10 @@ function PurchasingBody({ business, supabase }: { business: BusinessRecord; supa
         ]}
       >
         <TabsContent value="purchases" className="pt-4">
-          <FinanceTable columns={columns} data={received} filterColumn="reference" filterPlaceholder="Search shipments…" empty="Receive a shipment in procurement to see it here." getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={columns} data={received} filterColumn="reference" filterPlaceholder="Search shipments…" empty="Receive a shipment in procurement to see it here." getRowId={(row) => row.id} />
         </TabsContent>
         <TabsContent value="returns" className="pt-4">
-          <FinanceTable columns={returnColumns} data={returns} filterColumn="number" filterPlaceholder="Search returns…" empty="Purchase returns originate in procurement." getRowId={(row) => row.id} />
+          <FinanceTable loading={!listReady} columns={returnColumns} data={returns} filterColumn="number" filterPlaceholder="Search returns…" empty="Purchase returns originate in procurement." getRowId={(row) => row.id} />
         </TabsContent>
       </FinanceTabs>
 

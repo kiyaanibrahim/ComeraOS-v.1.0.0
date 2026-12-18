@@ -70,12 +70,28 @@ export function LayerSwitcher({
   }
 
   const title = layer === "admin" ? "Admin" : (business?.name ?? "Business")
-  const subtitle =
-    layer === "admin" ? "Owner" : layer === "settings" ? "Business settings" : "Business"
+  const subtitle = layer === "admin" ? "Owner" : (business?.organization || "Organization")
   const listed =
     business && !businesses.some((item) => item.id === business.id)
       ? [business, ...businesses]
       : businesses
+  const organizations = new Map<string, { id: string; name: string; businesses: Business[] }>()
+  for (const item of listed) {
+    const id = item.organizationId ?? item.organization ?? item.id
+    const group = organizations.get(id) ?? {
+      id,
+      name: item.organization || "Organization",
+      businesses: [],
+    }
+    group.businesses.push(item)
+    organizations.set(id, group)
+  }
+  const currentOrganization = business?.organizationId ?? business?.organization
+  const grouped = [...organizations.values()].sort((left, right) => {
+    if (left.id === currentOrganization) return -1
+    if (right.id === currentOrganization) return 1
+    return left.name.localeCompare(right.name)
+  })
 
   return (
     <SidebarMenu>
@@ -109,14 +125,6 @@ export function LayerSwitcher({
                 <GalleryVerticalEndIcon />
                 Business portfolio
               </DropdownMenuItem>
-              {layer === "home" && business ? (
-                <DropdownMenuItem
-                  render={<Link href={`/app/${business.id}/settings`} />}
-                >
-                  <OrbitIcon />
-                  Business settings
-                </DropdownMenuItem>
-              ) : null}
               {layer === "settings" && business ? (
                 <DropdownMenuItem render={<Link href={`/app/${business.id}`} />}>
                   <LayoutDashboardIcon />
@@ -127,21 +135,23 @@ export function LayerSwitcher({
             {layer !== "admin" && business ? (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-xs text-muted-foreground">
-                    Businesses
-                  </DropdownMenuLabel>
-                  {listed.map((item) => (
-                    <DropdownMenuItem
-                      key={item.id}
-                      render={
-                        <Link href={withBusiness(pathname, business.id, item.id)} />
-                      }
-                    >
-                      <span className="truncate">{item.name}</span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
+                {grouped.map((organization) => (
+                  <DropdownMenuGroup key={organization.id}>
+                    <DropdownMenuLabel className="text-xs text-muted-foreground">
+                      {organization.name}
+                    </DropdownMenuLabel>
+                    {organization.businesses.map((item) => (
+                      <DropdownMenuItem
+                        key={item.id}
+                        render={
+                          <Link href={withBusiness(pathname, business.id, item.id)} />
+                        }
+                      >
+                        <span className="truncate">{item.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                ))}
               </>
             ) : null}
           </DropdownMenuContent>

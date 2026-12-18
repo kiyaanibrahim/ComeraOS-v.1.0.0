@@ -96,12 +96,12 @@ export function SiteHeader() {
 
           <div className="ml-auto flex items-center gap-1.5">
             <Link
-              href="/signup"
+              href="/login"
               className={`float-cta${open ? " is-open" : ""}`}
               tabIndex={open ? -1 : undefined}
               aria-hidden={open}
             >
-              Get started
+              Log in
             </Link>
             <button
               ref={buttonRef}

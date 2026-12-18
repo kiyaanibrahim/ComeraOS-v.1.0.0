@@ -1,10 +1,11 @@
 import { Suspense } from "react"
 
 import { HelpPage } from "@/components/floor/help-page"
+import { PageSkeleton } from "@/components/ui/skeleton"
 
 export default function Page({ params }: { params: Promise<{ businessId: string }> }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <Screen params={params} />
     </Suspense>
   )

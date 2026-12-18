@@ -2,10 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
+import { ImageIcon, MoreHorizontal } from "lucide-react"
 
 import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
+import { AdjustStockDialog } from "@/components/inventory/adjust-stock-dialog"
+import { InventoryTabs } from "@/components/products/catalog-tabs"
+import { EditProductSheet } from "@/components/inventory/edit-product-sheet"
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { FinanceSelect } from "@/components/financials/finance-shell"
 import {
@@ -16,7 +20,21 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { TableSkeleton } from "@/components/ui/skeleton"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
 import { useCanManage } from "@/lib/access"
 import { money, quantity } from "@/lib/flow/format"
@@ -27,6 +45,20 @@ type Balance = {
   product_id: string
   location_id: string
   quantity: number
+}
+
+type StockRow = {
+  id: string
+  product: string
+  sku: string
+  image: string | null
+  location: string
+  locationId: string | null
+  productId: string
+  onHand: number
+  reorder: number
+  cost: number
+  price: number
 }
 
 type Movement = {
@@ -45,6 +77,7 @@ export function InventoryDesk({ businessKey }: { businessKey: string }) {
       businessKey={businessKey}
       title="Inventory"
       description="Stock posted when a shipment is delivered. A store sells the in-stock products from its warehouse."
+      nav={<InventoryTabs businessKey={businessKey} />}
     >
       {({ business, supabase }) => <Stock business={business} supabase={supabase} />}
     </FlowFrame>
@@ -55,16 +88,19 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
   const canManage = useCanManage(supabase, business.id)
   const [balances, setBalances] = useState<Balance[]>([])
   const [movements, setMovements] = useState<Movement[]>([])
-  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number; reorder: number }>>({})
+  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number; price: number; reorder: number; image: string | null }>>({})
   const [locations, setLocations] = useState<Record<string, string>>({})
-  const [locationList, setLocationList] = useState<{ id: string; name: string }[]>([])
+  const [locationList, setLocationList] = useState<{ id: string; name: string; kind: string }[]>([])
+  const [warehouseId, setWarehouseId] = useState("all")
   const [products, setProducts] = useState<{ id: string; name: string }[]>([])
-  const [adjust, setAdjust] = useState({ productId: "", locationId: "", quantity: "", reason: "correction" })
+  const [adjustRow, setAdjustRow] = useState<StockRow | null>(null)
+  const [editProductId, setEditProductId] = useState<string | null>(null)
   const [transfer, setTransfer] = useState({ productId: "", fromId: "", toId: "", quantity: "" })
   const [count, setCount] = useState({ productId: "", locationId: "", counted: "" })
+  const [ready, setReady] = useState(false)
 
   const load = useCallback(async () => {
-    const [balanceRes, movementRes, productRes, locationRes] = await Promise.all([
+    const [balanceRes, movementRes, productRes, locationRes, imageRes] = await Promise.all([
       supabase
         .from("inventory_balances")
         .select("product_id, location_id, quantity")
@@ -77,46 +113,89 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         .limit(100),
       supabase
         .from("products")
-        .select("id, sku, name, cost, product_type, reorder_level")
+        .select("id, sku, name, cost, price, product_type, reorder_level")
         .eq("business_id", business.id)
         .in("product_type", ["standard", "variant"]),
-      supabase.from("locations").select("id, name").eq("business_id", business.id),
+      supabase.from("locations").select("id, name, kind").eq("business_id", business.id).order("name"),
+      supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
     ])
-    const error = balanceRes.error || movementRes.error || productRes.error || locationRes.error
+    const error = balanceRes.error || movementRes.error || productRes.error || locationRes.error || imageRes.error
     if (error) toast.error(error.message)
+    const imageByProduct = new Map<string, { path: string; is_primary: boolean; sort_order: number }>()
+    for (const image of imageRes.data ?? []) {
+      const current = imageByProduct.get(image.product_id)
+      if (!current || (image.is_primary && !current.is_primary) || (image.is_primary === current.is_primary && image.sort_order < current.sort_order)) {
+        imageByProduct.set(image.product_id, image)
+      }
+    }
     setBalances(balanceRes.data ?? [])
     setMovements(movementRes.data ?? [])
     setNames(
       Object.fromEntries(
         (productRes.data ?? []).map((product) => [
           product.id,
-          { sku: product.sku, name: product.name, cost: Number(product.cost), reorder: Number(product.reorder_level) },
+          {
+            sku: product.sku,
+            name: product.name,
+            cost: Number(product.cost),
+            price: Number(product.price),
+            reorder: Number(product.reorder_level),
+            image: imageByProduct.has(product.id)
+              ? supabase.storage.from("product-images").getPublicUrl(imageByProduct.get(product.id)!.path).data.publicUrl
+              : null,
+          },
         ]),
       ),
     )
     setLocations(Object.fromEntries((locationRes.data ?? []).map((location) => [location.id, location.name])))
-    setLocationList((locationRes.data ?? []) as { id: string; name: string }[])
+    setLocationList((locationRes.data ?? []) as { id: string; name: string; kind: string }[])
     setProducts((productRes.data ?? []).map((product) => ({ id: product.id, name: product.name })))
+    setReady(true)
   }, [business.id, supabase])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const balanceRows = useMemo(
-    () =>
-      balances.map((row) => ({
-        id: `${row.product_id}-${row.location_id}`,
-        product: names[row.product_id]?.name ?? "Product",
-        sku: names[row.product_id]?.sku ?? "",
-        location: locations[row.location_id] ?? "Location",
-        productId: row.product_id,
-        onHand: Number(row.quantity),
-        reorder: names[row.product_id]?.reorder ?? 0,
-        cost: names[row.product_id]?.cost ?? 0,
-      })),
-    [balances, locations, names],
+  const warehouses = useMemo(
+    () => locationList.filter((location) => location.kind === "warehouse"),
+    [locationList],
   )
+  const balanceRows = useMemo(() => {
+    const scoped = warehouseId === "all" ? balances : balances.filter((row) => row.location_id === warehouseId)
+    if (warehouseId === "all") {
+      const totals = new Map<string, number>()
+      for (const row of scoped) {
+        totals.set(row.product_id, (totals.get(row.product_id) ?? 0) + Number(row.quantity))
+      }
+      return [...totals.entries()].map(([productId, onHand]) => ({
+        id: productId,
+        product: names[productId]?.name ?? "Product",
+        sku: names[productId]?.sku ?? "",
+        image: names[productId]?.image ?? null,
+        location: "All warehouses",
+        locationId: null,
+        productId,
+        onHand,
+        reorder: names[productId]?.reorder ?? 0,
+        cost: names[productId]?.cost ?? 0,
+        price: names[productId]?.price ?? 0,
+      }))
+    }
+    return scoped.map((row) => ({
+      id: `${row.product_id}-${row.location_id}`,
+      product: names[row.product_id]?.name ?? "Product",
+      sku: names[row.product_id]?.sku ?? "",
+      image: names[row.product_id]?.image ?? null,
+      location: locations[row.location_id] ?? "Location",
+      locationId: row.location_id,
+      productId: row.product_id,
+      onHand: Number(row.quantity),
+      reorder: names[row.product_id]?.reorder ?? 0,
+      cost: names[row.product_id]?.cost ?? 0,
+      price: names[row.product_id]?.price ?? 0,
+    }))
+  }, [balances, locations, names, warehouseId])
   const movementRows = useMemo(
     () =>
       movements.map((row) => ({
@@ -134,9 +213,23 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         header: ({ column }) => <DataTableColumnHeader column={column} title="Product" />,
         filterFn: "includesString",
         cell: ({ row }) => (
-          <div>
-            {row.original.product}
-            <div className="text-muted-foreground">{row.original.sku}</div>
+          <div className="flex items-center gap-3">
+            {row.original.image ? (
+              <div
+                className="size-10 shrink-0 rounded-md border bg-cover bg-center"
+                style={{ backgroundImage: `url(${row.original.image})` }}
+                role="img"
+                aria-label=""
+              />
+            ) : (
+              <div className="grid size-10 shrink-0 place-items-center rounded-md border bg-muted text-muted-foreground">
+                <ImageIcon className="size-4" />
+              </div>
+            )}
+            <div>
+              {row.original.product}
+              <div className="text-muted-foreground">{row.original.sku}</div>
+            </div>
           </div>
         ),
       },
@@ -159,8 +252,36 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         header: ({ column }) => <DataTableColumnHeader column={column} title="Cost price" />,
         cell: ({ row }) => money(row.original.cost, business.currency),
       },
+      {
+        accessorKey: "price",
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Selling price" />,
+        cell: ({ row }) => money(row.original.price, business.currency),
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        enableHiding: false,
+        header: () => <span className="sr-only">Actions</span>,
+        cell: ({ row }) => (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${row.original.product}`} />}
+            >
+              <MoreHorizontal />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!canManage} onClick={() => setAdjustRow(row.original)}>
+                Adjust stock
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!canManage} onClick={() => setEditProductId(row.original.productId)}>
+                Edit product
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ),
+      },
     ],
-    [business.currency],
+    [business.currency, canManage],
   )
   const movementColumns = useMemo<ColumnDef<DataTableFeatures, (typeof movementRows)[number]>[]>(
     () => [
@@ -185,22 +306,6 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
     ],
     [],
   )
-
-  async function saveAdjust() {
-    try {
-      await callRpc(supabase, "adjust_inventory", {
-        p_business_id: business.id,
-        p_product_id: adjust.productId,
-        p_location_id: adjust.locationId,
-        p_quantity: Number(adjust.quantity),
-        p_reason: adjust.reason,
-      })
-      setAdjust({ productId: "", locationId: "", quantity: "", reason: "correction" })
-      await load()
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not adjust stock")
-    }
-  }
 
   async function saveTransfer() {
     try {
@@ -244,38 +349,42 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
     <div className="flex flex-col gap-4">
       <Card>
         <CardHeader>
-          <CardTitle>Stock adjustment</CardTitle>
-          <CardDescription>Post wastage, damage, or a correction. This is not a purchase.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <FinanceSelect
-            value={adjust.reason}
-            onValueChange={(value) => setAdjust({ ...adjust, reason: value })}
-            items={{ correction: "Correction", wastage: "Wastage", damaged: "Damaged" }}
-          />
-          <FinanceSelect
-            value={adjust.productId || "none"}
-            onValueChange={(value) => setAdjust({ ...adjust, productId: value === "none" ? "" : value })}
-            items={{ none: "Product", ...Object.fromEntries(products.map((product) => [product.id, product.name])) }}
-          />
-          <FinanceSelect
-            value={adjust.locationId || "none"}
-            onValueChange={(value) => setAdjust({ ...adjust, locationId: value === "none" ? "" : value })}
-            items={{ none: "Location", ...Object.fromEntries(locationList.map((location) => [location.id, location.name])) }}
-          />
-          <Input className="w-28" type="number" placeholder="Qty" value={adjust.quantity} onValueChange={(value) => setAdjust({ ...adjust, quantity: value })} />
-          <Button variant="outline" disabled={!canManage} onClick={() => void saveAdjust()}>
-            Post
-          </Button>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
           <CardTitle>On hand</CardTitle>
-          <CardDescription>On-hand quantity by location. Point of Sale shows products in stock at the store’s warehouse.</CardDescription>
+          <CardDescription>On-hand quantity by warehouse. All warehouses shows one combined total per product.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={balanceColumns} data={balanceRows} filterColumn="product" filterPlaceholder="Search products…" empty="Set an opening quantity on a product, or post an adjustment." getRowId={(row) => row.id} />
+          {ready ? (
+          <DataTable
+            columns={balanceColumns}
+            data={balanceRows}
+            filterColumn="product"
+            filterPlaceholder="Search products…"
+            empty="Set an opening quantity on a product, or post an adjustment."
+            getRowId={(row) => row.id}
+            showViewOptions={false}
+            toolbar={
+              <Select
+                value={warehouseId}
+                items={{ all: "All warehouses", ...Object.fromEntries(warehouses.map((warehouse) => [warehouse.id, warehouse.name])) }}
+                onValueChange={(value) => setWarehouseId(value ?? "all")}
+              >
+                <SelectTrigger size="sm" className="ml-auto w-48" aria-label="Warehouse">
+                  <SelectValue placeholder="All warehouses" />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="all">All warehouses</SelectItem>
+                  {warehouses.map((warehouse) => (
+                    <SelectItem key={warehouse.id} value={warehouse.id}>
+                      {warehouse.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          />
+          ) : (
+            <TableSkeleton />
+          )}
         </CardContent>
       </Card>
       <Card>
@@ -333,9 +442,38 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
           <CardDescription>Receipts increase stock. POS sales decrease it.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={movementColumns} data={movementRows} filterColumn="product" filterPlaceholder="Search movements…" empty="No movements yet." getRowId={(row) => row.id} />
+          {ready ? (
+            <DataTable columns={movementColumns} data={movementRows} filterColumn="product" filterPlaceholder="Search movements…" empty="No movements yet." getRowId={(row) => row.id} />
+          ) : (
+            <TableSkeleton rows={5} columns={4} />
+          )}
         </CardContent>
       </Card>
+      <AdjustStockDialog
+        key={adjustRow ? `${adjustRow.productId}:${adjustRow.locationId ?? "all"}` : "closed"}
+        open={adjustRow !== null}
+        productId={adjustRow?.productId ?? null}
+        productName={adjustRow?.product ?? ""}
+        locationId={adjustRow?.locationId ?? null}
+        warehouses={warehouses}
+        balances={balances}
+        business={business}
+        supabase={supabase}
+        onOpenChange={(open) => {
+          if (!open) setAdjustRow(null)
+        }}
+        onSaved={load}
+      />
+      <EditProductSheet
+        key={editProductId ?? "closed"}
+        productId={editProductId}
+        business={business}
+        supabase={supabase}
+        onOpenChange={(open) => {
+          if (!open) setEditProductId(null)
+        }}
+        onSaved={load}
+      />
     </div>
   )
 }

@@ -2,20 +2,26 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { settingsItems } from "@/lib/nav"
 import { useBusiness } from "@/lib/flow/use-business"
 
 const descriptions: Record<string, string> = {
-  "Business config": "Name, locale, tax ID, and document prefixes.",
-  Locations: "Stores, warehouses, and operating sites.",
-  Registers: "Tills for each store, and the warehouse they sell from.",
+  "Business config": "Name, currency, locale, and timezone.",
+  Taxes: "Tax ID, the register rate, and rates products can apply.",
+  Credit: "Customer credit limits, and what each customer still owes.",
+  Locations: "Stores, warehouses, and the business address.",
+  Registers: "Tills, accepted payments, and sales when stock is short.",
+  "Print templates": "Receipt layout, and the invoice and order prefixes.",
   Staff: "People, roles, and access.",
   "Payment & billing": "Plan, renewal, and invoices.",
   Extensions: "Online store, accounting, and developer connections.",
@@ -24,6 +30,8 @@ const descriptions: Record<string, string> = {
 type SetupSummary = {
   organizationId: string
   organization: string
+  ownerId: string
+  organizationOwnerId: string
   industry: string
   places: string[]
   stores: string[]
@@ -33,14 +41,9 @@ type SetupSummary = {
   plan: string
 }
 
-function addressLine(address: unknown) {
-  if (!address || typeof address !== "object" || Array.isArray(address)) return ""
-  const line = "line" in address && typeof address.line === "string" ? address.line.trim() : ""
-  return line
-}
-
 export function SettingsOverview({ businessKey }: { businessKey: string }) {
-  const { supabase, business, error } = useBusiness(businessKey)
+  const router = useRouter()
+  const { supabase, user, business, error } = useBusiness(businessKey)
   const [summary, setSummary] = useState("Loading business settings…")
   const [setup, setSetup] = useState<SetupSummary | null>(null)
 
@@ -48,16 +51,15 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
     if (!business) return
     let cancelled = false
     void (async () => {
-      const [businessRow, places, locations, registers, members, subscription] = await Promise.all([
-        supabase.from("businesses").select("organization_id, industry_id, organizations(name)").eq("id", business.id).maybeSingle(),
-        supabase.from("places").select("name, address").eq("business_id", business.id).order("name"),
-        supabase.from("locations").select("name, kind, sales_channel").eq("business_id", business.id).order("name"),
-        supabase.from("registers").select("name").eq("business_id", business.id).order("name"),
+      const [businessRow, locations, registers, members, subscription] = await Promise.all([
+        supabase.from("businesses").select("owner_id, organization_id, industry_id, organizations(name, owner_id)").eq("id", business.id).maybeSingle(),
+        supabase.from("locations").select("id, name, kind, sales_channel, parent_store_id").eq("business_id", business.id).order("name"),
+        supabase.from("registers").select("name, location_id").eq("business_id", business.id).order("name"),
         supabase.from("business_members").select("id", { count: "exact", head: true }).eq("business_id", business.id),
         supabase.from("subscriptions").select("plan_id, plans(name)").eq("business_id", business.id).order("created_at", { ascending: false }).limit(1),
       ])
       if (cancelled) return
-      const failed = businessRow.error ?? places.error ?? locations.error ?? registers.error ?? members.error ?? subscription.error
+      const failed = businessRow.error ?? locations.error ?? registers.error ?? members.error ?? subscription.error
       if (failed) {
         setSummary(failed.message)
         setSetup(null)
@@ -74,20 +76,25 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       }
       const organization = businessRow.data?.organizations
       const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
+      const organizationOwnerId = organization && !Array.isArray(organization) ? organization.owner_id : ""
       const plan = subscription.data?.[0]?.plans
       const planName = plan && typeof plan === "object" && "name" in plan && typeof plan.name === "string" ? plan.name : "No plan"
       const locationRows = locations.data ?? []
       const next = {
         organizationId,
         organization: organizationName,
+        ownerId: businessRow.data?.owner_id ?? "",
+        organizationOwnerId,
         industry: industryRow.data?.name ?? "",
-        places: (places.data ?? []).map((place) => {
-          const line = addressLine(place.address)
-          return line ? `${place.name} · ${line}` : place.name
-        }),
+        places: locationRows
+          .filter((row) => (row.kind === "store" || row.kind === "site") && row.sales_channel !== "online")
+          .map((row) => row.name),
         stores: locationRows.filter((row) => row.kind === "store" || row.kind === "site").map((row) => row.name),
-        warehouses: locationRows.filter((row) => row.kind === "warehouse").map((row) => row.name),
-        registers: (registers.data ?? []).map((row) => row.name),
+        warehouses: locationRows.filter((row) => row.kind === "warehouse").map((row) => {
+          if (!row.parent_store_id) return row.name
+          return locationRows.find((store) => store.id === row.parent_store_id)?.name ?? row.name
+        }),
+        registers: (registers.data ?? []).map((row) => locationRows.find((store) => store.id === row.location_id)?.name ?? row.name),
         staff: members.count ?? 0,
         plan: planName,
       }
@@ -108,14 +115,43 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
   }, [business, supabase])
 
   const links = business ? settingsItems(business.slug).filter((item) => item.label !== "Overview") : []
+  const canDelete = Boolean(user && setup && (user.id === setup.ownerId || user.id === setup.organizationOwnerId))
+
+  function askDelete() {
+    if (!business) return
+    const title = business.name
+    pushIslandConfirm(`Delete ${title}?`, () => {
+      pushIslandConfirm(
+        `${title} and its records will be deleted for good.`,
+        () => {
+          void supabase.rpc("delete_business", { p_business_id: business.id }).then(({ error: deleteError }) => {
+            if (deleteError) {
+              pushIslandToast(deleteError.message, "error")
+              return
+            }
+            pushIslandToast(`${title} deleted.`, "success")
+            router.push("/app")
+          })
+        },
+        { label: "Delete forever", destructive: true },
+      )
+    }, { label: "Continue" })
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="font-heading text-xl font-medium tracking-tight">Business settings</h1>
-        <p className="text-sm text-muted-foreground">
-          {business ? `${business.name}. ${summary}` : summary}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="font-heading text-xl font-medium tracking-tight">Business settings</h1>
+          <p className="text-sm text-muted-foreground">
+            {business ? `${business.name}. ${summary}` : summary}
+          </p>
+        </div>
+        {canDelete ? (
+          <Button type="button" variant="destructive" onClick={askDelete}>
+            Delete business
+          </Button>
+        ) : null}
       </div>
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {setup ? (
@@ -136,7 +172,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
             </CardDescription>
           </CardHeader>
           <div className="grid gap-4 px-6 pb-6 text-sm sm:grid-cols-2">
-            <SetupList title="Places" values={setup.places} empty="No place yet." />
+            <SetupList title="Locations" values={setup.places} empty="No location yet." />
             <SetupList title="Stores" values={setup.stores} empty="No store yet." />
             <SetupList title="Warehouses" values={setup.warehouses} empty="No warehouse yet." />
             <SetupList title="Registers" values={setup.registers} empty="No register yet." />

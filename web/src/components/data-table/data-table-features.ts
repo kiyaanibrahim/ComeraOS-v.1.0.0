@@ -24,6 +24,7 @@ export const features = tableFeatures({
   sortFns: { alphanumeric: sortFn_alphanumeric, text: sortFn_text },
   columnMeta: {} as {
     align?: "left" | "right"
+    className?: string
     cellClassName?: string
   },
 })

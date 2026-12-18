@@ -29,7 +29,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { pushIslandReceipt } from "@/lib/island-toast"
 import { dropQueued, enqueueSale, readCatalog, readQueue, writeCatalog, type OfflineTender } from "@/lib/pos/offline-queue"
+import { availableCredit, roundMoney } from "@/lib/credit"
 import { money, quantity } from "@/lib/flow/format"
+import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import { cn, randomUUID } from "@/lib/utils"
@@ -49,7 +51,7 @@ type ProductRow = {
 }
 type BundleComponent = { bundle_id: string; component_id: string; quantity: number }
 type Balance = { product_id: string; location_id: string; quantity: number }
-type LocationRow = { id: string; name: string; kind: string }
+type LocationRow = { id: string; name: string; kind: string; parent_store_id?: string | null }
 type RegisterRow = {
   id: string
   name: string
@@ -117,7 +119,7 @@ const PAY_METHODS: { id: PayMethod; label: string }[] = [
   { id: "bank_transfer", label: "Bank transfer" },
   { id: "cash", label: "Cash" },
   { id: "card", label: "Card" },
-  { id: "on_account", label: "On account" },
+  { id: "on_account", label: "Credit" },
 ]
 
 export function PosDesk({ businessKey }: { businessKey: string }) {
@@ -143,6 +145,7 @@ function Desk({
 }) {
   const [products, setProducts] = useState<ProductRow[]>([])
   const [bundleComponents, setBundleComponents] = useState<BundleComponent[]>([])
+  const [blockedSales, setBlockedSales] = useState<Set<string>>(new Set())
   const [variantParent, setVariantParent] = useState<ProductRow | null>(null)
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
   const [balances, setBalances] = useState<Balance[]>([])
@@ -151,6 +154,9 @@ function Desk({
   const [customers, setCustomers] = useState<CustomerRow[]>([])
   const [session, setSession] = useState<SessionRow | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
+  const [receiptOptions, setReceiptOptions] = useState<ThermalOptions>(defaultThermalOptions)
+  const [receiptAddress, setReceiptAddress] = useState("")
+  const [cashier, setCashier] = useState("")
   const [registerId, setRegisterId] = useState("")
   const [search, setSearch] = useState("")
   const [customerQuery, setCustomerQuery] = useState("")
@@ -173,6 +179,9 @@ function Desk({
   const [acceptCash, setAcceptCash] = useState(true)
   const [acceptCard, setAcceptCard] = useState(true)
   const [acceptBank, setAcceptBank] = useState(true)
+  const [creditEnabled, setCreditEnabled] = useState(true)
+  const [defaultCreditLimit, setDefaultCreditLimit] = useState(0)
+  const [maxCreditLimit, setMaxCreditLimit] = useState(0)
   const [splitPay, setSplitPay] = useState(false)
   const [splitRows, setSplitRows] = useState<{ method: PayMethod; amount: string }[]>([
     { method: "cash", amount: "" },
@@ -206,7 +215,7 @@ function Desk({
   draftsRef.current = drafts
 
   const load = useCallback(async () => {
-    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes] =
+    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes] =
       await Promise.all([
       supabase
         .from("products")
@@ -219,7 +228,7 @@ function Desk({
         .from("inventory_balances")
         .select("product_id, location_id, quantity")
         .eq("business_id", business.id),
-      supabase.from("locations").select("id, name, kind").eq("business_id", business.id).order("name"),
+      supabase.from("locations").select("id, name, kind, parent_store_id").eq("business_id", business.id).order("name"),
       supabase
         .from("registers")
         .select("id, name, location_id, warehouse_id, status")
@@ -232,11 +241,16 @@ function Desk({
         .eq("business_id", business.id)
         .order("name")
         .limit(1000),
-      supabase.from("business_settings").select("tax_rate, sell_below_zero, accept_cash, accept_card, accept_bank_transfer").eq("business_id", business.id).maybeSingle(),
+      supabase.from("business_settings").select("tax_rate, sell_below_zero, accept_cash, accept_card, accept_bank_transfer, credit_enabled, default_credit_limit, max_credit_limit").eq("business_id", business.id).maybeSingle(),
       supabase
         .from("bundle_components")
         .select("bundle_id, component_id, quantity")
         .eq("business_id", business.id),
+      supabase
+        .from("product_locations")
+        .select("product_id, location_id, applicable")
+        .eq("business_id", business.id)
+        .eq("applicable", false),
     ])
     const error =
       productRes.error ||
@@ -246,7 +260,8 @@ function Desk({
       registerRes.error ||
       customerRes.error ||
       settingsRes.error ||
-      bundleRes.error
+      bundleRes.error ||
+      saleRes.error
     if (error) {
       const cached = readCatalog(business.id)
       if (cached) {
@@ -262,6 +277,9 @@ function Desk({
         setAcceptCash(cached.acceptCash)
         setAcceptCard(cached.acceptCard)
         setAcceptBank(cached.acceptBank)
+        setCreditEnabled(cached.creditEnabled !== false)
+        setDefaultCreditLimit(Number(cached.defaultCreditLimit ?? 0))
+        setMaxCreditLimit(Number(cached.maxCreditLimit ?? 0))
         setOffline(true)
         toast.error("Offline. Using the last saved catalogue.")
         return
@@ -284,6 +302,10 @@ function Desk({
     setAcceptCash(settingsRes.data?.accept_cash !== false)
     setAcceptCard(settingsRes.data?.accept_card !== false)
     setAcceptBank(settingsRes.data?.accept_bank_transfer !== false)
+    setCreditEnabled(settingsRes.data?.credit_enabled !== false)
+    setDefaultCreditLimit(Number(settingsRes.data?.default_credit_limit ?? 0))
+    setMaxCreditLimit(Number(settingsRes.data?.max_credit_limit ?? 0))
+    setBlockedSales(new Set((saleRes.data ?? []).map((row) => `${row.product_id}:${row.location_id}`)))
     setOffline(typeof navigator !== "undefined" && !navigator.onLine)
     if (!error) writeCatalog(business.id, {
       products: productRes.data ?? [],
@@ -298,6 +320,9 @@ function Desk({
       acceptCash: settingsRes.data?.accept_cash !== false,
       acceptCard: settingsRes.data?.accept_card !== false,
       acceptBank: settingsRes.data?.accept_bank_transfer !== false,
+      creditEnabled: settingsRes.data?.credit_enabled !== false,
+      defaultCreditLimit: Number(settingsRes.data?.default_credit_limit ?? 0),
+      maxCreditLimit: Number(settingsRes.data?.max_credit_limit ?? 0),
     })
 
     const nextRegisterId =
@@ -383,31 +408,66 @@ function Desk({
     }
   }, [business.id, supabase])
 
-  useEffect(() => {
-    void supabase
-      .from("customer_ledger")
-      .select("customer_id, amount")
-      .eq("business_id", business.id)
-      .then(({ data }) => {
-        const next: Record<string, number> = {}
-        for (const row of data ?? []) {
-          next[row.customer_id] = (next[row.customer_id] ?? 0) + Number(row.amount)
-        }
-        setOwed(next)
+  const refreshOwed = useCallback(async () => {
+    try {
+      const rows = await callRpc<{ customer_id: string; outstanding: number | string }[]>(supabase, "customer_credit_balances", {
+        p_business_id: business.id,
       })
-  }, [business.id, supabase, pendingSales])
+      setOwed(Object.fromEntries(rows.map((row) => [row.customer_id, Number(row.outstanding) || 0])))
+    } catch {
+      const { data } = await supabase.from("customer_ledger").select("customer_id, amount").eq("business_id", business.id)
+      const next: Record<string, number> = {}
+      for (const row of data ?? []) {
+        next[row.customer_id] = (next[row.customer_id] ?? 0) + Number(row.amount)
+      }
+      setOwed(next)
+    }
+  }, [business.id, supabase])
+
+  useEffect(() => {
+    void refreshOwed()
+  }, [refreshOwed, pendingSales])
 
   useEffect(() => {
     void supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null))
   }, [supabase])
 
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const user = await supabase.auth.getUser()
+      const profileId = user.data.user?.id
+      const [templateRes, settingsRes, profileRes] = await Promise.all([
+        supabase.from("print_templates").select("options").eq("business_id", business.id).eq("kind", "thermal").maybeSingle(),
+        supabase.from("business_settings").select("address").eq("business_id", business.id).maybeSingle(),
+        profileId
+          ? supabase.from("profiles").select("display_name").eq("id", profileId).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ])
+      if (cancelled) return
+      if (!templateRes.error) setReceiptOptions(parseThermalOptions(templateRes.data?.options))
+      if (!settingsRes.error) setReceiptAddress(addressLine(settingsRes.data?.address))
+      if (!profileRes.error) setCashier(profileRes.data?.display_name ?? "")
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [business.id, supabase])
+
   const selected = registers.find((row) => row.id === registerId) ?? null
+  function blockedHere(productId: string) {
+    return selected?.location_id ? blockedSales.has(`${productId}:${selected.location_id}`) : false
+  }
   const placeName = useMemo(() => {
-    const map = new Map(locations.map((location) => [location.id, location.name]))
-    return (id: string) => map.get(id) ?? "Location"
+    return (id: string) => {
+      const location = locations.find((row) => row.id === id)
+      if (!location) return "Location"
+      if (location.parent_store_id) return locations.find((row) => row.id === location.parent_store_id)?.name ?? location.name
+      return location.name
+    }
   }, [locations])
   const registerItems = Object.fromEntries(
-    registers.map((row) => [row.id, `${row.name} · ${placeName(row.location_id)}`]),
+    registers.map((row) => [row.id, placeName(row.location_id)]),
   )
   const stock = useMemo(() => {
     const map = new Map<string, number>()
@@ -476,7 +536,7 @@ function Desk({
   function availableQty(product: ProductRow) {
     if (product.product_type === "variable") {
       return products
-        .filter((item) => item.parent_id === product.id && item.status === "active")
+        .filter((item) => item.parent_id === product.id && item.status === "active" && !blockedHere(item.id))
         .reduce((sum, variant) => sum + (stock.get(variant.id) ?? 0), 0)
     }
     if (product.product_type === "bundle") {
@@ -492,6 +552,11 @@ function Desk({
   const query = search.trim().toLowerCase()
   const sellable = products.filter((product) => {
     if (product.product_type === "variant") return false
+    if (product.product_type === "standard" && blockedHere(product.id)) return false
+    if (product.product_type === "variable") {
+      const children = products.filter((item) => item.parent_id === product.id && item.status === "active")
+      if (children.length > 0 && children.every((child) => blockedHere(child.id))) return false
+    }
     if (!sellBelowZero && availableQty(product) <= 0) return false
     if (!query) return true
     return (
@@ -649,6 +714,7 @@ function Desk({
         address: newAddress.trim() || null,
         customer_type: "individual",
         status: "active",
+        credit_limit: defaultCreditLimit,
       })
       .select("id, name, phone, email, address, customer_type, credit_limit, status")
       .single()
@@ -1082,9 +1148,21 @@ function Desk({
       toast.error("Payments must equal the total.")
       return
     }
-    if (tenders.some((row) => row.method === "on_account") && !customerId) {
-      toast.error("Choose a customer to sell on account.")
-      return
+    const onAccount = roundMoney(tenders.filter((row) => row.method === "on_account").reduce((sum, row) => sum + row.amount, 0))
+    if (onAccount > 0) {
+      if (!creditEnabled) {
+        toast.error("Customer credit is turned off for this business.")
+        return
+      }
+      if (!customerId || !selectedCustomer) {
+        toast.error("Choose a customer to sell on credit.")
+        return
+      }
+      const room = availableCredit(owed[customerId] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit)
+      if (onAccount > room + 0.009) {
+        toast.error(`This sale passes the available credit of ${money(room, business.currency)}.`)
+        return
+      }
     }
     if (!splitPay && method === "cash" && cashReceived < total) {
       toast.error("Cash received is less than the total.")
@@ -1111,16 +1189,50 @@ function Desk({
         createdAt: new Date().toISOString(),
       })
       setPendingSales(readQueue(business.id).length)
+      const offlineReceipt = saleReceipt({
+        businessName: business.name,
+        address: receiptAddress,
+        cashier,
+        register: selected.name,
+        customer: selectedCustomer?.name ?? "Walk-in",
+        customerPhone: selectedCustomer?.phone ?? "",
+        customerAddress: selectedCustomer?.address ?? "",
+        taxRate,
+        billNumber: "Offline",
+        currency: business.currency,
+        lines: cart.map((line) => ({
+          name: line.name,
+          code: products.find((product) => product.id === line.productId)?.sku ?? "",
+          quantity: line.quantity,
+          unitPrice: line.price,
+          amount: line.price * line.quantity,
+        })),
+        subtotal,
+        discount,
+        tax,
+        total,
+        payment: paymentLabel(method),
+        tendered: method === "cash" ? cashReceived : null,
+        change: method === "cash" ? Math.max(0, cashReceived - total) : null,
+        tenders: tenders.map((row) => ({
+          method: row.method,
+          amount: row.amount,
+          tendered: row.method === "cash" ? row.tendered ?? row.amount : null,
+        })),
+        options: receiptOptions,
+      })
       pushIslandReceipt({
         billNumber: "Offline",
-        lines: cart.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.price * line.quantity })),
+        lines: offlineReceipt.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.amount })),
         subtotal,
         discount,
         tax,
         total,
         currency: business.currency,
-        tendered: method === "cash" ? cashReceived : null,
-        change: method === "cash" ? Math.max(0, cashReceived - total) : null,
+        tendered: offlineReceipt.tendered,
+        change: offlineReceipt.change,
+        document: offlineReceipt,
+        printNow: false,
       })
       blankTicket()
       toast.success("Sale saved on this device. It will sync when you reconnect.")
@@ -1161,22 +1273,55 @@ function Desk({
       if (method === "bank_transfer" && transferRef.trim() && sale.id) {
         await supabase.from("payments").update({ external_ref: transferRef.trim() }).eq("business_id", business.id).eq("order_id", sale.id)
       }
-      setTransferRef("")
-      blankTicket()
-      pushIslandReceipt({
+      const completed = saleReceipt({
+        businessName: business.name,
+        address: receiptAddress,
+        cashier,
+        register: selected.name,
+        customer: selectedCustomer?.name ?? "Walk-in",
+        customerPhone: selectedCustomer?.phone ?? "",
+        customerAddress: selectedCustomer?.address ?? "",
+        taxRate,
         billNumber: sale.bill_number,
-        lines: (sale.lines ?? []).map((line) => ({
+        currency: business.currency,
+        lines: (sale.lines ?? []).map((line, index) => ({
           name: line.name,
+          code: products.find((product) => product.id === cart[index]?.productId)?.sku ?? "",
           quantity: Number(line.quantity),
+          unitPrice: Number(line.price),
           amount: Number(line.price) * Number(line.quantity),
         })),
         subtotal: Number(sale.subtotal),
         discount: Number(sale.discount),
         tax: Number(sale.tax),
         total: Number(sale.total),
-        currency: business.currency,
+        payment: paymentLabel(sale.method || (splitPay ? "split" : method)),
         tendered: sale.method === "cash" ? Number(sale.tendered) : null,
         change: sale.method === "cash" ? Number(sale.change) : null,
+        tenders: tenders.map((row) => ({
+          method: row.method,
+          amount: row.amount,
+          tendered: row.method === "cash" ? row.tendered ?? row.amount : null,
+        })),
+        options: receiptOptions,
+      })
+      setTransferRef("")
+      if (onAccount > 0 && customerId) {
+        setOwed((current) => ({ ...current, [customerId]: roundMoney((current[customerId] ?? 0) + onAccount) }))
+      }
+      blankTicket()
+      pushIslandReceipt({
+        billNumber: sale.bill_number,
+        lines: completed.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.amount })),
+        subtotal: completed.subtotal,
+        discount: completed.discount,
+        tax: completed.tax,
+        total: completed.total,
+        currency: business.currency,
+        tendered: completed.tendered,
+        change: completed.change,
+        document: completed,
+        printNow: false,
       })
       await load()
     } catch (error) {
@@ -1207,13 +1352,13 @@ function Desk({
   }
 
   return (
-    <div className="grid gap-4 xl:h-[calc(100svh-11rem)] xl:grid-cols-[minmax(0,1fr)_32rem] xl:gap-x-6 xl:overflow-hidden">
-      <div className="flex min-h-0 flex-col gap-4">
+    <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[minmax(0,1fr)_minmax(16rem,32rem)] xl:grid-rows-1 xl:gap-x-6">
+      <div className="flex min-h-0 flex-col gap-4 overflow-hidden">
         <div className="rounded-lg border px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p>
               {registerOpen && selected
-                ? `Ready. ${selected.name} is open at ${placeName(selected.location_id)}. Stock from ${placeName(selected.warehouse_id)}.`
+                ? `Ready. ${placeName(selected.location_id)} is open. Stock from ${placeName(selected.warehouse_id)}.`
                 : session
                   ? "This register is open on another login."
                   : "Sell is locked until you open a register."}
@@ -1226,7 +1371,7 @@ function Desk({
                 <SelectContent>
                   {registers.map((row) => (
                     <SelectItem key={row.id} value={row.id}>
-                      {row.name} · {placeName(row.location_id)}
+                      {placeName(row.location_id)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1320,7 +1465,7 @@ function Desk({
         </div>
       </div>
 
-      <Card className="flex flex-col xl:h-full xl:min-h-0 xl:overflow-hidden">
+      <Card className="flex min-h-0 flex-col overflow-hidden">
         <div className="flex shrink-0 items-stretch gap-2 px-5 pt-5">
           <div
             ref={ticketStrip}
@@ -1477,6 +1622,12 @@ function Desk({
                   {selectedCustomer.address ? (
                     <p className="text-muted-foreground">{selectedCustomer.address}</p>
                   ) : null}
+                  <p className="text-muted-foreground">
+                    Outstanding {money(owed[selectedCustomer.id] ?? 0, business.currency)}
+                    {creditEnabled
+                      ? ` · available ${money(availableCredit(owed[selectedCustomer.id] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit), business.currency)}`
+                      : " · credit is off"}
+                  </p>
                 </Link>
                 <Button
                   type="button"
@@ -1608,7 +1759,7 @@ function Desk({
                 if (option.id === "cash") return acceptCash
                 if (option.id === "card") return acceptCard
                 if (option.id === "bank_transfer") return acceptBank
-                return Boolean(customerId)
+                return creditEnabled && Boolean(customerId)
               }).map((option) => (
                 <Button
                   key={option.id}
@@ -1642,7 +1793,7 @@ function Desk({
           ) : null}
           {method === "on_account" && selectedCustomer ? (
             <p className="text-sm text-muted-foreground">
-              Outstanding {money(owed[selectedCustomer.id] ?? 0, business.currency)} · limit {money(Number(selectedCustomer.credit_limit ?? 0), business.currency)}
+              This sale uses {money(availableCredit(owed[selectedCustomer.id] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit), business.currency)} of available credit.
             </p>
           ) : null}
           <label className="flex items-center gap-2 text-sm">
@@ -1667,7 +1818,7 @@ function Desk({
                     <option value="cash">Cash</option>
                     <option value="card">Card</option>
                     <option value="bank_transfer">Bank transfer</option>
-                    <option value="on_account">On account</option>
+                    {creditEnabled ? <option value="on_account">Credit</option> : null}
                   </select>
                   <Input
                     type="number"
@@ -1747,6 +1898,7 @@ function Desk({
                 (item) =>
                   item.parent_id === variantParent?.id &&
                   item.status === "active" &&
+                  !blockedHere(item.id) &&
                   (sellBelowZero || (stock.get(item.id) ?? 0) > 0),
               )
               .map((variant) => {

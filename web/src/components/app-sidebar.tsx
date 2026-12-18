@@ -23,7 +23,6 @@ import { resolveShell } from "@/lib/shell"
 import { createClient } from "@/lib/supabase/client"
 import {
   BoxesIcon,
-  GlobeIcon,
   LandmarkIcon,
   LayoutDashboardIcon,
   MonitorIcon,
@@ -34,7 +33,6 @@ import {
   ScrollTextIcon,
   Settings2Icon,
   ShieldIcon,
-  ShoppingCartIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -42,8 +40,6 @@ import {
 const sectionIcons: Record<string, LucideIcon> = {
   Home: LayoutDashboardIcon,
   "Point of Sale": MonitorIcon,
-  Sales: ShoppingCartIcon,
-  "Online orders": GlobeIcon,
   Customers: UsersIcon,
   Procurement: TruckIcon,
   Products: PackageIcon,
@@ -76,14 +72,23 @@ function SidebarNav() {
     const supabase = createClient()
     void supabase
       .from("businesses")
-      .select("name, slug")
+      .select("name, slug, organization_id, organizations(name)")
       .order("name")
       .then(({ data, error }) => {
         if (error || !data) {
           setListed([])
           return
         }
-        setListed(data.map((row) => presentBusiness(row)))
+        setListed(
+          data.map((row) => {
+            const organization = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations
+            return {
+              ...presentBusiness(row),
+              organizationId: row.organization_id,
+              organization: organization?.name ?? "",
+            }
+          }),
+        )
       })
   }, [pathname])
 
@@ -137,7 +142,14 @@ function SidebarNav() {
   const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title) : null
   const catalogueOpen = routeModule?.id === "extensions"
   const displayed =
-    pane === "root" || (pane === null && catalogueOpen) ? null : (picked ?? (pane === null ? routeModule : null))
+    pane === "root" ||
+    (pane === null &&
+      (catalogueOpen ||
+        routeModule?.title === "Customers" ||
+        routeModule?.title === "Products" ||
+        routeModule?.title === "Inventory"))
+      ? null
+      : (picked ?? (pane === null ? routeModule : null))
 
   function openModule(title: string) {
     setMotionDirection("forward")
@@ -153,20 +165,29 @@ function SidebarNav() {
   const settingsSection = sections.find((section) => section.title === "Business settings")
   const navMain = mainSections.map((section) => {
     const Icon = sectionIcons[section.title] ?? Settings2Icon
+    const dedicated = section.title === "Point of Sale"
+    const direct =
+      section.title === "Home" ||
+      section.title === "Customers" ||
+      section.title === "Products" ||
+      section.title === "Inventory"
+    const dropdown = !direct && !dedicated
     return {
       title: section.title,
       url: section.items[0]?.href ?? "#",
       icon: <Icon />,
-      drill: section.drill,
-      isActive: section.drill ? routeModule?.title === section.title : undefined,
-      onSelect: section.drill ? () => openModule(section.title) : undefined,
-      items:
-        section.drill || section.items.length < 2
-          ? undefined
-          : section.items.map((item) => ({
-              title: item.label,
-              url: item.href,
-            })),
+      drill: dedicated,
+      isActive:
+        (direct && section.title !== "Home") || dedicated || dropdown
+          ? routeModule?.title === section.title
+          : undefined,
+      onSelect: dedicated ? () => openModule(section.title) : undefined,
+      items: dropdown
+        ? section.items.map((item) => ({
+            title: item.label,
+            url: item.href,
+          }))
+        : undefined,
     }
   })
   const extensionItems = (shell.businessId ? extensionModules(shell.businessId) : [])

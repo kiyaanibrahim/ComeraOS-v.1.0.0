@@ -21,9 +21,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/sonner"
+import { pushIslandConfirm } from "@/lib/island-toast"
 import { slugFromName } from "@/lib/businesses"
-import { industryOptions } from "@/lib/industries"
+import { cafeIndustry } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
 import {
   type Employee,
@@ -49,9 +51,9 @@ async function publishAddress(
 }
 
 const channels = {
-  physical: "Physical shop",
-  online: "Online shop",
-  both: "Physical / online shop",
+  physical: "Physical store",
+  online: "Online store",
+  both: "Physical / online store",
 } as const
 
 function descendants(employees: Employee[], id: string) {
@@ -81,7 +83,7 @@ export function SetupDialog({
 }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogBody key={JSON.stringify(action)} action={action} data={data} onClose={onClose} onSaved={onSaved} />
       </DialogContent>
     </Dialog>
@@ -112,15 +114,110 @@ function DialogBody({
     await onSaved()
   }
 
+  if (action.type === "add-industry") {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>Add industry</DialogTitle>
+          <DialogDescription>Restaurants/Cafe is a placeholder. It appears on the map and cannot add businesses yet.</DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="setup-industry">Industry</FieldLabel>
+          <Input id="setup-industry" value={cafeIndustry.label} readOnly />
+        </Field>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              setSaving(true)
+              void supabase
+                .from("organization_industries")
+                .insert({ organization_id: data.organization.id, name: cafeIndustry.label })
+                .then((result) => finish(result.error, "Industry added."))
+            }}
+          >
+            {saving ? "Saving…" : "Add industry"}
+          </Button>
+        </DialogFooter>
+      </>
+    )
+  }
+
+  if (action.type === "industry") {
+    const industry = data.industries.find((row) => row.id === action.id)
+    const usedBy = data.businesses.filter((row) => row.industryId === action.id)
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>Industry</DialogTitle>
+          <DialogDescription>Businesses under this industry use it as their kind of trade.</DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="setup-industry-name">Industry</FieldLabel>
+          <Input id="setup-industry-name" value={industry?.name ?? ""} readOnly />
+        </Field>
+        <DialogFooter>
+          {data.isOwner && industry ? (
+            <Button
+              type="button"
+              variant="destructive"
+              className="sm:mr-auto"
+              disabled={saving}
+              onClick={() => {
+                const title = industry.name
+                if (usedBy.length > 0) {
+                  toast.error(`Delete the businesses under ${title} first.`)
+                  return
+                }
+                pushIslandConfirm(`Delete ${title}?`, () => {
+                  pushIslandConfirm(
+                    `${title} will be deleted for good.`,
+                    () => {
+                      setSaving(true)
+                      void supabase
+                        .from("organization_industries")
+                        .delete()
+                        .eq("id", industry.id)
+                        .then((result) => finish(result.error, "Industry deleted."))
+                    },
+                    { label: "Delete forever", destructive: true },
+                  )
+                }, { label: "Continue" })
+              }}
+            >
+              Delete
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </>
+    )
+  }
+
   if (action.type === "add-business" || action.type === "business") {
     const current = action.type === "business" ? data.businesses.find((row) => row.id === action.id) : null
-    const industryId = data.industries[0]?.id ?? (action.type === "add-business" ? action.industryId : current?.industryId ?? "")
+    const industryId = action.type === "add-business" ? action.industryId : current?.industryId ?? ""
     return (
       <BusinessForm
         initialName={current?.name ?? ""}
         initialIndustry={industryId ?? ""}
         saving={saving}
         onClose={onClose}
+        onDelete={current ? async () => {
+          const title = current.name
+          pushIslandConfirm(`Delete ${title}?`, () => {
+            pushIslandConfirm(
+              `${title} and its records will be deleted for good.`,
+              () => {
+                setSaving(true)
+                void supabase.rpc("delete_business", { p_business_id: current.id }).then((result) => finish(result.error, "Business deleted."))
+              },
+              { label: "Delete forever", destructive: true },
+            )
+          }, { label: "Continue" })
+        } : undefined}
         onSave={async (name, nextIndustry) => {
           setSaving(true)
           if (!current) {
@@ -134,12 +231,17 @@ function DialogBody({
             const base = slugFromName(name)
             for (let attempt = 0; attempt < 6; attempt += 1) {
               const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
+              const siblings = data.businesses.filter((business) => business.industryId === nextIndustry)
+              const positions = siblings.map((business) => business.mapPosition)
+              const side = action.type === "add-business" ? action.side : "right"
+              const mapPosition = positions.length === 0 ? 0 : side === "left" ? Math.min(...positions) - 1 : Math.max(...positions) + 1
               const result = await supabase.from("businesses").insert({
                 name,
                 slug,
                 owner_id: user.id,
                 organization_id: data.organization.id,
                 industry_id: nextIndustry,
+                map_position: mapPosition,
               })
               if (!result.error) {
                 error = null
@@ -189,8 +291,6 @@ function DialogBody({
     const placeId = action.type === "add-store" ? action.placeId : current?.placeId ?? null
     return (
       <StoreForm
-        data={data}
-        businessId={businessId}
         initial={current}
         saving={saving}
         onClose={onClose}
@@ -198,30 +298,6 @@ function DialogBody({
           setSaving(true)
           const placeLine = data.places.find((place) => place.id === placeId)?.line ?? ""
           const line = draft.line.trim() || placeLine.trim()
-          let warehouseId = draft.warehouseId || null
-          if (draft.newWarehouse) {
-            const created = await supabase
-              .from("locations")
-              .insert({
-                business_id: businessId,
-                place_id: placeId,
-                name: draft.newWarehouse,
-                kind: "warehouse",
-                address: { line },
-                is_active: true,
-              })
-              .select("id")
-              .single()
-            if (created.error || !created.data) {
-              await finish(created.error ?? { message: "Couldn't add the warehouse." }, "")
-              return
-            }
-            warehouseId = created.data.id
-          }
-          if (draft.active && !warehouseId) {
-            await finish({ message: "An active store needs a warehouse." }, "")
-            return
-          }
           const payload = {
             name: draft.name,
             kind: current?.kind === "site" ? "site" : "store",
@@ -229,12 +305,19 @@ function DialogBody({
             is_active: draft.active,
             place_id: placeId,
             sales_channel: draft.channel,
-            fulfillment_warehouse_id: warehouseId,
           }
           const result = current
             ? await supabase.from("locations").update(payload).eq("id", current.id)
             : await supabase.from("locations").insert({ ...payload, business_id: businessId })
-          if (!result.error) await publishAddress(supabase, businessId, line)
+          if (!result.error) {
+            await publishAddress(supabase, businessId, line)
+            const warehouse = current
+              ? data.locations.find((row) => row.kind === "warehouse" && row.parentStoreId === current.id)
+              : null
+            if (warehouse) {
+              await supabase.from("locations").update({ address: { line } }).eq("id", warehouse.id)
+            }
+          }
           await finish(result.error, current ? "Store saved." : "Store added.")
         }}
       />
@@ -245,23 +328,27 @@ function DialogBody({
     const current = action.type === "location" ? data.locations.find((row) => row.id === action.id) ?? null : null
     const businessId = action.type === "add-warehouse" ? action.businessId : current?.businessId ?? ""
     const placeId = action.type === "add-warehouse" ? action.placeId : current?.placeId ?? null
-    const storeId = action.type === "add-warehouse" ? action.storeId : null
+    const storeId = action.type === "add-warehouse" ? action.storeId : current?.parentStoreId ?? null
+    const store = storeId ? data.locations.find((row) => row.id === storeId) ?? null : null
+    const followsStore = Boolean(store && sells(store.kind) && store.isActive)
     return (
       <WarehouseForm
-        initialName={current?.name ?? ""}
-        initialLine={current?.line ?? ""}
-        initialActive={current?.isActive ?? true}
-        linked={Boolean(storeId)}
+        initialName={current?.name ?? (store ? "Warehouse" : "")}
+        initialLine={current?.line || store?.line || ""}
+        initialActive={followsStore || (current?.isActive ?? true)}
+        followsStore={followsStore}
+        linked={Boolean(store)}
         saving={saving}
         onClose={onClose}
         onSave={async (name, line, active) => {
           setSaving(true)
           const placeLine = data.places.find((place) => place.id === placeId)?.line ?? ""
-          const savedLine = line.trim() || placeLine.trim()
+          const savedLine = store ? store.line.trim() : line.trim() || placeLine.trim()
+          const savedName = store ? "Warehouse" : name
           if (current) {
             const result = await supabase
               .from("locations")
-              .update({ name, address: { line: savedLine }, is_active: active, place_id: placeId })
+              .update({ name: savedName, address: { line: savedLine }, is_active: followsStore || active, place_id: placeId })
               .eq("id", current.id)
             if (!result.error) await publishAddress(supabase, businessId, savedLine)
             await finish(result.error, "Warehouse saved.")
@@ -271,11 +358,12 @@ function DialogBody({
             .from("locations")
             .insert({
               business_id: businessId,
-              place_id: placeId,
-              name,
+              place_id: store?.placeId ?? placeId,
+              name: savedName,
               kind: "warehouse",
               address: { line: savedLine },
-              is_active: active,
+              is_active: followsStore || active,
+              parent_store_id: storeId,
             })
             .select("id")
             .single()
@@ -284,15 +372,7 @@ function DialogBody({
             return
           }
           await publishAddress(supabase, businessId, savedLine)
-          if (storeId) {
-            const linked = await supabase
-              .from("locations")
-              .update({ fulfillment_warehouse_id: created.data.id })
-              .eq("id", storeId)
-            await finish(linked.error, "Warehouse linked to the store.")
-            return
-          }
-          await finish(null, "Warehouse added.")
+          await finish(null, storeId ? "Warehouse added to the store." : "Standalone warehouse added.")
         }}
       />
     )
@@ -304,14 +384,18 @@ function DialogBody({
     return (
       <NameForm
         title={current ? "Register" : "Add register"}
-        description={store?.warehouseId ? "The till sells stock from this store’s warehouse." : "This store needs a warehouse before it can have a register."}
+        description={store?.warehouseId ? "The till sells stock from the store’s warehouse, or from a linked standalone warehouse when the store has no back room." : "Add the store’s warehouse or link a standalone warehouse before this till can sell."}
         label="Register name"
-        initial={current?.name ?? ""}
+        initial={current?.name ?? "Location"}
         saving={saving}
         onClose={onClose}
         onSave={async (name) => {
           if (!store?.warehouseId) {
-            toast.error("A register needs the store’s warehouse.")
+            toast.error("Add the store’s warehouse or link a standalone warehouse first.")
+            return
+          }
+          if (!current && data.registers.some((row) => row.locationId === store.id)) {
+            toast.error("This store already has a register.")
             return
           }
           setSaving(true)
@@ -329,6 +413,124 @@ function DialogBody({
     )
   }
 
+  if (action.type === "link-stock") {
+    const store = data.locations.find((row) => row.id === action.storeId) ?? null
+    const standalones = data.locations.filter(
+      (row) => row.businessId === store?.businessId && row.kind === "warehouse" && !row.parentStoreId,
+    )
+    return (
+      <StockLinkForm
+        standalones={standalones}
+        initialId={store?.stockWarehouseId ?? ""}
+        saving={saving}
+        onClose={onClose}
+        onSave={async (warehouseId) => {
+          if (!store) return
+          setSaving(true)
+          const result = await supabase
+            .from("locations")
+            .update({ stock_warehouse_id: warehouseId || null })
+            .eq("id", store.id)
+          await finish(result.error, warehouseId ? "Standalone warehouse linked." : "Standalone warehouse unlinked.")
+        }}
+      />
+    )
+  }
+
+  if (action.type === "assign-organization") {
+    return (
+      <AssignForm
+        data={data}
+        assigned={data.organizationAssignments.map((row) => row.employeeId)}
+        title="Organization access"
+        description="People here can open every business and every register. You stay on this list as the owner."
+        role="Full access"
+        locked={[{ id: "owner", name: data.ownerName || "Owner", role: "Owner" }]}
+        saving={saving}
+        onClose={onClose}
+        onAssign={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_organization_assignments")
+            .insert({ employee_id: employeeId, organization_id: data.organization.id })
+          await finish(result.error, "Organization access granted.")
+        }}
+        onRemove={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_organization_assignments")
+            .delete()
+            .eq("employee_id", employeeId)
+            .eq("organization_id", data.organization.id)
+          await finish(result.error, "Organization access removed.")
+        }}
+      />
+    )
+  }
+
+  if (action.type === "assign-business") {
+    const business = data.businesses.find((row) => row.id === action.businessId)
+    return (
+      <AssignForm
+        data={data}
+        assigned={data.businessAssignments.filter((row) => row.businessId === action.businessId).map((row) => row.employeeId)}
+        title="Business managers"
+        description={`${business?.name ?? "This business"} managers can open this business, its locations, and its registers.`}
+        role="Manager"
+        saving={saving}
+        onClose={onClose}
+        onAssign={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_business_assignments")
+            .insert({ employee_id: employeeId, business_id: action.businessId })
+          await finish(result.error, "Manager assigned.")
+        }}
+        onRemove={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_business_assignments")
+            .delete()
+            .eq("employee_id", employeeId)
+            .eq("business_id", action.businessId)
+          await finish(result.error, "Manager removed from the business.")
+        }}
+      />
+    )
+  }
+
+  if (action.type === "assign-cashier") {
+    const register = data.registers.find((row) => row.id === action.registerId)
+    const assigned = data.registerAssignments.filter((row) => row.registerId === action.registerId)
+    return (
+      <AssignForm
+        data={data}
+        assigned={assigned.map((row) => row.employeeId)}
+        title="Register cashiers"
+        description={`Cashiers assigned to ${register?.name ?? "this register"} can use the point of sale on this register only.`}
+        role="Cashier"
+        saving={saving}
+        onClose={onClose}
+        onAssign={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_register_assignments")
+            .insert({ employee_id: employeeId, register_id: action.registerId })
+          await finish(result.error, "Cashier assigned.")
+        }}
+        onRemove={async (employeeId) => {
+          setSaving(true)
+          const result = await supabase
+            .from("employee_register_assignments")
+            .delete()
+            .eq("employee_id", employeeId)
+            .eq("register_id", action.registerId)
+          await finish(result.error, "Cashier removed from the register.")
+        }}
+      />
+    )
+  }
+
   if (action.type === "assign-staff") {
     const store = data.locations.find((row) => row.id === action.storeId)
     const assigned = data.assignments.filter((row) => row.locationId === action.storeId)
@@ -336,7 +538,9 @@ function DialogBody({
       <AssignForm
         data={data}
         assigned={assigned.map((row) => row.employeeId)}
-        storeName={store?.name ?? "this store"}
+        title="Store staff"
+        description={`Assign people from the staff directory to ${store?.name ?? "this store"}. This does not change login roles.`}
+        role="Staff"
         saving={saving}
         onClose={onClose}
         onAssign={async (employeeId) => {
@@ -362,13 +566,42 @@ function DialogBody({
   if (action.type === "add-employee" || action.type === "employee") {
     const current = action.type === "employee" ? data.employees.find((row) => row.id === action.id) ?? null : null
     const reportsToId = action.type === "add-employee" ? action.reportsToId : current?.reportsToId ?? null
+    const role = action.type === "add-employee" ? action.role : undefined
     return (
       <EmployeeForm
         data={data}
         current={current}
         initialManager={reportsToId}
+        initialTitle={role === "cashier" ? "Cashier" : current?.title ?? ""}
         saving={saving}
         onClose={onClose}
+        onDelete={current && data.isOwner ? () => {
+          const title = current.name
+          pushIslandConfirm(`Delete ${title}?`, () => {
+            pushIslandConfirm(
+              `${title} will be deleted for good.`,
+              () => {
+                setSaving(true)
+                void (async () => {
+                  const reports = data.employees.filter((employee) => employee.reportsToId === current.id)
+                  if (reports.length > 0) {
+                    const moved = await supabase
+                      .from("organization_employees")
+                      .update({ reports_to_id: current.reportsToId })
+                      .in("id", reports.map((employee) => employee.id))
+                    if (moved.error) {
+                      await finish(moved.error, "")
+                      return
+                    }
+                  }
+                  const result = await supabase.from("organization_employees").delete().eq("id", current.id)
+                  await finish(result.error, "Staff deleted.")
+                })()
+              },
+              { label: "Delete forever", destructive: true },
+            )
+          }, { label: "Continue" })
+        } : undefined}
         onSave={async (draft) => {
           setSaving(true)
           const payload = {
@@ -433,12 +666,14 @@ function BusinessForm({
   initialIndustry,
   saving,
   onClose,
+  onDelete,
   onSave,
 }: {
   initialName: string
   initialIndustry: string
   saving: boolean
   onClose: () => void
+  onDelete?: () => void
   onSave: (name: string, industryId: string) => Promise<void>
 }) {
   const [name, setName] = useState(initialName)
@@ -455,19 +690,15 @@ function BusinessForm({
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-business-industry">Industry</FieldLabel>
-          <select
-            id="setup-business-industry"
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
-            value={industryOptions[0].value}
-            onChange={() => undefined}
-          >
-            {industryOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
+          <Input id="setup-business-industry" value="Retail" readOnly />
         </Field>
       </FieldGroup>
       <DialogFooter>
+        {onDelete ? (
+          <Button type="button" variant="destructive" className="sm:mr-auto" disabled={saving} onClick={onDelete}>
+            Delete
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
         <Button
           type="button"
@@ -523,33 +754,25 @@ function PlaceForm({
 }
 
 function StoreForm({
-  data,
-  businessId,
   initial,
   saving,
   onClose,
   onSave,
 }: {
-  data: SetupData
-  businessId: string
   initial: SetupData["locations"][number] | null
   saving: boolean
   onClose: () => void
-  onSave: (draft: { name: string; line: string; channel: SalesChannel; active: boolean; warehouseId: string; newWarehouse: string }) => Promise<void>
+  onSave: (draft: { name: string; line: string; channel: SalesChannel; active: boolean }) => Promise<void>
 }) {
-  const warehouses = data.locations.filter((row) => row.businessId === businessId && row.kind === "warehouse")
   const [name, setName] = useState(initial?.name ?? "")
   const [line, setLine] = useState(initial?.line ?? "")
   const [channel, setChannel] = useState<SalesChannel>(initial?.channel ?? "physical")
   const [active, setActive] = useState(initial?.isActive ?? true)
-  const [warehouseId, setWarehouseId] = useState(initial?.warehouseId ?? "")
-  const [newWarehouse, setNewWarehouse] = useState("")
-  const items = Object.fromEntries(warehouses.map((row) => [row.id, row.name]))
   return (
     <>
       <DialogHeader>
         <DialogTitle>{initial ? "Store" : "Add store"}</DialogTitle>
-        <DialogDescription>An active store sells from one warehouse. The warehouse can also stand alone.</DialogDescription>
+        <DialogDescription>A store sits under the business. Add its back-room warehouse, register, and staff from the store card.</DialogDescription>
       </DialogHeader>
       <FieldGroup>
         <Field>
@@ -561,7 +784,7 @@ function StoreForm({
           <Input id="setup-store-line" value={line} onValueChange={setLine} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="setup-channel">Shop</FieldLabel>
+          <FieldLabel htmlFor="setup-channel">Store</FieldLabel>
           <Select value={channel} items={channels} onValueChange={(value) => setChannel(value === "online" || value === "both" ? value : "physical")}>
             <SelectTrigger id="setup-channel" className="w-full">
               <SelectValue />
@@ -573,24 +796,6 @@ function StoreForm({
             </SelectContent>
           </Select>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="setup-store-warehouse">Warehouse</FieldLabel>
-          {warehouses.length > 0 ? (
-            <Select value={warehouseId} items={items} onValueChange={(value) => setWarehouseId(value ?? "")}>
-              <SelectTrigger id="setup-store-warehouse" className="w-full">
-                <SelectValue placeholder="Choose a warehouse" />
-              </SelectTrigger>
-              <SelectContent>
-                {warehouses.map((row) => (
-                  <SelectItem key={row.id} value={row.id}>{row.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <p className="text-sm text-muted-foreground">No warehouse yet. Create one below.</p>
-          )}
-          <Input value={newWarehouse} placeholder="Or create a warehouse" onValueChange={setNewWarehouse} />
-        </Field>
         <Field orientation="horizontal">
           <Switch id="setup-store-active" checked={active} onCheckedChange={setActive} />
           <FieldLabel htmlFor="setup-store-active">Active</FieldLabel>
@@ -600,10 +805,57 @@ function StoreForm({
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
         <Button
           type="button"
-          disabled={saving || name.trim() === "" || (active && !warehouseId && newWarehouse.trim() === "")}
-          onClick={() => void onSave({ name: name.trim(), line: line.trim(), channel, active, warehouseId, newWarehouse: newWarehouse.trim() })}
+          disabled={saving || name.trim() === ""}
+          onClick={() => void onSave({ name: name.trim(), line: line.trim(), channel, active })}
         >
           {saving ? "Saving…" : "Save"}
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}
+
+function StockLinkForm({
+  standalones,
+  initialId,
+  saving,
+  onClose,
+  onSave,
+}: {
+  standalones: SetupData["locations"]
+  initialId: string
+  saving: boolean
+  onClose: () => void
+  onSave: (warehouseId: string) => Promise<void>
+}) {
+  const [warehouseId, setWarehouseId] = useState(initialId)
+  const items = Object.fromEntries(standalones.map((row) => [row.id, row.name]))
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Link standalone warehouse</DialogTitle>
+        <DialogDescription>Stock comes from the store’s own warehouse first. This link is the fallback, drawn as a dashed line.</DialogDescription>
+      </DialogHeader>
+      <Field>
+        <FieldLabel htmlFor="setup-stock-warehouse">Standalone warehouse</FieldLabel>
+        <Select value={warehouseId} items={items} onValueChange={(value) => setWarehouseId(value ?? "")}>
+          <SelectTrigger id="setup-stock-warehouse" className="w-full">
+            <SelectValue placeholder="Choose a warehouse" />
+          </SelectTrigger>
+          <SelectContent>
+            {standalones.map((row) => (
+              <SelectItem key={row.id} value={row.id}>{row.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+        {initialId ? (
+          <Button type="button" variant="outline" disabled={saving} onClick={() => void onSave("")}>Unlink</Button>
+        ) : null}
+        <Button type="button" disabled={saving || warehouseId === ""} onClick={() => void onSave(warehouseId)}>
+          {saving ? "Saving…" : "Link"}
         </Button>
       </DialogFooter>
     </>
@@ -614,6 +866,7 @@ function WarehouseForm({
   initialName,
   initialLine,
   initialActive,
+  followsStore,
   linked,
   saving,
   onClose,
@@ -622,6 +875,7 @@ function WarehouseForm({
   initialName: string
   initialLine: string
   initialActive: boolean
+  followsStore: boolean
   linked: boolean
   saving: boolean
   onClose: () => void
@@ -635,26 +889,32 @@ function WarehouseForm({
       <DialogHeader>
         <DialogTitle>{initialName ? "Warehouse" : "Add warehouse"}</DialogTitle>
         <DialogDescription>
-          {linked ? "This warehouse fulfills the store. A store uses one warehouse." : "A warehouse can stand alone, without a store."}
+          {linked ? "This is the store’s back room, in the same place and at the same address." : "A standalone warehouse is its own location. Stores can link it as a stock source."}
         </DialogDescription>
       </DialogHeader>
       <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="setup-warehouse">Warehouse name</FieldLabel>
-          <Input id="setup-warehouse" value={name} autoFocus onValueChange={setName} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="setup-warehouse-line">Address</FieldLabel>
-          <Input id="setup-warehouse-line" value={line} onValueChange={setLine} />
-        </Field>
-        <Field orientation="horizontal">
-          <Switch id="setup-warehouse-active" checked={active} onCheckedChange={setActive} />
-          <FieldLabel htmlFor="setup-warehouse-active">Active</FieldLabel>
-        </Field>
+        {linked ? null : (
+          <>
+            <Field>
+              <FieldLabel htmlFor="setup-warehouse">Warehouse name</FieldLabel>
+              <Input id="setup-warehouse" value={name} autoFocus onValueChange={setName} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="setup-warehouse-line">Address</FieldLabel>
+              <Input id="setup-warehouse-line" value={line} onValueChange={setLine} />
+            </Field>
+          </>
+        )}
+        {followsStore ? null : (
+          <Field orientation="horizontal">
+            <Switch id="setup-warehouse-active" checked={active} onCheckedChange={setActive} />
+            <FieldLabel htmlFor="setup-warehouse-active">Active</FieldLabel>
+          </Field>
+        )}
       </FieldGroup>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={saving || name.trim() === ""} onClick={() => void onSave(name.trim(), line.trim(), active)}>
+        <Button type="button" disabled={saving || (!linked && name.trim() === "")} onClick={() => void onSave(linked ? "Warehouse" : name.trim(), line.trim(), active)}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
@@ -665,7 +925,10 @@ function WarehouseForm({
 function AssignForm({
   data,
   assigned,
-  storeName,
+  title,
+  description,
+  role,
+  locked = [],
   saving,
   onClose,
   onAssign,
@@ -673,7 +936,10 @@ function AssignForm({
 }: {
   data: SetupData
   assigned: string[]
-  storeName: string
+  title: string
+  description: string
+  role: string
+  locked?: { id: string; name: string; role?: string }[]
   saving: boolean
   onClose: () => void
   onAssign: (employeeId: string) => Promise<void>
@@ -681,46 +947,81 @@ function AssignForm({
 }) {
   const available = data.employees.filter((employee) => !assigned.includes(employee.id))
   const [employeeId, setEmployeeId] = useState(available[0]?.id ?? "")
-  const items = Object.fromEntries(available.map((employee) => [employee.id, employee.name]))
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const items = Object.fromEntries(available.map((employee) => [employee.id, employee.title ? `${employee.name} · ${employee.title}` : employee.name]))
+  const listed = assigned.length > 0 || locked.length > 0
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Store staff</DialogTitle>
-        <DialogDescription>Assign people from the staff directory to {storeName}. This does not change login roles.</DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
-      {assigned.length > 0 ? (
-        <ul className="flex flex-col gap-2 text-sm">
-          {assigned.map((id) => {
-            const employee = data.employees.find((row) => row.id === id)
-            return (
-              <li key={id} className="flex items-center justify-between gap-3">
-                <span>{employee?.name ?? "Staff"}</span>
-                <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void onRemove(id)}>
-                  Remove
-                </Button>
-              </li>
-            )
-          })}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">Nobody is assigned to this store yet.</p>
-      )}
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Name</TableHead>
+            <TableHead>Job title</TableHead>
+            <TableHead className="w-24 text-right" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {listed ? (
+            <>
+              {locked.map((person) => (
+                <TableRow key={person.id}>
+                  <TableCell className="font-medium">{person.name}</TableCell>
+                  <TableCell className="text-muted-foreground">{person.role ?? role}</TableCell>
+                  <TableCell />
+                </TableRow>
+              ))}
+              {assigned.map((id) => {
+                const employee = data.employees.find((row) => row.id === id)
+                return (
+                  <TableRow key={id}>
+                    <TableCell className="font-medium">{employee?.name ?? "Staff"}</TableCell>
+                    <TableCell className="text-muted-foreground">{employee?.title || "—"}</TableCell>
+                    <TableCell className="text-right">
+                      <span className="inline-flex justify-end gap-2">
+                        <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => setPendingId((current) => current === id ? null : id)}>
+                          Remove
+                        </Button>
+                        {pendingId === id ? (
+                          <Button type="button" size="sm" disabled={saving} onClick={() => void onRemove(id)}>
+                            Confirm
+                          </Button>
+                        ) : null}
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </>
+          ) : (
+            <TableRow>
+              <TableCell colSpan={3} className="text-muted-foreground">Nobody is assigned yet.</TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
       {available.length > 0 ? (
         <Field>
-          <FieldLabel htmlFor="setup-assign">Directory</FieldLabel>
+          <FieldLabel htmlFor="setup-assign">Staff directory</FieldLabel>
           <Select value={employeeId} items={items} onValueChange={(value) => setEmployeeId(value ?? "")}>
             <SelectTrigger id="setup-assign" className="w-full">
               <SelectValue placeholder="Choose a person" />
             </SelectTrigger>
             <SelectContent>
               {available.map((employee) => (
-                <SelectItem key={employee.id} value={employee.id}>{employee.name}</SelectItem>
+                <SelectItem key={employee.id} value={employee.id}>
+                  <span>{employee.name}</span>
+                  {employee.title ? <span className="text-muted-foreground">{employee.title}</span> : null}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
       ) : (
-        <p className="text-sm text-muted-foreground">Everyone in the directory is already assigned, or the directory is empty.</p>
+        <p className="text-sm text-muted-foreground">Everyone in the staff directory is already assigned, or the staff directory is empty.</p>
       )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>Close</Button>
@@ -732,25 +1033,32 @@ function AssignForm({
   )
 }
 
+const jobTitles = ["Staff", "Cashier", "Manager"]
+
 function EmployeeForm({
   data,
   current,
   initialManager,
+  initialTitle,
   saving,
   onClose,
+  onDelete,
   onSave,
 }: {
   data: SetupData
   current: Employee | null
   initialManager: string | null
+  initialTitle: string
   saving: boolean
   onClose: () => void
+  onDelete?: () => void
   onSave: (draft: { name: string; email: string; phone: string; title: string; reportsToId: string | null }) => Promise<void>
 }) {
   const [name, setName] = useState(current?.name ?? "")
   const [email, setEmail] = useState(current?.email ?? "")
   const [phone, setPhone] = useState(current?.phone ?? "")
-  const [title, setTitle] = useState(current?.title ?? "")
+  const titles = jobTitles.includes(initialTitle) || initialTitle === "" ? jobTitles : [initialTitle, ...jobTitles]
+  const [title, setTitle] = useState(initialTitle || "Staff")
   const [manager, setManager] = useState(initialManager ?? "owner")
   const blocked = current ? descendants(data.employees, current.id) : new Set<string>()
   const managers = data.employees.filter((employee) => !blocked.has(employee.id))
@@ -758,7 +1066,7 @@ function EmployeeForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{current ? "Staff" : "Add staff"}</DialogTitle>
+        <DialogTitle>{current ? "Staff" : initialTitle === "Cashier" ? "Add cashier" : "Add staff"}</DialogTitle>
         <DialogDescription>Directory details and who they report to. Staff logins stay in Business settings.</DialogDescription>
       </DialogHeader>
       <FieldGroup>
@@ -768,7 +1076,16 @@ function EmployeeForm({
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-employee-title">Job title</FieldLabel>
-          <Input id="setup-employee-title" value={title} onValueChange={setTitle} />
+          <Select value={title} items={Object.fromEntries(titles.map((item) => [item, item]))} onValueChange={(value) => setTitle(value ?? "Staff")}>
+            <SelectTrigger id="setup-employee-title" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {titles.map((item) => (
+                <SelectItem key={item} value={item}>{item}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-employee-email">Email</FieldLabel>
@@ -794,6 +1111,11 @@ function EmployeeForm({
         </Field>
       </FieldGroup>
       <DialogFooter>
+        {onDelete ? (
+          <Button type="button" variant="destructive" className="sm:mr-auto" disabled={saving} onClick={onDelete}>
+            Delete
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
         <Button
           type="button"

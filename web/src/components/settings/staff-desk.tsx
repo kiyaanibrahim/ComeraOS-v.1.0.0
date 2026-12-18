@@ -9,6 +9,7 @@ import { DataTableColumnHeader } from "@/components/data-table/data-table-column
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { DataTableRowActions } from "@/components/data-table/data-table-row-actions"
 import { StatusBadge } from "@/components/status-badge"
+import { useListReady } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -72,6 +73,7 @@ function asStatus(value: string): Status {
 
 export function StaffDesk({ businessKey }: { businessKey: string }) {
   const { supabase, business, error: loadError } = useBusiness(businessKey)
+  const { ready: listReady, markReady } = useListReady(business?.id)
   const [members, setMembers] = useState<Member[]>([])
   const [roleIds, setRoleIds] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<Member | null>(null)
@@ -119,8 +121,15 @@ export function StaffDesk({ businessKey }: { businessKey: string }) {
   }, [business, supabase])
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    if (!business) return
+    let stop = false
+    void reload().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [business, reload, markReady])
 
   function guardOwner(member: Member, roleKey: RoleKey, status: Status) {
     const owners = members.filter((item) => item.roleKey === "owner" && item.status === "active")
@@ -217,7 +226,7 @@ export function StaffDesk({ businessKey }: { businessKey: string }) {
           <CardDescription>Owners and admins can change roles. Staff can view this list.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={columns} data={members} filterColumn="name" filterPlaceholder="Search staff…" empty="No staff yet." getRowId={(row) => row.id} />
+          <DataTable columns={columns} data={members} filterColumn="name" filterPlaceholder="Search staff…" empty="No staff yet." getRowId={(row) => row.id} loading={!listReady} />
         </CardContent>
       </Card>
       <Dialog open={editing !== null} onOpenChange={(next) => { if (!next) setEditing(null) }}>
