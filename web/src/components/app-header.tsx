@@ -64,6 +64,7 @@ import { money } from "@/lib/flow/format"
 import { printReceiptNow } from "@/lib/print/receipt"
 import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
 import { profileUpdatedEvent } from "@/lib/profile"
+import { rememberAccountReturn } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
 import { createClient } from "@/lib/supabase/client"
 
@@ -146,7 +147,8 @@ function initials(name: string) {
 
 function sidebarHidden(pathname: string) {
   const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
-  return path === "/app" || path.startsWith("/app/setup")
+  if (path === "/app" || path.startsWith("/app/setup")) return true
+  return path !== "/app/account" && path !== "/app/admin" && /^\/app\/[^/]+$/.test(path)
 }
 
 function HeaderAccount() {
@@ -519,6 +521,10 @@ export function AppHeader() {
   }, [open])
 
   React.useEffect(() => {
+    rememberAccountReturn(pathname)
+  }, [pathname])
+
+  React.useEffect(() => {
     const supabase = createClient()
     void supabase.from("businesses").select("name, slug").order("name").limit(8).then(({ data }) => setBusinesses(data ?? []))
   }, [])
@@ -601,14 +607,19 @@ export function AppHeader() {
       <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-4">
         {sidebarHidden(pathname) ? (
           back ? (
-            <Button variant="outline" size="icon" className={outlineControl} aria-label="Back" render={<Link href={back} />}>
-              <ArrowLeftIcon />
-            </Button>
+            <>
+              <Button variant="outline" size="icon" className={outlineControl} aria-label="Back" render={<Link href={back} />}>
+                <ArrowLeftIcon />
+              </Button>
+              <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
+            </>
           ) : null
         ) : (
-          <SidebarTrigger className="-ml-1 shrink-0 transition-none!" />
+          <>
+            <SidebarTrigger className="-ml-1 shrink-0 transition-none!" />
+            <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
+          </>
         )}
-        <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
         <Suspense fallback={<div className="hidden h-4 w-28 rounded bg-muted sm:block" />}>
           <div className="hidden min-w-0 sm:block">
             <HeaderBreadcrumb />

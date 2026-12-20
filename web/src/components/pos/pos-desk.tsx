@@ -1804,22 +1804,33 @@ function Desk({
             <div className="flex flex-col gap-2">
               {splitRows.map((row, index) => (
                 <div key={index} className="flex gap-2">
-                  <select
-                    className="h-8 rounded-md border bg-transparent px-2 text-sm"
+                  <Select
                     value={row.method}
-                    onChange={(event) =>
+                    items={{
+                      cash: "Cash",
+                      card: "Card",
+                      bank_transfer: "Bank transfer",
+                      ...(creditEnabled ? { on_account: "Credit" } : {}),
+                    }}
+                    onValueChange={(value) => {
+                      if (!value) return
                       setSplitRows((current) =>
                         current.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, method: event.target.value as PayMethod } : item,
+                          itemIndex === index ? { ...item, method: value as PayMethod } : item,
                         ),
                       )
-                    }
+                    }}
                   >
-                    <option value="cash">Cash</option>
-                    <option value="card">Card</option>
-                    <option value="bank_transfer">Bank transfer</option>
-                    {creditEnabled ? <option value="on_account">Credit</option> : null}
-                  </select>
+                    <SelectTrigger size="sm" className="min-w-32">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectItem value="cash">Cash</SelectItem>
+                      <SelectItem value="card">Card</SelectItem>
+                      <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+                      {creditEnabled ? <SelectItem value="on_account">Credit</SelectItem> : null}
+                    </SelectContent>
+                  </Select>
                   <Input
                     type="number"
                     min={0}

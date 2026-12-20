@@ -3,6 +3,7 @@ import { Suspense } from "react"
 import { cookies } from "next/headers"
 
 import { LandingPage } from "@/components/landing/landing-page"
+import { currentDeskPath } from "@/lib/auth/session"
 
 export const metadata: Metadata = {
   title: "ComeraOS",
@@ -21,5 +22,6 @@ export default function Home() {
 async function PersonalizedLanding() {
   const jar = await cookies()
   const seen = jar.get("comera-intro")?.value === "1"
-  return <LandingPage skipIntro={seen} />
+  const deskHref = await currentDeskPath()
+  return <LandingPage skipIntro={seen} deskHref={deskHref} />
 }

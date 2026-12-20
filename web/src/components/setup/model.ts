@@ -74,7 +74,7 @@ export function isCashier(employee: Employee) {
 }
 
 export type SetupData = {
-  organization: { id: string; name: string; ownerId: string }
+  organization: { id: string; name: string; kind: "personal" | "company"; ownerId: string }
   ownerName: string
   isOwner: boolean
   industries: Industry[]

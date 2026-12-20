@@ -1,11 +1,12 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowRightIcon, BanIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, MoreHorizontalIcon, PackageIcon, PenLineIcon, SquareIcon, Undo2Icon, UsersIcon } from "lucide-react"
+import { BanIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, ClockIcon, GripHorizontalIcon, MinusIcon, MoreHorizontalIcon, PackageIcon, PenLineIcon, PlusIcon, ReceiptTextIcon, SquareIcon, Undo2Icon, UsersIcon } from "lucide-react"
 import { Bar, BarChart, Cell, Line, LineChart, XAxis, YAxis } from "recharts"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
@@ -34,6 +35,18 @@ import {
 import { percentChange } from "@/lib/stat-series"
 import { cn } from "@/lib/utils"
 import { trendTone } from "@/components/analytics/status-badge"
+import { AppMark } from "@/components/floor/app-mark"
+import { HomeBusinessSwitcher } from "@/components/team-switcher"
+import { homeApps } from "@/lib/nav"
+import {
+  defaultPlacement,
+  homeWidgetIds,
+  homeWidgetLabels,
+  migrateLocalWidgets,
+  type HomeWidgetId,
+  type HomeWidgetPlacement,
+} from "@/lib/home-widgets"
+import { createClient } from "@/lib/supabase/client"
 
 const plot = "rounded-lg bg-foreground/10"
 
@@ -267,15 +280,172 @@ function Metric({
   invert?: boolean
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 px-4 py-4">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div className="flex min-w-max flex-col gap-2 px-2 py-4">
+      <div className="flex items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground">
         {icon}
-        {label}
+        <span>{label}</span>
       </div>
-      <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-2xl font-medium tracking-tight tabular-nums">{value}</span>
-        <Move current={current} prior={prior} invert={invert} />
+      <p className="text-2xl font-medium tracking-tight tabular-nums">{value}</p>
+      <Move current={current} prior={prior} invert={invert} />
+    </div>
+  )
+}
+
+const registerPageSize = 3
+const registerOverdueHours = 18
+
+type RegisterSort = "attention" | "sales" | "name"
+
+function registerState(place: HomeSnapshot["floor"]["locations"][number]) {
+  if (!place.register || !place.open) return "closed" as const
+  if ((place.openHours ?? 0) >= registerOverdueHours) return "overdue" as const
+  return "open" as const
+}
+
+function floorMoney(value: number, currency: string) {
+  const whole = Math.abs(value - Math.round(value)) < 0.005
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency || "USD",
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: whole ? 0 : 2,
+    }).format(value)
+  } catch {
+    return formatMoney(value, currency)
+  }
+}
+
+function RegisterFloor({
+  snapshot,
+  editing,
+  onRemove,
+}: {
+  snapshot: HomeSnapshot
+  editing: boolean
+  onRemove: () => void
+}) {
+  const registers = snapshot.floor.locations.filter((place) => place.register)
+  const [sort, setSort] = useState<RegisterSort>("attention")
+  const [page, setPage] = useState(0)
+  const ordered = [...registers].sort((a, b) => {
+    if (sort === "name") return a.name.localeCompare(b.name)
+    if (sort === "sales") return b.revenue - a.revenue || a.name.localeCompare(b.name)
+    const rank = { overdue: 0, closed: 1, open: 2 }
+    const byState = rank[registerState(a)] - rank[registerState(b)]
+    if (byState !== 0) return byState
+    return (b.openHours ?? 0) - (a.openHours ?? 0) || a.name.localeCompare(b.name)
+  })
+  const pages = Math.max(1, Math.ceil(ordered.length / registerPageSize))
+  const current = Math.min(page, pages - 1)
+  const start = current * registerPageSize
+  const visible = ordered.slice(start, start + registerPageSize)
+  const overdue = registers.filter((place) => registerState(place) === "overdue").length
+  const open = registers.filter((place) => registerState(place) === "open").length
+  const closed = registers.filter((place) => registerState(place) === "closed").length
+
+  return (
+    <div className="relative">
+      {editing ? (
+        <button
+          type="button"
+          aria-label="Remove Registers widget"
+          className="absolute -top-2 -left-2 z-20 flex size-6 items-center justify-center rounded-full bg-foreground text-background"
+          onClick={onRemove}
+        >
+          <MinusIcon className="size-3.5" />
+        </button>
+      ) : null}
+    <Card className="gap-0 py-0">
+      <div className="flex items-start justify-between gap-3 px-4 pt-4">
+        <div>
+          <h2 className="text-sm font-medium">Registers</h2>
+          <p className="text-xs text-muted-foreground">Today&apos;s performance by location</p>
+        </div>
+        <Link href={`${snapshot.base}/pos/register`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          View all
+          <ChevronRightIcon className="size-4" />
+        </Link>
       </div>
+      <div className="flex flex-wrap gap-2 px-4 pt-3">
+        <Badge variant="outline">{formatCount(registers.length)} {registers.length === 1 ? "register" : "registers"}</Badge>
+        <Badge variant="positive">{formatCount(open)} open</Badge>
+        <Badge variant="secondary">{formatCount(closed)} closed</Badge>
+        <Badge variant="warning">{formatCount(overdue)} overdue</Badge>
+      </div>
+      <div className="mt-3 flex items-end justify-between gap-3 border-t px-4 py-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">Sort by</p>
+          <Select
+            value={sort}
+            items={{ attention: "Needs attention", sales: "Today's sales", name: "Name" }}
+            onValueChange={(value) => {
+              if (value !== "attention" && value !== "sales" && value !== "name") return
+              setSort(value)
+              setPage(0)
+            }}
+          >
+            <SelectTrigger aria-label="Sort registers" className="h-7 border-0 bg-transparent px-0 font-medium shadow-none dark:bg-transparent">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="attention">Needs attention</SelectItem>
+              <SelectItem value="sales">Today&apos;s sales</SelectItem>
+              <SelectItem value="name">Name</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex items-center gap-1 text-sm text-muted-foreground">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Previous registers" disabled={current === 0} onClick={() => setPage(current - 1)}>
+            <ChevronLeftIcon />
+          </Button>
+          <span className="tabular-nums">{ordered.length === 0 ? "0 of 0" : `${start + 1}–${start + visible.length} of ${ordered.length}`}</span>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Next registers" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+            <ChevronRightIcon />
+          </Button>
+        </div>
+      </div>
+      {visible.length === 0 ? (
+        <p className="px-4 pb-4 text-sm text-muted-foreground">No registers yet.</p>
+      ) : (
+        <div className="grid gap-3 px-4 pb-4 sm:grid-cols-3">
+          {visible.map((place) => {
+            const state = registerState(place)
+            const selected = snapshot.selectedLocation === place.id
+            const href = selected ? snapshot.base : `${snapshot.base}?location=${place.id}`
+            const detail = state === "overdue"
+              ? `Open for ${place.openHours}h`
+              : state === "open" && place.since
+                ? `Since ${place.since}`
+                : "Session ended"
+            return (
+              <Link
+                key={place.id}
+                href={href}
+                className={cn("flex min-w-0 flex-col rounded-xl border p-4 hover:bg-muted/40", selected && "bg-muted/40")}
+              >
+                <p className="truncate font-medium">{place.name}</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <Badge variant={state === "open" ? "positive" : state === "overdue" ? "warning" : "secondary"}>
+                    {state === "open" ? "Open" : state === "overdue" ? "Overdue" : "Closed"}
+                  </Badge>
+                  <span className="truncate text-sm text-muted-foreground">{detail}</span>
+                </div>
+                <p className="mt-4 text-sm text-muted-foreground">Today&apos;s sales</p>
+                <p className="text-2xl font-medium tracking-tight tabular-nums">{floorMoney(place.revenue, snapshot.currency)}</p>
+                <div className="mt-4 flex items-center justify-between border-t pt-3 text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-2">
+                    <ReceiptTextIcon className="size-4" />
+                    {formatCount(place.bills)} {place.bills === 1 ? "bill" : "bills"}
+                  </span>
+                  <ChevronRightIcon className="size-4" />
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+      )}
+    </Card>
     </div>
   )
 }
@@ -332,6 +502,129 @@ function StockCard({ snapshot }: { snapshot: HomeSnapshot }) {
   )
 }
 
+type SalesWidgetId = Exclude<HomeWidgetId, "registers">
+type WidgetColumn = "main" | "side"
+
+const salesWidgetIds: SalesWidgetId[] = ["net", "today", "month", "stock", "top"]
+
+async function saveHomeLayout(businessId: string, widgets: HomeWidgetPlacement[]) {
+  const supabase = createClient()
+  const { data } = await supabase.auth.getUser()
+  if (!data.user) return false
+  const { error } = await supabase.from("home_layouts").upsert(
+    {
+      business_id: businessId,
+      user_id: data.user.id,
+      widgets,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "business_id,user_id" },
+  )
+  return !error
+}
+
+function FloorBoard({
+  layout,
+  editing,
+  widgets,
+  onMove,
+  onRemove,
+}: {
+  layout: HomeWidgetPlacement[]
+  editing: boolean
+  widgets: Record<SalesWidgetId, ReactNode>
+  onMove: (next: HomeWidgetPlacement[]) => void
+  onRemove: (id: SalesWidgetId) => void
+}) {
+  const sales = layout.filter((item): item is HomeWidgetPlacement & { id: SalesWidgetId; column: WidgetColumn } => item.id !== "registers" && (item.column === "main" || item.column === "side"))
+
+  function move(draggedId: SalesWidgetId, target: { id?: SalesWidgetId; column: WidgetColumn }) {
+    const nextSales = sales.filter((item) => item.id !== draggedId)
+    const placement = { id: draggedId, column: target.column }
+    const index = target.id ? nextSales.findIndex((item) => item.id === target.id) : -1
+    if (index >= 0) nextSales.splice(index, 0, placement)
+    else nextSales.push(placement)
+    const registers = layout.filter((item) => item.id === "registers")
+    onMove([...registers, ...nextSales])
+  }
+
+  function dropId(event: React.DragEvent) {
+    const id = event.dataTransfer.getData("text/plain")
+    if (!salesWidgetIds.includes(id as SalesWidgetId)) return null
+    return id as SalesWidgetId
+  }
+
+  const columns = (["main", "side"] as const).filter((column) => sales.some((item) => item.column === column))
+  if (sales.length === 0) return null
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-4",
+        columns.length > 1 && "xl:grid xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:items-start",
+      )}
+    >
+      {columns.map((column) => (
+        <div key={column} className="contents xl:flex xl:min-h-16 xl:min-w-0 xl:flex-col xl:gap-4">
+          {sales.map((item, index) =>
+            item.column === column ? (
+              <div
+                key={item.id}
+                className="group relative min-w-0"
+                style={{ order: index }}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const id = dropId(event)
+                  if (id && id !== item.id) move(id, { id: item.id, column })
+                }}
+              >
+                {editing ? (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${homeWidgetLabels[item.id]} widget`}
+                    className="absolute -top-2 -left-2 z-20 flex size-6 items-center justify-center rounded-full bg-foreground text-background"
+                    onClick={() => onRemove(item.id)}
+                  >
+                    <MinusIcon className="size-3.5" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  draggable
+                  aria-label={`Move ${item.id} widget`}
+                  className={cn(
+                    "absolute top-2 left-1/2 z-10 flex h-5 w-8 -translate-x-1/2 cursor-grab items-center justify-center rounded-md text-muted-foreground focus-visible:opacity-100 active:cursor-grabbing",
+                    editing ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                  )}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData("text/plain", item.id)
+                    event.dataTransfer.effectAllowed = "move"
+                  }}
+                >
+                  <GripHorizontalIcon className="size-4" />
+                </button>
+                {widgets[item.id]}
+              </div>
+            ) : null,
+          )}
+          <div
+            className="hidden xl:block xl:min-h-8 xl:flex-1"
+            style={{ order: 100 }}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              const id = dropId(event)
+              if (id) move(id, { column })
+            }}
+          />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
   const router = useRouter()
   const [metric, setMetric] = useState<"revenue" | "count">("revenue")
@@ -341,14 +634,56 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
   const priorNow = compare === "yesterday" ? snapshot.today.yesterdayNow : snapshot.today.weekdayNow
   const compareSeries = compare === "yesterday" ? snapshot.today.yesterdayRunning : snapshot.today.weekdayRunning
 
+  const businessKey = snapshot.base.replace(/^\/app\//, "")
+  const apps = homeApps(businessKey, snapshot.enabledKeys)
+  const [editing, setEditing] = useState(false)
+  const widgetKey = JSON.stringify(snapshot.widgets)
+  const [layout, setLayout] = useState(snapshot.widgets)
+  const [layoutKey, setLayoutKey] = useState(widgetKey)
+  if (layoutKey !== widgetKey) {
+    setLayoutKey(widgetKey)
+    setLayout(snapshot.widgets)
+  }
+
+  const migrated = useRef(false)
+  useEffect(() => {
+    if (snapshot.layoutSaved || migrated.current) return
+    migrated.current = true
+    const key = `comera-floor-widgets:${businessKey}`
+    const widgets = migrateLocalWidgets(localStorage.getItem(key))
+    void saveHomeLayout(snapshot.businessId, widgets).then((saved) => {
+      if (!saved) {
+        migrated.current = false
+        return
+      }
+      localStorage.removeItem(key)
+      if (JSON.stringify(widgets) !== JSON.stringify(snapshot.widgets)) router.refresh()
+    })
+  }, [businessKey, router, snapshot.businessId, snapshot.layoutSaved, snapshot.widgets])
+
+  function commit(next: HomeWidgetPlacement[]) {
+    const before = layout.map((item) => item.id).sort().join()
+    const after = next.map((item) => item.id).sort().join()
+    setLayout(next)
+    void saveHomeLayout(snapshot.businessId, next).then((saved) => {
+      if (!saved || before !== after) router.refresh()
+    })
+  }
+
+  const missing = homeWidgetIds.filter((id) => !layout.some((item) => item.id === id))
+  const showRegisters = layout.some((item) => item.id === "registers")
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="flex flex-col gap-20 pb-20">
+      <section>
+      <div className="flex flex-col gap-4 pt-8 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-2xl font-medium tracking-tight">{snapshot.greeting}</h1>
-          <p className="text-sm text-muted-foreground">{snapshot.dateLine}</p>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{snapshot.dateLine}</p>
+          <h1 className="font-heading text-4xl font-medium tracking-tight">{snapshot.greeting}</h1>
+          <p className="text-sm text-muted-foreground">Today&apos;s register, the stock on the floor, and what still needs receiving.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-col gap-2 sm:w-56">
+          <HomeBusinessSwitcher businessKey={businessKey} />
           <Select
             value={snapshot.selectedLocation ?? "all"}
             items={{
@@ -360,7 +695,7 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
               router.push(next)
             }}
           >
-            <SelectTrigger className="w-44" aria-label="Location">
+            <SelectTrigger className="w-full" aria-label="Location">
               <SelectValue placeholder="All locations" />
             </SelectTrigger>
             <SelectContent align="end">
@@ -372,14 +707,70 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
               ))}
             </SelectContent>
           </Select>
-          <Button nativeButton={false} render={<Link href={snapshot.analyticsHref} />}>
-            Detailed analytics
-            <ArrowRightIcon />
-          </Button>
         </div>
       </div>
+      </section>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+      <section className="flex flex-col gap-4">
+        <h2 className="font-heading text-lg font-medium tracking-tight">Apps</h2>
+        <div className="flex flex-wrap gap-1">
+          {apps.map((app) => (
+            <Link
+              key={app.id}
+              href={app.href}
+              className="flex w-[4.75rem] flex-col items-center gap-2 rounded-lg px-1 py-2 text-center hover:bg-muted"
+            >
+              <AppMark id={app.id} />
+              <span className="text-xs leading-tight">{app.title}</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {missing.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="outline" />}>
+              <PlusIcon />
+              Add widget
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {missing.map((id) => (
+                <DropdownMenuItem
+                  key={id}
+                  onClick={() => {
+                    const placement = defaultPlacement(id)
+                    commit(id === "registers" ? [placement, ...layout] : [...layout, placement])
+                  }}
+                >
+                  {homeWidgetLabels[id]}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        <Button type="button" variant={editing ? "default" : "outline"} onClick={() => setEditing((value) => !value)}>
+          {editing ? "Done" : "Edit"}
+        </Button>
+      </div>
+      {showRegisters ? (
+        <RegisterFloor
+          snapshot={snapshot}
+          editing={editing}
+          onRemove={() => commit(layout.filter((item) => item.id !== "registers"))}
+        />
+      ) : null}
+      {layout.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No widgets on this home. Add one to see it here.</p>
+      ) : null}
+      <FloorBoard
+        layout={layout}
+        editing={editing}
+        onMove={commit}
+        onRemove={(id) => commit(layout.filter((item) => item.id !== id))}
+        widgets={{
+        net: (
         <Card className="gap-3 py-4">
           <div className="flex items-start justify-between gap-3 px-4">
             <div className="min-w-0">
@@ -421,7 +812,8 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
             />
           </div>
         </Card>
-
+        ),
+        today: (
         <Card className="gap-3 py-4">
           <div className="flex flex-col gap-3 px-4">
             <div>
@@ -483,15 +875,14 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
             </div>
           </div>
         </Card>
-      </div>
-
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        ),
+        month: (
       <Card className="gap-0 py-0">
         <div className="px-4 pt-4">
           <p className="text-sm font-medium">This month</p>
           <p className="text-xs text-muted-foreground">{snapshot.month.label}</p>
         </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 lg:grid-cols-[repeat(4,minmax(max-content,1fr))]">
           <Metric
             icon={<UsersIcon className="size-4" />}
             label="Customers"
@@ -524,9 +915,9 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
           />
         </div>
       </Card>
-      <StockCard snapshot={snapshot} />
-      </div>
-
+        ),
+        stock: <StockCard snapshot={snapshot} />,
+        top: (
       <Card className="gap-0 py-0">
         <div className="px-4 pt-4 pb-2">
           <h2 className="text-sm font-medium">Top selling products</h2>
@@ -567,6 +958,10 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
           </div>
         )}
       </Card>
+        ),
+        }}
+      />
+      </section>
     </div>
   )
 }

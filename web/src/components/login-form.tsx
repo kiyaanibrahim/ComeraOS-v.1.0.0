@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { startGoogleSignIn } from "@/lib/auth/google"
+import { landingPath } from "@/lib/auth/landing"
 import { createClient } from "@/lib/supabase/client"
 
 export function LoginForm() {
@@ -32,7 +33,7 @@ export function LoginForm() {
       setMessage(error.message)
       return
     }
-    window.location.assign("/app")
+    window.location.assign(await landingPath(supabase))
   }
 
   async function resetPassword(event: React.MouseEvent<HTMLButtonElement>) {

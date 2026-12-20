@@ -21,6 +21,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import {
   blankText,
@@ -577,11 +584,20 @@ function Profile({
               </p>
               <div className="flex flex-wrap gap-2">
                 <Input className="w-32" type="number" min="0" step="0.01" placeholder="Amount" value={payAmount} onChange={(event) => setPayAmount(event.target.value)} />
-                <select className="h-8 rounded-md border bg-transparent px-2 text-sm" value={payMethod} onChange={(event) => setPayMethod(event.target.value)}>
-                  <option value="cash">Cash</option>
-                  <option value="card">Card</option>
-                  <option value="bank_transfer">Bank transfer</option>
-                </select>
+                <Select
+                  value={payMethod}
+                  items={{ cash: "Cash", card: "Card", bank_transfer: "Bank transfer" }}
+                  onValueChange={(value) => setPayMethod(value ?? "cash")}
+                >
+                  <SelectTrigger size="sm" className="min-w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="card">Card</SelectItem>
+                    <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button type="button" disabled={payPending || Number(payAmount) <= 0 || outstanding <= 0} onClick={() => void collect()}>
                   {payPending ? "Saving…" : "Record payment"}
                 </Button>

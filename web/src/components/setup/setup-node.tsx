@@ -30,6 +30,10 @@ export type SetupNodeData = {
   openedAt?: string | null
   selected: boolean
   preview?: boolean
+  readOnly?: boolean
+  showAdd?: boolean
+  openAdd?: boolean
+  addSide?: "bottom" | "right"
   reveal?: number
 }
 
@@ -104,6 +108,19 @@ function attachedWarehouse(data: SetupData, storeId: string) {
   return data.locations.find((row) => row.kind === "warehouse" && row.parentStoreId === storeId) ?? null
 }
 
+function registerEntry(data: SetupData, store: SetupData["locations"][number]): MenuEntry[] {
+  if (registerForStore(data, store.id)) return []
+  const ready = Boolean(store.warehouseId)
+  return [
+    {
+      label: "Add register",
+      action: { type: "add-register", storeId: store.id },
+      disabled: !ready,
+      reason: ready ? undefined : "Add the store’s warehouse first.",
+    },
+  ]
+}
+
 function storeColumnTail(data: SetupData, store: SetupData["locations"][number]) {
   const warehouse = attachedWarehouse(data, store.id)
   const register = registerForStore(data, store.id)
@@ -165,11 +182,18 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
     if (location.kind === "warehouse" && location.parentStoreId) {
       const store = data.locations.find((row) => row.id === location.parentStoreId)
       if (!store || storeColumnTail(data, store) !== "warehouse") return []
-      return [staffEntry(data, store.id)]
+      return [...registerEntry(data, store), staffEntry(data, store.id)]
     }
     if (location.kind === "warehouse") return [staffEntry(data, location.id)]
     if (!sells(location.kind) || storeColumnTail(data, location) !== "store") return []
-    return [staffEntry(data, location.id)]
+    return [
+      {
+        label: "Add warehouse",
+        action: { type: "add-warehouse", businessId: location.businessId, placeId: location.placeId, storeId: location.id },
+      },
+      ...registerEntry(data, location),
+      staffEntry(data, location.id),
+    ]
   }
   if (action.type === "register") {
     const register = data.registers.find((row) => row.id === action.id)
@@ -284,13 +308,16 @@ function StaffRows({ rows, label, onOpen }: { rows: FlowStaffRow[]; label: strin
   )
 }
 
-function StaffAvatars({ names, label, onOpen }: { names: string[]; label: string; onOpen: () => void }) {
+function StaffAvatars({ names, label, onOpen, inert = false }: { names: string[]; label: string; onOpen: () => void; inert?: boolean }) {
   const shown = names.slice(0, 2)
   const extra = names.length - shown.length
   return (
     <Tooltip>
       <TooltipTrigger
         render={
+          inert ? (
+            <span className="inline-flex shrink-0 rounded-full" aria-hidden="true" />
+          ) : (
           <button
             type="button"
             className="nodrag nopan inline-flex shrink-0 rounded-full outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
@@ -301,6 +328,7 @@ function StaffAvatars({ names, label, onOpen }: { names: string[]; label: string
             }}
             onKeyDown={(event) => event.stopPropagation()}
           />
+          )
         }
       >
         {names.length > 0 ? (
@@ -409,20 +437,25 @@ function BusinessMenu({ slug }: { slug: string }) {
 function AddButton({
   entries,
   visible,
+  defaultOpen = false,
+  side = "bottom",
   onAction,
   onOpenChange,
 }: {
   entries: MenuEntry[]
   visible: boolean
+  defaultOpen?: boolean
+  side?: "bottom" | "right"
   onAction: (action: SetupAction) => void
   onOpenChange: (open: boolean) => void
 }) {
   const [hot, setHot] = useState(false)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <div
       className={cn(
-        "nodrag nopan absolute top-full left-1/2 z-10 -translate-x-1/2 pt-3",
+        "setup-add nodrag nopan absolute z-10",
+        side === "right" ? "top-1/2 left-full -translate-y-1/2 pl-3" : "top-full left-1/2 -translate-x-1/2 pt-3",
         visible || open ? "opacity-100" : "pointer-events-none opacity-0",
       )}
       onMouseEnter={() => setHot(true)}
@@ -453,7 +486,7 @@ function AddButton({
         >
           <ArrowDown />
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="center" sideOffset={12} className="w-48 gap-0.5 p-1">
+        <PopoverContent side={side} align="center" sideOffset={12} className="w-48 gap-0.5 p-1">
           {entries.map((entry) => (
             <MenuAction
               key={entry.label}
@@ -478,14 +511,15 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
   const [hover, setHover] = useState(false)
   const [section, setSection] = useState<"card" | "staff" | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
-  const showPlus = !data.preview && entries.length > 0 && (hover || menuOpen)
+  const inert = Boolean(data.preview || data.readOnly)
+  const showPlus = entries.length > 0 && (Boolean(data.showAdd) || (!inert && (hover || menuOpen)))
   const people = accessPeople(menu.data, data.action)
   const businessId = data.action.type === "business" ? data.action.id : null
-  const businessSlug = businessId && !data.preview
+  const businessSlug = businessId && !inert
     ? menu.data?.businesses.find((business) => business.id === businessId)?.slug
     : null
   const openAccess = () => {
-    if (data.preview) return
+    if (inert) return
     if (data.action.type === "organization") menu.onAction({ type: "assign-organization" })
     if (data.action.type === "business") menu.onAction({ type: "assign-business", businessId: data.action.id })
     if (data.action.type === "register") menu.onAction({ type: "assign-cashier", registerId: data.action.id })
@@ -493,8 +527,8 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
   }
   const split = Boolean(data.staffRows?.length)
   const reveal = split ? (data.reveal ?? 1) : 0
-  const cardHot = !data.preview && section !== "staff" && (hover || menuOpen)
-  const staffHot = !data.preview && section === "staff"
+  const cardHot = !inert && section !== "staff" && (hover || menuOpen)
+  const staffHot = !inert && section === "staff"
   const identity = data.compact && data.subtitle === "Register" ? (
     <>
       <RegisterTag openedAt={data.openedAt ?? null} />
@@ -530,10 +564,10 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
       }}
     >
       <div
-        role={reveal === 0 ? "button" : undefined}
-        tabIndex={reveal === 0 ? 0 : undefined}
-        onClick={reveal === 0 ? () => onClick(data) : undefined}
-        onKeyDown={reveal === 0 ? (event) => {
+        role={reveal === 0 && !inert ? "button" : undefined}
+        tabIndex={reveal === 0 && !inert ? 0 : undefined}
+        onClick={reveal === 0 && !inert ? () => onClick(data) : undefined}
+        onKeyDown={reveal === 0 && !inert ? (event) => {
           if (event.key === "Enter" || event.key === " ") onClick(data)
         } : undefined}
         className={cn(
@@ -556,7 +590,7 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
             ) : (
               <span className="flex w-full flex-col items-center gap-1.5">
                 {identity}
-                {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} /></span> : null}
+                {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} inert={inert} /></span> : null}
               </span>
             )}
           </div>
@@ -599,8 +633,19 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
         ) : null}
       </div>
       {businessSlug ? <BusinessMenu slug={businessSlug} /> : null}
-      {entries.length > 0 ? (
-        <AddButton entries={entries} visible={showPlus} onOpenChange={setMenuOpen} onAction={menu.onAction} />
+      {data.openAdd && entries.length > 0 ? (
+        <div className="setup-add nodrag nopan absolute top-full left-1/2 z-10 flex -translate-x-1/2 flex-col items-center pt-3">
+          <Button type="button" size="icon" aria-label="Add" className="rounded-full">
+            <ArrowDown />
+          </Button>
+          <div className="mt-2 w-48 rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10">
+            {entries.map((entry) => (
+              <MenuAction key={entry.label} entry={entry} onAction={menu.onAction} />
+            ))}
+          </div>
+        </div>
+      ) : entries.length > 0 ? (
+        <AddButton entries={entries} visible={showPlus} defaultOpen={Boolean(data.openAdd)} side={data.addSide ?? "bottom"} onOpenChange={setMenuOpen} onAction={menu.onAction} />
       ) : null}
     </div>
   )

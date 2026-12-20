@@ -102,42 +102,120 @@ function overlapArea(a: Box, b: Box) {
   return width > 0 && height > 0 ? width * height : 0
 }
 
-function FitTop() {
+function fitEase(progress: number) {
+  return 1 - (1 - progress) ** 3
+}
+
+function FitTop({
+  nodeCount,
+  layoutKey,
+  resetKey,
+  fittedView,
+  onFitted,
+}: {
+  nodeCount: number
+  layoutKey: string
+  resetKey: number
+  fittedView: { current: { x: number; y: number; zoom: number } | null }
+  onFitted?: () => void
+}) {
   const instance = useReactFlow()
   const fitted = useRef(false)
+  const onFittedRef = useRef(onFitted)
+  onFittedRef.current = onFitted
+  const fit = (animate: boolean) => {
+    const placed = instance.getNodes()
+    const canvasEl = document.querySelector(".react-flow")
+    const canvas = canvasEl?.clientHeight ?? 0
+    const canvasWidth = canvasEl?.clientWidth ?? 0
+    const measured = placed.length > 0 && placed.every((node) => (node.measured?.width ?? 0) > 0 && (node.measured?.height ?? 0) > 0)
+    if (!measured || placed.length === 0 || canvas === 0 || canvasWidth === 0) return false
+    const contentTop = Math.min(...placed.map((node) => node.position.y))
+    const contentBottom = Math.max(...placed.map((node) => node.position.y + (node.measured?.height ?? setupCardHeight)))
+    const contentLeft = Math.min(...placed.map((node) => node.position.x))
+    const contentRight = Math.max(...placed.map((node) => node.position.x + (node.measured?.width ?? setupCardWidth)))
+    const contentHeight = Math.max(contentBottom - contentTop, 1)
+    const contentWidth = Math.max(contentRight - contentLeft, 1)
+    const topInset = 64
+    const bottomInset = 28
+    const sideInset = 40
+    const availableHeight = Math.max(canvas - topInset - bottomInset, 1)
+    const availableWidth = Math.max(canvasWidth - sideInset * 2, 1)
+    const fitZoom = Math.min(availableHeight / contentHeight, availableWidth / contentWidth, 1.1)
+    const nextZoom = Math.max(0.4, fitZoom * 0.84)
+    const nextView = {
+      x: canvasWidth / 2 - (contentLeft + contentWidth / 2) * nextZoom,
+      y: topInset + availableHeight / 2 - (contentTop + contentHeight / 2) * nextZoom,
+      zoom: nextZoom,
+    }
+    fitted.current = true
+    fittedView.current = nextView
+    void instance.setViewport(
+      nextView,
+      animate ? { duration: 280, ease: fitEase, interpolate: "smooth" } : undefined
+    )
+    onFittedRef.current?.()
+    return true
+  }
+
   useEffect(() => {
-    if (fitted.current) return
-    const frame = requestAnimationFrame(() => {
-      fitted.current = true
-      void Promise.resolve(instance.fitView({ padding: 0.12 })).then(() => {
-        const zoom = instance.getZoom()
-        const viewport = instance.getViewport()
-        const placed = instance.getNodes()
-        const canvasEl = document.querySelector(".react-flow")
-        const canvas = canvasEl?.clientHeight ?? 0
-        const canvasWidth = canvasEl?.clientWidth ?? 0
-        if (placed.length === 0 || canvas === 0) return
-        const contentTop = Math.min(...placed.map((node) => node.position.y))
-        const contentBottom = Math.max(...placed.map((node) => node.position.y + (node.measured?.height ?? setupCardHeight)))
-        const contentHeight = Math.max(contentBottom - contentTop, 1)
-        const topInset = 56
-        const bottomInset = 20
-        const available = Math.max(canvas - topInset - bottomInset, 1)
-        const nextZoom = Math.min(zoom, available / contentHeight)
-        const centerWorldX = (canvasWidth / 2 - viewport.x) / zoom
-        instance.setViewport({
-          x: canvasWidth / 2 - centerWorldX * nextZoom,
-          y: topInset + available / 2 - (contentTop + contentHeight / 2) * nextZoom,
-          zoom: nextZoom,
-        })
-      })
+    let cancelled = false
+    let tries = 0
+    let frame = 0
+    const run = () => {
+      if (cancelled) return
+      const animate = fitted.current && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      if (!fit(animate) && tries < 16) {
+        tries += 1
+        frame = requestAnimationFrame(run)
+      }
+    }
+    frame = requestAnimationFrame(run)
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [instance, nodeCount, resetKey])
+
+  useEffect(() => {
+    const canvasEl = document.querySelector(".react-flow")
+    if (!canvasEl) return
+    const observer = new ResizeObserver(() => {
+      if (!fitted.current) return
+      fit(false)
     })
-    return () => cancelAnimationFrame(frame)
-  }, [instance])
+    observer.observe(canvasEl)
+    return () => observer.disconnect()
+  }, [instance, layoutKey])
+
   return null
 }
 
-export function OrganizationSetup({ organizationId }: { organizationId: string }) {
+export function OrganizationSetup({
+  organizationId,
+  embedded = false,
+  onDataChange,
+  requestedAction = null,
+  onRequestedActionHandled,
+  requestedView = null,
+  onRequestedViewHandled,
+  onViewChange,
+  layoutKey = "default",
+  reserveClose = false,
+  resetOnLeft = false,
+}: {
+  organizationId: string
+  embedded?: boolean
+  onDataChange?: (data: SetupData | null) => void
+  requestedAction?: SetupAction | null
+  onRequestedActionHandled?: () => void
+  requestedView?: View | null
+  onRequestedViewHandled?: () => void
+  onViewChange?: (view: View) => void
+  layoutKey?: string
+  reserveClose?: boolean
+  resetOnLeft?: boolean
+}) {
   const supabase = useMemo(() => createClient(), [])
   const [data, setData] = useState<SetupData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -149,6 +227,9 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<SetupAction | null>(null)
   const [placed, setPlaced] = useState<Record<string, Point>>({})
+  const [resetKey, setResetKey] = useState(0)
+  const [viewMoved, setViewMoved] = useState(false)
+  const fittedView = useRef<{ x: number; y: number; zoom: number } | null>(null)
   const [swapPreview, setSwapPreview] = useState<{ draggedId: string; targetId: string } | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const placedRef = useRef(placed)
@@ -158,7 +239,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
 
   const load = useCallback(async () => {
     const [orgResult, authResult] = await Promise.all([
-      supabase.from("organizations").select("id, name, owner_id").eq("id", organizationId).maybeSingle(),
+      supabase.from("organizations").select("id, name, kind, owner_id").eq("id", organizationId).maybeSingle(),
       supabase.auth.getUser(),
     ])
     if (orgResult.error || !orgResult.data) {
@@ -241,7 +322,7 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
     for (const location of locations) location.warehouseId = resolvedWarehouseId(locations, location.id)
     const openSessions = new Map((sessionResult.data ?? []).map((row) => [row.register_id, row.opened_at]))
     setData({
-      organization: { id: organization.id, name: organization.name, ownerId: organization.owner_id },
+      organization: { id: organization.id, name: organization.name, kind: organization.kind === "personal" ? "personal" : "company", ownerId: organization.owner_id },
       ownerName: profileResult.data?.display_name || "Owner",
       isOwner: userId === organization.owner_id,
       industries: (industryResult.data ?? []).map((row) => ({ id: row.id, name: row.name })),
@@ -295,6 +376,34 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    onDataChange?.(data)
+  }, [data, onDataChange])
+
+  useEffect(() => {
+    onViewChange?.(view)
+  }, [onViewChange, view])
+
+  const handledAction = useRef(onRequestedActionHandled)
+  handledAction.current = onRequestedActionHandled
+  const handledView = useRef(onRequestedViewHandled)
+  handledView.current = onRequestedViewHandled
+
+  useEffect(() => {
+    if (!requestedView) return
+    setView(requestedView)
+    handledView.current?.()
+  }, [requestedView])
+
+  useEffect(() => {
+    if (!requestedAction || !data) return
+    const staffAction = requestedAction.type === "add-employee" || requestedAction.type === "employee" || requestedAction.type === "owner"
+    const nextView = staffAction ? "staff" : "organization"
+    if (view !== nextView) setView(nextView)
+    if (opensDialog(requestedAction)) setDialog(requestedAction)
+    handledAction.current?.()
+  }, [data, requestedAction, view])
 
   const businessKey = data?.businesses.map((business) => business.id).join(",") ?? ""
   useEffect(() => {
@@ -686,7 +795,8 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+    <div className={embedded ? "flex h-full min-h-0 flex-col overflow-hidden" : "flex min-h-0 flex-1 flex-col gap-4 overflow-hidden"}>
+      {embedded ? null : (
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-xl font-medium tracking-tight">
@@ -698,8 +808,9 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
         </div>
         <Button variant="outline" render={<Link href="/app" />}>Portfolio</Button>
       </div>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-background">
+      )}
+      {error ? <p className={embedded ? "px-4 pt-4 text-sm text-destructive" : "text-sm text-destructive"}>{error}</p> : null}
+      <div className={embedded ? "relative min-h-0 flex-1 overflow-hidden bg-background" : "relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-background"}>
         {data ? (
           <SetupClickContext.Provider value={choose}>
             <SetupMenuContext.Provider value={{ data, onAction: openAction }}>
@@ -740,11 +851,26 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
                 }, 0)
               }}
               onPaneClick={() => setSelectedId(null)}
+              onMoveEnd={(_event, viewport) => {
+                const fitted = fittedView.current
+                if (!fitted) return
+                const moved =
+                  Math.abs(viewport.zoom - fitted.zoom) > 0.02 ||
+                  Math.abs(viewport.x - fitted.x) > 4 ||
+                  Math.abs(viewport.y - fitted.y) > 4
+                setViewMoved(moved)
+              }}
               proOptions={{ hideAttribution: true }}
               minZoom={0.4}
               maxZoom={1.5}
             >
-              <FitTop />
+              <FitTop
+                nodeCount={graph.nodes.length}
+                layoutKey={layoutKey}
+                resetKey={resetKey}
+                fittedView={fittedView}
+                onFitted={() => setViewMoved(false)}
+              />
               <Background gap={gridSize} offset={-gridSize / 2} color="var(--muted-foreground)" bgColor="transparent" />
               <Controls showInteractive={false} />
             </ReactFlow>
@@ -761,10 +887,12 @@ export function OrganizationSetup({ organizationId }: { organizationId: string }
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="absolute top-3 right-3 z-10"
-              disabled={Object.keys(placed).length === 0}
-              onClick={() => setPlaced({})}
+              className={resetOnLeft ? "absolute top-3 left-3 z-10 h-8" : reserveClose ? "absolute top-3 right-14 z-10 h-8" : "absolute top-3 right-3 z-10 h-8"}
+              disabled={Object.keys(placed).length === 0 && !viewMoved}
+              onClick={() => {
+                setPlaced({})
+                setResetKey((key) => key + 1)
+              }}
             >
               Reset
             </Button>

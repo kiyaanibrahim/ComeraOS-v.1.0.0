@@ -27,6 +27,9 @@ async function AuthenticatedOs({ children }: { children: React.ReactNode }) {
   const { data } = await supabase.auth.getUser()
   if (!data.user) redirect("/login")
 
+  const { data: profile } = await supabase.from("profiles").select("phone").eq("id", data.user.id).maybeSingle()
+  if (!profile?.phone?.trim()) redirect("/finish-signup")
+
   return (
     <SidebarProvider>
       <AppSidebar />

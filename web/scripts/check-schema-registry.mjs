@@ -32,6 +32,8 @@ const sql = fs
   .join("\n");
 
 const pageRoutes = new Set(walk(pagesRoot).map(routeFor));
+const finishSignup = path.join(webRoot, "src", "app", "finish-signup", "page.tsx");
+if (fs.existsSync(finishSignup)) pageRoutes.add("/finish-signup");
 const errors = [];
 
 for (const route of pageRoutes) {

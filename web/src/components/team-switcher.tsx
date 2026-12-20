@@ -1,7 +1,10 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 
+import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,7 +20,8 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import type { Business } from "@/lib/businesses"
+import { presentBusiness, type Business } from "@/lib/businesses"
+import { createClient } from "@/lib/supabase/client"
 import { withBusiness, type ShellLayer } from "@/lib/shell"
 import {
   ChevronsUpDownIcon,
@@ -71,27 +75,7 @@ export function LayerSwitcher({
 
   const title = layer === "admin" ? "Admin" : (business?.name ?? "Business")
   const subtitle = layer === "admin" ? "Owner" : (business?.organization || "Organization")
-  const listed =
-    business && !businesses.some((item) => item.id === business.id)
-      ? [business, ...businesses]
-      : businesses
-  const organizations = new Map<string, { id: string; name: string; businesses: Business[] }>()
-  for (const item of listed) {
-    const id = item.organizationId ?? item.organization ?? item.id
-    const group = organizations.get(id) ?? {
-      id,
-      name: item.organization || "Organization",
-      businesses: [],
-    }
-    group.businesses.push(item)
-    organizations.set(id, group)
-  }
-  const currentOrganization = business?.organizationId ?? business?.organization
-  const grouped = [...organizations.values()].sort((left, right) => {
-    if (left.id === currentOrganization) return -1
-    if (right.id === currentOrganization) return 1
-    return left.name.localeCompare(right.name)
-  })
+  const grouped = groupBusinesses(business, businesses)
 
   return (
     <SidebarMenu>
@@ -120,43 +104,133 @@ export function LayerSwitcher({
             side={isMobile ? "bottom" : "right"}
             sideOffset={4}
           >
-            <DropdownMenuGroup>
-              <DropdownMenuItem render={<Link href="/app" />}>
-                <GalleryVerticalEndIcon />
-                Business portfolio
-              </DropdownMenuItem>
-              {layer === "settings" && business ? (
-                <DropdownMenuItem render={<Link href={`/app/${business.id}`} />}>
-                  <LayoutDashboardIcon />
-                  Back to business
-                </DropdownMenuItem>
-              ) : null}
-            </DropdownMenuGroup>
-            {layer !== "admin" && business ? (
-              <>
-                <DropdownMenuSeparator />
-                {grouped.map((organization) => (
-                  <DropdownMenuGroup key={organization.id}>
-                    <DropdownMenuLabel className="text-xs text-muted-foreground">
-                      {organization.name}
-                    </DropdownMenuLabel>
-                    {organization.businesses.map((item) => (
-                      <DropdownMenuItem
-                        key={item.id}
-                        render={
-                          <Link href={withBusiness(pathname, business.id, item.id)} />
-                        }
-                      >
-                        <span className="truncate">{item.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                ))}
-              </>
-            ) : null}
+            <SwitcherMenu layer={layer} business={business} groups={grouped} pathname={pathname} />
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
     </SidebarMenu>
+  )
+}
+
+type BusinessGroup = { id: string; name: string; businesses: Business[] }
+
+function groupBusinesses(business: Business | null, businesses: Business[]) {
+  const listed =
+    business && !businesses.some((item) => item.id === business.id) ? [business, ...businesses] : businesses
+  const organizations = new Map<string, BusinessGroup>()
+  for (const item of listed) {
+    const id = item.organizationId ?? item.organization ?? item.id
+    const group = organizations.get(id) ?? {
+      id,
+      name: item.organization || "Organization",
+      businesses: [],
+    }
+    group.businesses.push(item)
+    organizations.set(id, group)
+  }
+  const currentOrganization = business?.organizationId ?? business?.organization
+  return [...organizations.values()].sort((left, right) => {
+    if (left.id === currentOrganization) return -1
+    if (right.id === currentOrganization) return 1
+    return left.name.localeCompare(right.name)
+  })
+}
+
+function SwitcherMenu({
+  layer,
+  business,
+  groups,
+  pathname,
+}: {
+  layer: ShellLayer
+  business: Business | null
+  groups: BusinessGroup[]
+  pathname: string
+}) {
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuItem render={<Link href="/app" />}>
+          <GalleryVerticalEndIcon />
+          Business portfolio
+        </DropdownMenuItem>
+        {layer === "settings" && business ? (
+          <DropdownMenuItem render={<Link href={`/app/${business.id}`} />}>
+            <LayoutDashboardIcon />
+            Back to business
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuGroup>
+      {layer !== "admin" && business ? (
+        <>
+          <DropdownMenuSeparator />
+          {groups.map((organization) => (
+            <DropdownMenuGroup key={organization.id}>
+              <DropdownMenuLabel className="text-xs text-muted-foreground">{organization.name}</DropdownMenuLabel>
+              {organization.businesses.map((item) => (
+                <DropdownMenuItem key={item.id} render={<Link href={withBusiness(pathname, business.id, item.id)} />}>
+                  <span className="truncate">{item.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          ))}
+        </>
+      ) : null}
+    </>
+  )
+}
+
+export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
+  const pathname = usePathname()
+  const [listed, setListed] = useState<Business[]>([])
+
+  useEffect(() => {
+    const supabase = createClient()
+    void supabase
+      .from("businesses")
+      .select("name, slug, organization_id, organizations(name)")
+      .order("name")
+      .then(({ data, error }) => {
+        if (error || !data) {
+          setListed([])
+          return
+        }
+        setListed(
+          data.map((row) => {
+            const organization = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations
+            return {
+              ...presentBusiness(row),
+              organizationId: row.organization_id,
+              organization: organization?.name ?? "",
+            }
+          }),
+        )
+      })
+  }, [])
+
+  const business = listed.find((item) => item.id === businessKey) ?? null
+  const title = business?.name ?? "Business"
+  const subtitle = business?.organization || "Organization"
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button variant="outline" className="h-auto w-full justify-start px-2 py-1.5" aria-label="Business" />
+        }
+      >
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+          <LayoutDashboardIcon className="size-3.5" />
+        </span>
+        <span className="grid min-w-0 text-left leading-tight">
+          <span className="truncate text-sm font-medium">{title}</span>
+          <span className="truncate text-xs font-normal text-muted-foreground">{subtitle}</span>
+        </span>
+        <ChevronsUpDownIcon className="ml-1 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-fit">
+        <SwitcherMenu layer="home" business={business} groups={groupBusinesses(business, listed)} pathname={pathname} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

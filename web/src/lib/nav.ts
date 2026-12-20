@@ -164,35 +164,6 @@ function businessModules(businessId: string): NavModuleMatch[] {
       ],
     },
     {
-      id: "procurement",
-      title: "Procurement",
-      keywords: ["procurement", "shipments", "purchasing"],
-      backHref: base,
-      roots: [`${base}/procurement`, `${base}/shipments`],
-      items: [
-        { label: "Shipment Tracker", href: `${base}/procurement` },
-        { label: "Draft Orders", href: `${base}/procurement/drafts` },
-      ],
-    },
-    {
-      id: "analytics",
-      title: "Analytics",
-      keywords: ["analytics"],
-      drill: false,
-      backHref: base,
-      roots: [`${base}/analytics`],
-      items: [{ label: "Analytics", href: `${base}/analytics` }],
-    },
-    {
-      id: "reporting",
-      title: "Reports",
-      keywords: ["reporting", "reports"],
-      drill: false,
-      backHref: base,
-      roots: [`${base}/reporting`],
-      items: [{ label: "Reports", href: `${base}/reporting` }],
-    },
-    {
       id: "settings",
       title: "Business settings",
       keywords: ["settings", "business", "credit"],
@@ -206,6 +177,30 @@ function businessModules(businessId: string): NavModuleMatch[] {
 export function extensionModules(businessId: string): ExtensionModule[] {
   const base = `/app/${businessId}`
   return [
+    {
+      id: "procurement",
+      title: "Procurement",
+      detail: "Inbound shipments and draft purchase orders.",
+      keys: ["procurement", "shipments"],
+      keywords: ["procurement", "shipments", "purchasing"],
+      backHref: base,
+      roots: [`${base}/procurement`, `${base}/shipments`],
+      items: [
+        { label: "Shipment Tracker", href: `${base}/procurement` },
+        { label: "Draft Orders", href: `${base}/procurement/drafts` },
+      ],
+    },
+    {
+      id: "analytics",
+      title: "Analytics",
+      detail: "Sales and stock for this business.",
+      keys: ["analytics"],
+      keywords: ["analytics"],
+      drill: false,
+      backHref: base,
+      roots: [`${base}/analytics`],
+      items: [{ label: "Analytics", href: `${base}/analytics` }],
+    },
     {
       id: "financials",
       title: "Financials",
@@ -222,19 +217,75 @@ export function extensionModules(businessId: string): ExtensionModule[] {
         { label: "Accounting", href: `${base}/financials/accounting` },
       ],
     },
+    {
+      id: "reporting",
+      title: "Reports",
+      detail: "Saved reports for this business.",
+      keys: ["reporting"],
+      keywords: ["reporting", "reports"],
+      drill: false,
+      backHref: base,
+      roots: [`${base}/reporting`],
+      items: [{ label: "Reports", href: `${base}/reporting` }],
+    },
+  ]
+}
+
+export type FloorApp = {
+  id: string
+  title: string
+  href: string
+  detail: string
+  keys: string[] | null
+}
+
+export function floorApps(businessId: string): FloorApp[] {
+  const base = `/app/${businessId}`
+  const core: FloorApp[] = [
+    { id: "pos", title: "POS", href: `${base}/pos`, detail: "Sell at the register.", keys: null },
+    { id: "customers", title: "Customers", href: `${base}/crm`, detail: "People who buy from this business.", keys: null },
+    { id: "products", title: "Products", href: `${base}/products`, detail: "The catalog on this floor.", keys: null },
+    { id: "inventory", title: "Inventory", href: `${base}/inventory`, detail: "On-hand stock and batches.", keys: null },
+    { id: "settings", title: "Settings", href: `${base}/settings`, detail: "Config, taxes, staff, and registers.", keys: null },
+  ]
+  const optional = extensionModules(businessId).map((module) => ({
+    id: module.id,
+    title: module.title,
+    href: module.items[0]?.href ?? base,
+    detail: module.detail,
+    keys: module.keys,
+  }))
+  return [...core, ...optional]
+}
+
+export function homeApps(businessId: string, enabled: Iterable<string>): FloorApp[] {
+  const on = new Set(enabled)
+  const installed = floorApps(businessId).filter((app) => app.keys == null || app.keys.every((key) => on.has(key)))
+  const settings = installed.filter((app) => app.id === "settings")
+  const rest = installed.filter((app) => app.id !== "settings")
+  return [
+    ...rest,
+    ...settings,
+    {
+      id: "apps",
+      title: "Apps",
+      href: `/app/${businessId}/apps`,
+      detail: "Install and remove floor apps.",
+      keys: null,
+    },
   ]
 }
 
 function catalogueModule(businessId: string): NavModuleMatch {
   const base = `/app/${businessId}`
   return {
-    id: "extensions",
-    title: "Extensions",
-    keywords: ["extensions", "modules"],
+    id: "apps",
+    title: "Apps",
+    keywords: ["apps", "extensions", "modules"],
     drill: false,
     backHref: base,
-    roots: [`${base}/extensions`, `${base}/modules`],
-    items: [{ label: "Extensions", href: `${base}/extensions` }],
+    roots: [`${base}/apps`, `${base}/extensions`, `${base}/modules`],
+    items: [{ label: "Apps", href: `${base}/apps` }],
   }
 }
 

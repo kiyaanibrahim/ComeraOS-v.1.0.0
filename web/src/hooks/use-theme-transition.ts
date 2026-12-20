@@ -16,8 +16,9 @@ function coverRadius({ x, y }: Origin) {
 export function useThemeTransition() {
   const { resolvedTheme, setTheme } = useTheme()
 
-  return async (origin: Origin) => {
-    const next = resolvedTheme === "dark" ? "light" : "dark"
+  return async (origin: Origin, theme?: "light" | "dark") => {
+    const next = theme ?? (resolvedTheme === "dark" ? "light" : "dark")
+    if (next === resolvedTheme) return
     const reduceMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches

@@ -30,6 +30,7 @@ const descriptions: Record<string, string> = {
 type SetupSummary = {
   organizationId: string
   organization: string
+  organizationKind: string
   ownerId: string
   organizationOwnerId: string
   industry: string
@@ -52,7 +53,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
     let cancelled = false
     void (async () => {
       const [businessRow, locations, registers, members, subscription] = await Promise.all([
-        supabase.from("businesses").select("owner_id, organization_id, industry_id, organizations(name, owner_id)").eq("id", business.id).maybeSingle(),
+        supabase.from("businesses").select("owner_id, organization_id, industry_id, organizations(name, owner_id, kind)").eq("id", business.id).maybeSingle(),
         supabase.from("locations").select("id, name, kind, sales_channel, parent_store_id").eq("business_id", business.id).order("name"),
         supabase.from("registers").select("name, location_id").eq("business_id", business.id).order("name"),
         supabase.from("business_members").select("id", { count: "exact", head: true }).eq("business_id", business.id),
@@ -77,12 +78,14 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       const organization = businessRow.data?.organizations
       const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
       const organizationOwnerId = organization && !Array.isArray(organization) ? organization.owner_id : ""
+      const organizationKind = organization && !Array.isArray(organization) ? organization.kind : "company"
       const plan = subscription.data?.[0]?.plans
       const planName = plan && typeof plan === "object" && "name" in plan && typeof plan.name === "string" ? plan.name : "No plan"
       const locationRows = locations.data ?? []
       const next = {
         organizationId,
         organization: organizationName,
+        organizationKind,
         ownerId: businessRow.data?.owner_id ?? "",
         organizationOwnerId,
         industry: industryRow.data?.name ?? "",
@@ -160,12 +163,13 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
             <CardTitle>{setup.organization || "Organization"}</CardTitle>
             <CardDescription>
               {setup.industry ? `${setup.industry}. ` : ""}
+              {setup.organizationKind === "personal" ? "Independent business. " : ""}
               This is the organization setup for {business?.name ?? "this business"}.
               {setup.organizationId ? (
                 <>
                   {" "}
-                  <Link href={`/app/setup/${setup.organizationId}`} className="text-foreground underline-offset-4 hover:underline">
-                    Open the map
+                  <Link href={`/app?setup=${setup.organizationId}`} className="text-foreground underline-offset-4 hover:underline">
+                    Organization settings
                   </Link>
                 </>
               ) : null}

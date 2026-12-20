@@ -248,7 +248,7 @@ export function organizationTree(data: SetupData, expandStaff = false): FlowItem
   const root = item({
     id: "organization",
     title: data.organization.name,
-    subtitle: "Organization",
+    subtitle: data.organization.kind === "personal" ? "Independent business" : "Organization",
     tone: "neutral",
     action: { type: "organization" },
     children: industries.map((industry) => industryNode(data, industry)),

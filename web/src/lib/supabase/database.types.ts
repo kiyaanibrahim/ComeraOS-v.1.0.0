@@ -1091,42 +1091,6 @@ export type Database = {
           },
         ]
       }
-      departments: {
-        Row: {
-          created_at: string
-          id: string
-          name: string
-          organization_id: string
-          sort_order: number
-          updated_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          id?: string
-          name: string
-          organization_id: string
-          sort_order?: number
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          id?: string
-          name?: string
-          organization_id?: string
-          sort_order?: number
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "departments_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       deals: {
         Row: {
           amount: number
@@ -1173,6 +1137,42 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "customers"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      departments: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          organization_id: string
+          sort_order: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          organization_id: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          organization_id?: string
+          sort_order?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "departments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -1825,6 +1825,39 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "health_checks_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      home_layouts: {
+        Row: {
+          business_id: string
+          id: string
+          updated_at: string
+          user_id: string
+          widgets: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          id?: string
+          updated_at?: string
+          user_id?: string
+          widgets?: NonNullable<Json>
+        }
+        Update: {
+          business_id?: string
+          id?: string
+          updated_at?: string
+          user_id?: string
+          widgets?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "home_layouts_business_id_fkey"
             columns: ["business_id"]
             isOneToOne: false
             referencedRelation: "businesses"
@@ -2584,8 +2617,10 @@ export type Database = {
           created_at: string
           entity_type: string | null
           id: string
+          kind: string
           name: string
           owner_id: string
+          plan_id: string
           registration_number: string | null
           registry_status: string | null
           updated_at: string
@@ -2595,8 +2630,10 @@ export type Database = {
           created_at?: string
           entity_type?: string | null
           id?: string
+          kind?: string
           name: string
           owner_id: string
+          plan_id: string
           registration_number?: string | null
           registry_status?: string | null
           updated_at?: string
@@ -2605,13 +2642,23 @@ export type Database = {
           created_at?: string
           entity_type?: string | null
           id?: string
+          kind?: string
           name?: string
           owner_id?: string
+          plan_id?: string
           registration_number?: string | null
           registry_status?: string | null
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "organizations_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "plans"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       payments: {
         Row: {

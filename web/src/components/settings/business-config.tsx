@@ -74,6 +74,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
   const [locale, setLocale] = useState("en-US")
   const [timezone, setTimezone] = useState("Asia/Karachi")
   const [legalName, setLegalName] = useState("")
+  const [organizationKind, setOrganizationKind] = useState("company")
   const [industryId, setIndustryId] = useState("")
   const [saving, setSaving] = useState(false)
   const [baseline, setBaseline] = useState("")
@@ -93,7 +94,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     const [businessRow, settingsRow] = await Promise.all([
       supabase
         .from("businesses")
-        .select("name, currency, locale, timezone, industry_id, organization_id, organizations(name)")
+        .select("name, currency, locale, timezone, industry_id, organization_id, organizations(name, kind)")
         .eq("id", business.id)
         .maybeSingle(),
       supabase
@@ -121,6 +122,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     }
     const organization = businessRow.data?.organizations
     const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
+    const nextKind = organization && !Array.isArray(organization) && organization.kind === "personal" ? "personal" : "company"
     const next = {
       name: businessRow.data?.name ?? "",
       currency: businessRow.data?.currency || "USD",
@@ -134,6 +136,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     setLocale(next.locale)
     setTimezone(next.timezone)
     setLegalName(next.legalName)
+    setOrganizationKind(nextKind)
     setIndustryId(next.industryId)
     setBaseline(formSnapshot(next))
   }, [business, supabase])
@@ -204,7 +207,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
               <FieldLabel htmlFor="legal-name">Organization</FieldLabel>
               <Input id="legal-name" value={legalName} readOnly />
               <p className="text-sm text-muted-foreground">
-                The incorporated name. Rename it from the business portfolio.
+                {organizationKind === "personal" ? "The organization name. Rename it from the business portfolio." : "The incorporated name. Rename it from the business portfolio."}
               </p>
             </Field>
             <Field>
