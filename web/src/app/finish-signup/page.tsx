@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { redirect } from "next/navigation"
 
@@ -5,7 +6,15 @@ import { FinishSignupForm } from "@/components/finish-signup-form"
 import { landingPath } from "@/lib/auth/landing"
 import { createClient } from "@/lib/supabase/server"
 
-export default async function FinishSignupPage() {
+export default function FinishSignupPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh bg-muted" />}>
+      <FinishSignupContent />
+    </Suspense>
+  )
+}
+
+async function FinishSignupContent() {
   const supabase = await createClient()
   const { data } = await supabase.auth.getUser()
   if (!data.user) redirect("/login")
