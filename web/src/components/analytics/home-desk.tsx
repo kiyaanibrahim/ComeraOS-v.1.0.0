@@ -369,9 +369,9 @@ function RegisterFloor({
       </div>
       <div className="flex flex-wrap gap-2 px-4 pt-3">
         <Badge variant="outline">{formatCount(registers.length)} {registers.length === 1 ? "register" : "registers"}</Badge>
-        <Badge variant="positive">{formatCount(open)} open</Badge>
+        {open > 0 ? <Badge variant="positive">{formatCount(open)} open</Badge> : null}
         <Badge variant="secondary">{formatCount(closed)} closed</Badge>
-        <Badge variant="warning">{formatCount(overdue)} overdue</Badge>
+        {overdue > 0 ? <Badge variant="warning">{formatCount(overdue)} overdue</Badge> : null}
       </div>
       <div className="mt-3 flex items-end justify-between gap-3 border-t px-4 py-3">
         <div className="min-w-0">

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
-import { ArrowRight, Briefcase, Building2Icon, ClipboardList, MoreHorizontal, X } from "lucide-react"
+import { Briefcase, Building2Icon, MoreHorizontal } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label as ChartLabel, PolarRadiusAxis, RadialBar, RadialBarChart, XAxis, YAxis } from "recharts"
@@ -87,25 +87,6 @@ type Place = {
   is_active: boolean
 }
 
-const setupCardKey = "comera.setup-card-dismissed"
-
-function readSetupDismissed() {
-  try {
-    return localStorage.getItem(setupCardKey) === "1"
-  } catch {
-    return false
-  }
-}
-
-function writeSetupDismissed(dismissed: boolean) {
-  try {
-    if (dismissed) localStorage.setItem(setupCardKey, "1")
-    else localStorage.removeItem(setupCardKey)
-  } catch {
-    // Storage can be blocked. The card still closes for this visit.
-  }
-}
-
 function usePortfolioTransition() {
   const reduceMotion = useReducedMotion()
   return reduceMotion ? { duration: 0 } : { type: "spring" as const, bounce: 0.12, duration: 0.48 }
@@ -128,43 +109,6 @@ function scopedOrganizations(organizations: OrganizationCard[], organizationId: 
       businesses: organization.businesses.filter((business) => businessId === "all" || business.id === businessId),
     }))
     .filter((organization) => businessId === "all" || organization.businesses.length > 0)
-}
-
-type SetupStep = {
-  label: string
-  href: string
-  done: boolean
-}
-
-function setupSteps(business: BusinessRow & { organizationId: string }, hasLocation: boolean, hasRegister: boolean, hasProduct: boolean): SetupStep[] {
-  return [
-    { label: "Create your business", href: `/app/${business.slug}`, done: true },
-    { label: "Choose an industry", href: `/app?setup=${business.organizationId}`, done: business.industryId !== null },
-    { label: "Add a location", href: `/app/${business.slug}/settings/locations`, done: hasLocation },
-    { label: "Set up your register", href: `/app/${business.slug}/settings/registers`, done: hasRegister },
-    { label: "Add your products", href: `/app/${business.slug}/products`, done: hasProduct },
-  ]
-}
-
-function setupTarget(
-  organizations: OrganizationCard[],
-  places: Place[],
-  registerIds: Set<string>,
-  productIds: Set<string>,
-) {
-  const ranked = organizations.flatMap((organization) =>
-    organization.businesses.map((business) => {
-      const steps = setupSteps(
-        { ...business, organizationId: organization.id },
-        sellingPlaces(places, business.id).length > 0,
-        registerIds.has(business.id),
-        productIds.has(business.id),
-      )
-      return { business, organizationId: organization.id, steps, done: steps.filter((step) => step.done).length }
-    }),
-  )
-  ranked.sort((left, right) => left.done - right.done || left.business.name.localeCompare(right.business.name))
-  return ranked.find((item) => item.done < item.steps.length) ?? null
 }
 
 function sellingPlaces(places: Place[], businessId: string) {
@@ -504,15 +448,12 @@ function PortfolioSummary({
   returns,
   places,
   members,
-  registerIds,
-  productIds,
   period,
   onPeriod,
   organizationId,
   businessId,
   onOrganization,
   onBusiness,
-  onContinueSetup,
 }: {
   ready: boolean
   displayName: string
@@ -521,21 +462,14 @@ function PortfolioSummary({
   returns: SaleReturn[]
   places: Place[]
   members: Member[]
-  registerIds: string[]
-  productIds: string[]
   period: Period
   onPeriod: (period: Period) => void
   organizationId: string
   businessId: string
   onOrganization: (organizationId: string) => void
   onBusiness: (businessId: string) => void
-  onContinueSetup: (organizationId: string) => void
 }) {
   const transition = usePortfolioTransition()
-  const [setupDismissed, setSetupDismissed] = useState(false)
-  useEffect(() => {
-    setSetupDismissed(readSetupDismissed())
-  }, [])
 
   if (!ready) return <DashboardSkeleton />
 
@@ -642,10 +576,6 @@ function PortfolioSummary({
   const businessChoices = organizationId === "all"
     ? organizations.flatMap((organization) => organization.businesses)
     : (organizations.find((organization) => organization.id === organizationId)?.businesses ?? [])
-  const setupOffer = setupTarget(listedOrganizations, listedPlaces, new Set(registerIds), new Set(productIds))
-  const setup = setupDismissed ? null : setupOffer
-  const setupPercent = setup ? Math.round((setup.done / setup.steps.length) * 100) : 0
-  const setupNext = setup?.steps.find((step) => !step.done) ?? null
 
   return (
     <section className="flex flex-col gap-4">
@@ -659,43 +589,17 @@ function PortfolioSummary({
         </div>
         {empty ? null : (
           <div className="flex flex-wrap items-center gap-2">
-            <AnimatePresence initial={false}>
-              {setupDismissed && setupOffer ? (
-                <motion.div
-                  key="restore-setup"
-                  className="relative"
-                  initial={{ opacity: 0, scale: 0.92 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.92 }}
-                  transition={transition}
-                >
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label="Show unfinished setup"
-                    onClick={() => {
-                      writeSetupDismissed(false)
-                      setSetupDismissed(false)
-                    }}
-                  >
-                    <ClipboardList />
-                  </Button>
-                  <span className="absolute top-1 right-1 size-2 rounded-full bg-destructive ring-2 ring-background" />
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
             <Select
               value={organizationId}
-              items={{ all: "All organizations", ...Object.fromEntries(organizations.map((organization) => [organization.id, organization.name])) }}
+              items={{ all: "All companies", ...Object.fromEntries(organizations.map((organization) => [organization.id, organization.name])) }}
               onValueChange={(value) => onOrganization(value ?? "all")}
             >
-              <SelectTrigger aria-label="Organization">
+              <SelectTrigger aria-label="Company">
                 <Building2Icon />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
-                <SelectItem value="all">All organizations</SelectItem>
+                <SelectItem value="all">All companies</SelectItem>
                 {organizations.map((organization) => (
                   <SelectItem key={organization.id} value={organization.id}>{organization.name}</SelectItem>
                 ))}
@@ -733,70 +637,6 @@ function PortfolioSummary({
         )}
       </div>
       <motion.div layout className="flex flex-col gap-4" transition={transition}>
-      <AnimatePresence initial={false}>
-      {setup && setupNext ? (
-        <motion.div
-          key="setup-card"
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          transition={transition}
-          style={{ overflow: "hidden" }}
-        >
-        <Card className="relative py-8" style={{ marginBottom: "2rem" }}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="absolute top-3 right-3"
-            aria-label="Dismiss setup"
-            onClick={() => {
-              writeSetupDismissed(true)
-              setSetupDismissed(true)
-            }}
-          >
-            <X />
-          </Button>
-          <div className="flex flex-col gap-6 px-(--card-spacing) pr-12 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-foreground/10 text-foreground">
-                <ClipboardList className="size-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">Finish setting up your business</p>
-                <p className="text-sm text-muted-foreground">
-                  {setup.business.name} · {setup.done} of {setup.steps.length} steps completed
-                </p>
-                <div className="mt-3 flex items-center gap-3">
-                  <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-foreground" style={{ width: `${setupPercent}%` }} />
-                  </div>
-                  <span className="text-xs text-muted-foreground tabular-nums">{setupPercent}%</span>
-                </div>
-              </div>
-            </div>
-            <ul className="flex flex-col gap-3">
-              {setup.steps.filter((step) => !step.done).map((step) => (
-                <li key={step.label}>
-                  <Link href={step.href} className="flex items-center gap-2 text-sm hover:text-foreground">
-                    <span className="size-4 shrink-0 rounded-full border border-muted-foreground/40" />
-                    {step.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            <Button
-              className="rounded-full bg-foreground text-background hover:bg-foreground/90"
-              onClick={() => onContinueSetup(setup.organizationId)}
-            >
-              Continue setup
-              <ArrowRight />
-            </Button>
-          </div>
-        </Card>
-        </motion.div>
-      ) : null}
-      </AnimatePresence>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {overview.map((item) => (
           <Card key={item.label}>
@@ -965,7 +805,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
   const [members, setMembers] = useState<Member[]>([])
   const [registerIds, setRegisterIds] = useState<string[]>([])
   const [registerOpened, setRegisterOpened] = useState<Record<string, string>>({})
-  const [productIds, setProductIds] = useState<string[]>([])
   const [period, setPeriod] = useState<Period>("today")
   const [organizationId, setOrganizationId] = useState("all")
   const [businessId, setBusinessId] = useState("all")
@@ -991,7 +830,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
       setMembers([])
       setRegisterIds([])
       setRegisterOpened({})
-      setProductIds([])
       setReady(true)
       const text = error?.message ?? "Couldn't load organizations."
       setLoadError(text)
@@ -1008,7 +846,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
       setMembers([])
       setRegisterIds([])
       setRegisterOpened({})
-      setProductIds([])
       setReady(true)
       return
     }
@@ -1026,7 +863,7 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
     const businesses = businessRows ?? []
     const businessIds = businesses.map((row) => row.id)
     const since = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
-    const [salesOrders, returnRows, locationRows, memberRows, registerRows, productRows, sessionRows] = await Promise.all([
+    const [salesOrders, returnRows, locationRows, memberRows, registerRows, sessionRows] = await Promise.all([
       businessIds.length === 0
         ? Promise.resolve({ data: [] as CompletedSale[], error: null })
         : eachPage<CompletedSale>((from, to) =>
@@ -1066,9 +903,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
         ? Promise.resolve({ data: [] as { id: string; business_id: string; location_id: string }[] })
         : supabase.from("registers").select("id, business_id, location_id").in("business_id", businessIds),
       businessIds.length === 0
-        ? Promise.resolve({ data: [] as { business_id: string }[] })
-        : supabase.from("products").select("business_id").in("business_id", businessIds),
-      businessIds.length === 0
         ? Promise.resolve({ data: [] as { register_id: string; opened_at: string }[] })
         : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
     ])
@@ -1096,7 +930,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
       if (!current || openedAt < current) openedByLocation[register.location_id] = openedAt
     }
     setRegisterOpened(openedByLocation)
-    setProductIds([...(new Set((productRows.data ?? []).map((row) => row.business_id)))])
     const next = organizationRows.map((organization) => {
       const owned = businesses.filter((business) => business.organization_id === organization.id)
       return {
@@ -1365,7 +1198,7 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
             <EmptyMedia variant="icon">
               {company ? <Building2Icon /> : <Briefcase />}
             </EmptyMedia>
-            <EmptyTitle>{company ? "Add an organization" : "Add an independent business"}</EmptyTitle>
+            <EmptyTitle>{company ? "Add a company" : "Add an independent business"}</EmptyTitle>
             <EmptyDescription>
               {company
                 ? "Set up an incorporated company with one or more businesses operating under it."
@@ -1374,7 +1207,7 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
           </EmptyHeader>
           <EmptyContent>
             <Button type="button" tabIndex={-1}>
-              {company ? "Add organization" : "Add independent business"}
+              {company ? "Add company" : "Add independent business"}
             </Button>
           </EmptyContent>
         </Empty>
@@ -1394,8 +1227,6 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
         returns={saleReturns}
         places={places}
         members={members}
-        registerIds={registerIds}
-        productIds={productIds}
         period={period}
         onPeriod={setPeriod}
         organizationId={organizationId}
@@ -1415,15 +1246,10 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
           const owner = organizations.find((organization) => organization.businesses.some((business) => business.id === value))
           if (owner) setOrganizationId(owner.id)
         }}
-        onContinueSetup={(organizationId) => {
-          setSettingsWelcome(false)
-          setSettingsGuided(true)
-          setSettingsId(organizationId)
-        }}
       />
       <div className="grid items-start gap-10 lg:grid-cols-2">
       <section className="flex flex-col gap-4">
-        <h2 className="font-heading text-lg font-medium tracking-tight">Your organizations</h2>
+        <h2 className="font-heading text-lg font-medium tracking-tight">Your companies</h2>
         <div className="grid items-start gap-4">
           <AnimatePresence initial={false} mode="popLayout">
             {visibleOrganizations.filter((organization) => organization.kind === "company").map((organization) => organizationCard(organization))}

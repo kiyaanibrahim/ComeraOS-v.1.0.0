@@ -115,8 +115,12 @@ export function LayerSwitcher({
 type BusinessGroup = { id: string; name: string; businesses: Business[] }
 
 function groupBusinesses(business: Business | null, businesses: Business[]) {
+  const currentOrganization = business?.organizationId ?? business?.organization
+  const inCompany = currentOrganization
+    ? businesses.filter((item) => (item.organizationId ?? item.organization) === currentOrganization)
+    : businesses
   const listed =
-    business && !businesses.some((item) => item.id === business.id) ? [business, ...businesses] : businesses
+    business && !inCompany.some((item) => item.id === business.id) ? [business, ...inCompany] : inCompany
   const organizations = new Map<string, BusinessGroup>()
   for (const item of listed) {
     const id = item.organizationId ?? item.organization ?? item.id
@@ -128,7 +132,6 @@ function groupBusinesses(business: Business | null, businesses: Business[]) {
     group.businesses.push(item)
     organizations.set(id, group)
   }
-  const currentOrganization = business?.organizationId ?? business?.organization
   return [...organizations.values()].sort((left, right) => {
     if (left.id === currentOrganization) return -1
     if (right.id === currentOrganization) return 1
