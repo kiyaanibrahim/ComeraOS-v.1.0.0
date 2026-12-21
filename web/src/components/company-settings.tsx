@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { cn } from "cn"
 
-import { OrganizationSetup } from "@/components/setup/organization-setup"
-import { SetupChecklist, setupChecklist, setupReadyToSell } from "@/components/setup/setup-checklist"
+import { CompanySetup } from "@/components/setup/company-setup"
+import { setupChecklist, setupReadyToSell } from "@/components/setup/setup-checklist"
+import { SetupQuestions } from "@/components/setup/setup-questions"
 import { SetupStaffGuide, setupStaffGuide, type StaffGuideItem } from "@/components/setup/setup-staff-guide"
 import type { SetupAction, SetupData } from "@/components/setup/model"
 import { Button } from "@/components/ui/button"
@@ -20,14 +21,14 @@ import {
 
 const guideMotion = "transition-[width,height,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
 
-export function OrganizationSettings({
-  organizationId,
+export function CompanySettings({
+  companyId,
   open,
   welcome = false,
   guided = false,
   onOpenChange,
 }: {
-  organizationId: string | null
+  companyId: string | null
   open: boolean
   welcome?: boolean
   guided?: boolean
@@ -36,10 +37,11 @@ export function OrganizationSettings({
   const router = useRouter()
   const [setupData, setSetupData] = useState<SetupData | null>(null)
   const [setupAction, setSetupAction] = useState<SetupAction | null>(null)
-  const [setupView, setSetupView] = useState<"organization" | "staff" | null>(null)
-  const [canvasView, setCanvasView] = useState<"organization" | "staff">("organization")
+  const [setupView, setSetupView] = useState<"operations" | "staff" | null>(null)
+  const [canvasView, setCanvasView] = useState<"operations" | "staff">("operations")
   const [staffPage, setStaffPage] = useState(false)
   const [guideOpen, setGuideOpen] = useState(guided)
+  const [reloadKey, setReloadKey] = useState(0)
   const openedReady = useRef<boolean | null>(null)
   const checklist = setupChecklist(setupData)
   const readyToSell = setupReadyToSell(checklist)
@@ -56,8 +58,9 @@ export function OrganizationSettings({
       openedReady.current = null
       setStaffPage(false)
       setSetupView(null)
-      setCanvasView("organization")
+      setCanvasView("operations")
       setGuideOpen(false)
+      setReloadKey(0)
       return
     }
     setGuideOpen(guided)
@@ -92,6 +95,10 @@ export function OrganizationSettings({
     router.push(`/app/${slug}`)
   }
 
+  const reloadSetup = useCallback(() => {
+    setReloadKey((key) => key + 1)
+  }, [])
+
   function chooseStaffStep(item: StaffGuideItem) {
     if (item.view) {
       setSetupView(item.view)
@@ -105,8 +112,8 @@ export function OrganizationSettings({
       const next = !current
       if (!next) {
         setStaffPage(false)
-        setSetupView("organization")
-        setCanvasView("organization")
+        setSetupView("operations")
+        setCanvasView("operations")
       } else if (readyToSell) {
         setStaffPage(true)
         setSetupView("staff")
@@ -118,15 +125,16 @@ export function OrganizationSettings({
 
   return (
     <Dialog
-      open={open && Boolean(organizationId)}
+      open={open && Boolean(companyId)}
       onOpenChange={(next) => {
         if (!next) {
           setSetupData(null)
           setSetupAction(null)
           setSetupView(null)
-          setCanvasView("organization")
+          setCanvasView("operations")
           setStaffPage(false)
           setGuideOpen(false)
+          setReloadKey(0)
           openedReady.current = null
         }
         onOpenChange(next)
@@ -162,9 +170,9 @@ export function OrganizationSettings({
                 ) : null}
               </Button>
             ) : null}
-            {organizationId ? (
-              <OrganizationSetup
-                organizationId={organizationId}
+            {companyId ? (
+              <CompanySetup
+                companyId={companyId}
                 embedded
                 onDataChange={setSetupData}
                 requestedAction={setupAction}
@@ -175,6 +183,7 @@ export function OrganizationSettings({
                 layoutKey={showGuide ? "guide" : "canvas"}
                 reserveClose={!showGuide}
                 resetOnLeft={showToggle || guided}
+                reloadKey={reloadKey}
               />
             ) : null}
           </div>
@@ -192,7 +201,7 @@ export function OrganizationSettings({
               <div className={`flex min-h-full flex-col px-8 pt-20 ${readyToSell ? "pb-28" : "pb-8"}`}>
                 <DialogHeader className="items-center gap-2 text-center">
                   <DialogTitle className="w-full text-center text-xl">
-                    {staffPage ? "Assign staff" : welcome ? "Finish setting up" : "Organization settings"}
+                    {staffPage ? "Assign staff" : welcome ? "Finish setting up" : "Operations map"}
                   </DialogTitle>
                   <DialogDescription className="w-full text-center">
                     {staffPage
@@ -206,7 +215,7 @@ export function OrganizationSettings({
                   {staffPage ? (
                     <SetupStaffGuide items={staffGuide} onSelect={chooseStaffStep} />
                   ) : (
-                    <SetupChecklist items={checklist} onSelect={setSetupAction} />
+                    <SetupQuestions data={setupData} onSaved={reloadSetup} />
                   )}
                 </div>
               </div>
@@ -228,7 +237,7 @@ export function OrganizationSettings({
               </DialogFooter>
             ) : null}
           </div>
-          {showGuide ? null : <DialogTitle className="sr-only">Organization settings</DialogTitle>}
+          {showGuide ? null : <DialogTitle className="sr-only">Operations map</DialogTitle>}
         </div>
       </DialogContent>
     </Dialog>

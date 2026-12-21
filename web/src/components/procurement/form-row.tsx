@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils"
+
 export function FieldGrid({ children }: { children: React.ReactNode }) {
   return <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">{children}</div>
 }
@@ -7,22 +9,24 @@ export function FieldCard({
   hint,
   badge,
   quiet,
+  invalid,
   children,
 }: {
   label: string
   hint?: string
   badge?: React.ReactNode
   quiet?: boolean
+  invalid?: boolean
   children: React.ReactNode
 }) {
   return (
-    <div className="rounded-xl border px-4 py-3">
+    <div className={cn("rounded-xl border px-4 py-3", invalid && "border-destructive bg-destructive/5")}>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="text-sm text-muted-foreground">{label}</div>
+        <div className={cn("text-sm text-muted-foreground", invalid && "text-destructive")}>{label}</div>
         {badge}
       </div>
       <div className={quiet ? "text-muted-foreground" : undefined}>{children}</div>
-      {hint ? <p className="mt-2 text-xs text-muted-foreground">{hint}</p> : null}
+      {hint ? <p className={cn("mt-2 text-xs text-muted-foreground", invalid && "text-destructive")}>{hint}</p> : null}
     </div>
   )
 }
@@ -32,15 +36,22 @@ export function ValueCard({
   value,
   badge,
   quiet,
+  invalid,
 }: {
   label: string
   value: React.ReactNode
   badge?: React.ReactNode
   quiet?: boolean
+  invalid?: boolean
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
-      <div className="text-sm text-muted-foreground">{label}</div>
+    <div
+      className={cn(
+        "flex items-center justify-between gap-4 rounded-xl border px-4 py-3",
+        invalid && "border-destructive bg-destructive/5",
+      )}
+    >
+      <div className={cn("text-sm text-muted-foreground", invalid && "text-destructive")}>{label}</div>
       <div className="flex items-center gap-2">
         {badge}
         <div className={quiet ? "text-sm text-muted-foreground" : "text-sm font-medium"}>{value}</div>
@@ -49,10 +60,20 @@ export function ValueCard({
   )
 }
 
-export function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+export function FormSection({
+  title,
+  invalid,
+  children,
+}: {
+  title: string
+  invalid?: boolean
+  children: React.ReactNode
+}) {
   return (
-    <section className="rounded-lg border">
-      <h3 className="border-b px-4 py-3 text-sm font-medium">{title}</h3>
+    <section className={cn("rounded-lg border", invalid && "border-destructive")}>
+      <h3 className={cn("border-b px-4 py-3 text-sm font-medium", invalid && "border-destructive text-destructive")}>
+        {title}
+      </h3>
       <div className="px-4">{children}</div>
     </section>
   )

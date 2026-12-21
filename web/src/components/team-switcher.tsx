@@ -74,7 +74,7 @@ export function LayerSwitcher({
   }
 
   const title = layer === "admin" ? "Admin" : (business?.name ?? "Business")
-  const subtitle = layer === "admin" ? "Owner" : (business?.organization || "Organization")
+  const subtitle = layer === "admin" ? "Owner" : (business?.company || "Company")
   const grouped = groupBusinesses(business, businesses)
 
   return (
@@ -115,26 +115,26 @@ export function LayerSwitcher({
 type BusinessGroup = { id: string; name: string; businesses: Business[] }
 
 function groupBusinesses(business: Business | null, businesses: Business[]) {
-  const currentOrganization = business?.organizationId ?? business?.organization
-  const inCompany = currentOrganization
-    ? businesses.filter((item) => (item.organizationId ?? item.organization) === currentOrganization)
+  const currentCompany = business?.companyId ?? business?.company
+  const inCompany = currentCompany
+    ? businesses.filter((item) => (item.companyId ?? item.company) === currentCompany)
     : businesses
   const listed =
     business && !inCompany.some((item) => item.id === business.id) ? [business, ...inCompany] : inCompany
-  const organizations = new Map<string, BusinessGroup>()
+  const companies = new Map<string, BusinessGroup>()
   for (const item of listed) {
-    const id = item.organizationId ?? item.organization ?? item.id
-    const group = organizations.get(id) ?? {
+    const id = item.companyId ?? item.company ?? item.id
+    const group = companies.get(id) ?? {
       id,
-      name: item.organization || "Organization",
+      name: item.company || "Company",
       businesses: [],
     }
     group.businesses.push(item)
-    organizations.set(id, group)
+    companies.set(id, group)
   }
-  return [...organizations.values()].sort((left, right) => {
-    if (left.id === currentOrganization) return -1
-    if (right.id === currentOrganization) return 1
+  return [...companies.values()].sort((left, right) => {
+    if (left.id === currentCompany) return -1
+    if (right.id === currentCompany) return 1
     return left.name.localeCompare(right.name)
   })
 }
@@ -167,10 +167,10 @@ function SwitcherMenu({
       {layer !== "admin" && business ? (
         <>
           <DropdownMenuSeparator />
-          {groups.map((organization) => (
-            <DropdownMenuGroup key={organization.id}>
-              <DropdownMenuLabel className="text-xs text-muted-foreground">{organization.name}</DropdownMenuLabel>
-              {organization.businesses.map((item) => (
+          {groups.map((company) => (
+            <DropdownMenuGroup key={company.id}>
+              <DropdownMenuLabel className="text-xs text-muted-foreground">{company.name}</DropdownMenuLabel>
+              {company.businesses.map((item) => (
                 <DropdownMenuItem key={item.id} render={<Link href={withBusiness(pathname, business.id, item.id)} />}>
                   <span className="truncate">{item.name}</span>
                 </DropdownMenuItem>
@@ -191,7 +191,7 @@ export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
     const supabase = createClient()
     void supabase
       .from("businesses")
-      .select("name, slug, organization_id, organizations(name)")
+      .select("name, slug, company_id, companies(name)")
       .order("name")
       .then(({ data, error }) => {
         if (error || !data) {
@@ -200,11 +200,11 @@ export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
         }
         setListed(
           data.map((row) => {
-            const organization = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations
+            const company = Array.isArray(row.companies) ? row.companies[0] : row.companies
             return {
               ...presentBusiness(row),
-              organizationId: row.organization_id,
-              organization: organization?.name ?? "",
+              companyId: row.company_id,
+              company: company?.name ?? "",
             }
           }),
         )
@@ -213,7 +213,7 @@ export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
 
   const business = listed.find((item) => item.id === businessKey) ?? null
   const title = business?.name ?? "Business"
-  const subtitle = business?.organization || "Organization"
+  const subtitle = business?.company || "Company"
 
   return (
     <DropdownMenu>

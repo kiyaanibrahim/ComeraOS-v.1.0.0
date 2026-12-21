@@ -28,6 +28,7 @@ import { pushIslandConfirm } from "@/lib/island-toast"
 import { slugFromName } from "@/lib/businesses"
 import { cafeIndustry } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
+import { ensureSetupInventory } from "@/components/setup/setup-writes"
 import {
   type Employee,
   type SalesChannel,
@@ -134,8 +135,8 @@ function DialogBody({
             onClick={() => {
               setSaving(true)
               void supabase
-                .from("organization_industries")
-                .insert({ organization_id: data.organization.id, name: cafeIndustry.label })
+                .from("company_industries")
+                .insert({ company_id: data.company.id, name: cafeIndustry.label })
                 .then((result) => finish(result.error, "Industry added."))
             }}
           >
@@ -178,7 +179,7 @@ function DialogBody({
                     () => {
                       setSaving(true)
                       void supabase
-                        .from("organization_industries")
+                        .from("company_industries")
                         .delete()
                         .eq("id", industry.id)
                         .then((result) => finish(result.error, "Industry deleted."))
@@ -240,7 +241,7 @@ function DialogBody({
                 name,
                 slug,
                 owner_id: user.id,
-                organization_id: data.organization.id,
+                company_id: data.company.id,
                 industry_id: nextIndustry,
                 map_position: mapPosition,
               })
@@ -307,19 +308,46 @@ function DialogBody({
             place_id: placeId,
             sales_channel: draft.channel,
           }
-          const result = current
-            ? await supabase.from("locations").update(payload).eq("id", current.id)
-            : await supabase.from("locations").insert({ ...payload, business_id: businessId })
-          if (!result.error) {
+          if (current) {
+            const result = await supabase.from("locations").update(payload).eq("id", current.id)
+            if (!result.error) {
+              await publishAddress(supabase, businessId, line)
+              const warehouse = data.locations.find((row) => row.kind === "warehouse" && row.parentStoreId === current.id)
+              if (warehouse) {
+                await supabase.from("locations").update({ address: { line } }).eq("id", warehouse.id)
+              } else {
+                const inventory = await ensureSetupInventory(supabase, {
+                  id: current.id,
+                  businessId,
+                  placeId,
+                  line,
+                  isActive: draft.active,
+                })
+                if (inventory.error) {
+                  await finish(inventory.error, "")
+                  return
+                }
+              }
+            }
+            await finish(result.error, "Store saved.")
+            return
+          }
+          const created = await supabase.from("locations").insert({ ...payload, business_id: businessId }).select("id").single()
+          if (!created.error && created.data) {
             await publishAddress(supabase, businessId, line)
-            const warehouse = current
-              ? data.locations.find((row) => row.kind === "warehouse" && row.parentStoreId === current.id)
-              : null
-            if (warehouse) {
-              await supabase.from("locations").update({ address: { line } }).eq("id", warehouse.id)
+            const inventory = await ensureSetupInventory(supabase, {
+              id: created.data.id,
+              businessId,
+              placeId,
+              line,
+              isActive: draft.active,
+            })
+            if (inventory.error) {
+              await finish(inventory.error, "")
+              return
             }
           }
-          await finish(result.error, current ? "Store saved." : "Store added.")
+          await finish(created.error, "Store added.")
         }}
       />
     )
@@ -334,7 +362,7 @@ function DialogBody({
     const followsStore = Boolean(store && sells(store.kind) && store.isActive)
     return (
       <WarehouseForm
-        initialName={current?.name ?? (store ? "Warehouse" : "")}
+        initialName={current?.name ?? (store ? "Inventory" : "")}
         initialLine={current?.line || store?.line || ""}
         initialActive={followsStore || (current?.isActive ?? true)}
         followsStore={followsStore}
@@ -345,14 +373,14 @@ function DialogBody({
           setSaving(true)
           const placeLine = data.places.find((place) => place.id === placeId)?.line ?? ""
           const savedLine = store ? store.line.trim() : line.trim() || placeLine.trim()
-          const savedName = store ? "Warehouse" : name
+          const savedName = store ? "Inventory" : name
           if (current) {
             const result = await supabase
               .from("locations")
               .update({ name: savedName, address: { line: savedLine }, is_active: followsStore || active, place_id: placeId })
               .eq("id", current.id)
             if (!result.error) await publishAddress(supabase, businessId, savedLine)
-            await finish(result.error, "Warehouse saved.")
+            await finish(result.error, store ? "Inventory saved." : "Warehouse saved.")
             return
           }
           const created = await supabase
@@ -369,11 +397,11 @@ function DialogBody({
             .select("id")
             .single()
           if (created.error || !created.data) {
-            await finish(created.error ?? { message: "Couldn't add the warehouse." }, "")
+            await finish(created.error ?? { message: storeId ? "Couldn't add the inventory." : "Couldn't add the warehouse." }, "")
             return
           }
           await publishAddress(supabase, businessId, savedLine)
-          await finish(null, storeId ? "Warehouse added to the store." : "Standalone warehouse added.")
+          await finish(null, storeId ? "Inventory added to the store." : "Warehouse added.")
         }}
       />
     )
@@ -385,14 +413,14 @@ function DialogBody({
     return (
       <NameForm
         title={current ? "Register" : "Add register"}
-        description={store?.warehouseId ? "The till sells stock from the store’s warehouse, or from a linked standalone warehouse when the store has no back room." : "Add the store’s warehouse or link a standalone warehouse before this till can sell."}
+        description={store?.warehouseId ? "The till sells stock from the store’s inventory, or from a linked warehouse when the store has no inventory of its own." : "Add the store’s inventory or link a warehouse before this till can sell."}
         label="Register name"
         initial={current?.name ?? "Location"}
         saving={saving}
         onClose={onClose}
         onSave={async (name) => {
           if (!store?.warehouseId) {
-            toast.error("Add the store’s warehouse or link a standalone warehouse first.")
+            toast.error("Add the store’s inventory or link a warehouse first.")
             return
           }
           if (!current && data.registers.some((row) => row.locationId === store.id)) {
@@ -432,18 +460,18 @@ function DialogBody({
             .from("locations")
             .update({ stock_warehouse_id: warehouseId || null })
             .eq("id", store.id)
-          await finish(result.error, warehouseId ? "Standalone warehouse linked." : "Standalone warehouse unlinked.")
+          await finish(result.error, warehouseId ? "Warehouse linked." : "Warehouse unlinked.")
         }}
       />
     )
   }
 
-  if (action.type === "assign-organization") {
+  if (action.type === "assign-company") {
     return (
       <AssignForm
         data={data}
-        assigned={data.organizationAssignments.map((row) => row.employeeId)}
-        title="Organization access"
+        assigned={data.companyAssignments.map((row) => row.employeeId)}
+        title="Company access"
         description="People here can open every business and every register. You stay on this list as the owner."
         role="Full access"
         locked={[{ id: "owner", name: data.ownerName || "Owner", role: "Owner" }]}
@@ -452,18 +480,18 @@ function DialogBody({
         onAssign={async (employeeId) => {
           setSaving(true)
           const result = await supabase
-            .from("employee_organization_assignments")
-            .insert({ employee_id: employeeId, organization_id: data.organization.id })
-          await finish(result.error, "Organization access granted.")
+            .from("employee_company_assignments")
+            .insert({ employee_id: employeeId, company_id: data.company.id })
+          await finish(result.error, "Company access granted.")
         }}
         onRemove={async (employeeId) => {
           setSaving(true)
           const result = await supabase
-            .from("employee_organization_assignments")
+            .from("employee_company_assignments")
             .delete()
             .eq("employee_id", employeeId)
-            .eq("organization_id", data.organization.id)
-          await finish(result.error, "Organization access removed.")
+            .eq("company_id", data.company.id)
+          await finish(result.error, "Company access removed.")
         }}
       />
     )
@@ -587,7 +615,7 @@ function DialogBody({
                   const reports = data.employees.filter((employee) => employee.reportsToId === current.id)
                   if (reports.length > 0) {
                     const moved = await supabase
-                      .from("organization_employees")
+                      .from("company_employees")
                       .update({ reports_to_id: current.reportsToId })
                       .in("id", reports.map((employee) => employee.id))
                     if (moved.error) {
@@ -595,7 +623,7 @@ function DialogBody({
                       return
                     }
                   }
-                  const result = await supabase.from("organization_employees").delete().eq("id", current.id)
+                  const result = await supabase.from("company_employees").delete().eq("id", current.id)
                   await finish(result.error, "Staff deleted.")
                 })()
               },
@@ -613,8 +641,8 @@ function DialogBody({
             reports_to_id: draft.reportsToId,
           }
           const result = current
-            ? await supabase.from("organization_employees").update(payload).eq("id", current.id)
-            : await supabase.from("organization_employees").insert({ ...payload, organization_id: data.organization.id })
+            ? await supabase.from("company_employees").update(payload).eq("id", current.id)
+            : await supabase.from("company_employees").insert({ ...payload, company_id: data.company.id })
           await finish(result.error, current ? "Staff saved." : "Staff added.")
         }}
       />
@@ -682,7 +710,7 @@ function BusinessForm({
     <>
       <DialogHeader>
         <DialogTitle>{initialName ? "Business" : "Add business"}</DialogTitle>
-        <DialogDescription>This business operates under the organization. Locations and registers use Business settings.</DialogDescription>
+        <DialogDescription>This business operates under the company. Locations and registers use Business settings.</DialogDescription>
       </DialogHeader>
       <FieldGroup>
         <Field>
@@ -773,7 +801,7 @@ function StoreForm({
     <>
       <DialogHeader>
         <DialogTitle>{initial ? "Store" : "Add store"}</DialogTitle>
-        <DialogDescription>A store sits under the business. Add its back-room warehouse, register, and staff from the store card.</DialogDescription>
+        <DialogDescription>A store sits under the business. Add its inventory, register, and staff from the store card.</DialogDescription>
       </DialogHeader>
       <FieldGroup>
         <Field>
@@ -834,11 +862,11 @@ function StockLinkForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Link standalone warehouse</DialogTitle>
-        <DialogDescription>Stock comes from the store’s own warehouse first. This link is the fallback, drawn as a dashed line.</DialogDescription>
+        <DialogTitle>Link warehouse</DialogTitle>
+        <DialogDescription>Stock comes from the store’s inventory first. This link is the fallback, drawn as a dashed line.</DialogDescription>
       </DialogHeader>
       <Field>
-        <FieldLabel htmlFor="setup-stock-warehouse">Standalone warehouse</FieldLabel>
+        <FieldLabel htmlFor="setup-stock-warehouse">Warehouse</FieldLabel>
         <Select value={warehouseId} items={items} onValueChange={(value) => setWarehouseId(value ?? "")}>
           <SelectTrigger id="setup-stock-warehouse" className="w-full">
             <SelectValue placeholder="Choose a warehouse" />
@@ -888,9 +916,9 @@ function WarehouseForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{initialName ? "Warehouse" : "Add warehouse"}</DialogTitle>
+        <DialogTitle>{linked ? (initialName ? "Inventory" : "Add inventory") : initialName ? "Warehouse" : "Add warehouse"}</DialogTitle>
         <DialogDescription>
-          {linked ? "This is the store’s back room, in the same place and at the same address." : "A standalone warehouse is its own location. Stores can link it as a stock source."}
+          {linked ? "This is the store’s inventory, in the same place and at the same address." : "A warehouse is its own location. Stores can link it as a stock source."}
         </DialogDescription>
       </DialogHeader>
       <FieldGroup>
@@ -915,7 +943,7 @@ function WarehouseForm({
       </FieldGroup>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={saving || (!linked && name.trim() === "")} onClick={() => void onSave(linked ? "Warehouse" : name.trim(), line.trim(), active)}>
+        <Button type="button" disabled={saving || (!linked && name.trim() === "")} onClick={() => void onSave(linked ? "Inventory" : name.trim(), line.trim(), active)}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>

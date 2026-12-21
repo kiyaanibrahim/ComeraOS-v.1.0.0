@@ -63,6 +63,7 @@ export type HomeSnapshot = {
       name: string
       open: boolean
       register: string | null
+      registerId: string | null
       since: string | null
       openHours: number | null
       revenue: number
@@ -90,7 +91,7 @@ export function locationFloor(input: {
     const current = openSessions.get(session.register_id)
     if (!current || session.opened_at > current) openSessions.set(session.register_id, session.opened_at)
   }
-  const registerByPlace = new Map<string, { name: string; open: boolean; since: string | null }>()
+  const registerByPlace = new Map<string, { id: string; name: string; open: boolean; since: string | null }>()
   let open = 0
   let closed = 0
   for (const register of input.registers) {
@@ -98,7 +99,7 @@ export function locationFloor(input: {
     const opened = openSessions.get(register.id) ?? null
     if (opened) open += 1
     else closed += 1
-    const next = { name: register.name, open: Boolean(opened), since: opened }
+    const next = { id: register.id, name: register.name, open: Boolean(opened), since: opened }
     const existing = registerByPlace.get(register.location_id)
     if (!existing || (next.open && !existing.open)) registerByPlace.set(register.location_id, next)
   }
@@ -123,6 +124,7 @@ export function locationFloor(input: {
       name: place.name,
       open: Boolean(register?.open),
       register: register?.name ?? null,
+      registerId: register?.id ?? null,
       since: register?.since ? clockInZone(register.since, input.zone) : null,
       openHours: register?.since ? hoursOpen(register.since) : null,
       revenue: revenue.get(place.id) ?? 0,

@@ -6,7 +6,7 @@ import { cn } from "cn"
 import { isRetailIndustry } from "@/lib/industries"
 import { sells, type SetupAction, type SetupData } from "@/components/setup/model"
 
-export type SetupCheckId = "organization" | "industry" | "business" | "store" | "warehouse" | "register"
+export type SetupCheckId = "company" | "industry" | "business" | "store" | "register"
 
 export type SetupCheckItem = {
   id: SetupCheckId
@@ -26,15 +26,18 @@ export function setupChecklist(data: SetupData | null): SetupCheckItem[] {
     : null
   const register = store ? data?.registers.find((row) => row.locationId === store.id) ?? null : null
 
-  return [
-    {
-      id: "organization",
-      label: "Organization",
-      detail: data?.organization.name ?? "Created",
+  const items: SetupCheckItem[] = []
+  if (data?.company.kind !== "personal") {
+    items.push({
+      id: "company",
+      label: "Company",
+      detail: data?.company.name ?? "Created",
       done: Boolean(data),
       ready: true,
       action: null,
-    },
+    })
+  }
+  items.push(
     {
       id: "industry",
       label: "Industry",
@@ -59,7 +62,7 @@ export function setupChecklist(data: SetupData | null): SetupCheckItem[] {
       id: "store",
       label: "Store",
       detail: store?.name ?? "Add a store",
-      done: Boolean(store),
+      done: Boolean(store && warehouse),
       ready: Boolean(business),
       action: business
         ? store
@@ -68,30 +71,19 @@ export function setupChecklist(data: SetupData | null): SetupCheckItem[] {
         : null,
     },
     {
-      id: "warehouse",
-      label: "Warehouse",
-      detail: warehouse?.name ?? "Add a warehouse for the store",
-      done: Boolean(warehouse),
-      ready: Boolean(store),
-      action: store
-        ? warehouse
-          ? { type: "location", id: warehouse.id }
-          : { type: "add-warehouse", businessId: store.businessId, placeId: store.placeId, storeId: store.id }
-        : null,
-    },
-    {
       id: "register",
       label: "Register",
       detail: register?.name ?? "Add a register",
       done: Boolean(register),
-      ready: Boolean(warehouse),
+      ready: Boolean(store && warehouse),
       action: store
         ? register
           ? { type: "register", id: register.id }
           : { type: "add-register", storeId: store.id }
         : null,
     },
-  ]
+  )
+  return items
 }
 
 export function setupReadyToSell(items: SetupCheckItem[]) {

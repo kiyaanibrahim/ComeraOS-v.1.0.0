@@ -108,10 +108,10 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
   const load = useCallback(async () => {
     let businessIds = [business.id]
     if (org) {
-      const current = await supabase.from("businesses").select("id, organization_id").eq("id", business.id).maybeSingle()
-      const organizationId = current.data?.organization_id
-      if (organizationId) {
-        const siblings = await supabase.from("businesses").select("id").eq("organization_id", organizationId)
+      const current = await supabase.from("businesses").select("id, company_id").eq("id", business.id).maybeSingle()
+      const companyId = current.data?.company_id
+      if (companyId) {
+        const siblings = await supabase.from("businesses").select("id").eq("company_id", companyId)
         if (siblings.data?.length) businessIds = siblings.data.map((row) => row.id)
       }
     }
@@ -405,7 +405,7 @@ function AccountingBody({ business, supabase }: { business: BusinessRecord; supa
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Label htmlFor="org-roll" className="flex items-center gap-2 font-normal">
           <Switch id="org-roll" checked={org} onCheckedChange={setOrg} />
-          Organization
+          Company
         </Label>
         <Button onClick={() => setJournalOpen(true)}>New journal entry</Button>
       </div>

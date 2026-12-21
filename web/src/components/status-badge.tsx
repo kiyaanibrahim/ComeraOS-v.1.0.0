@@ -66,14 +66,15 @@ type StatusBadgeProps = {
   label?: string
   className?: string
   capitalize?: boolean
+  variant?: StatusBadgeVariant
 }
 
 /** Colored status chip for tables, headers, and detail rows. */
-export function StatusBadge({ status, label, className, capitalize = true }: StatusBadgeProps) {
+export function StatusBadge({ status, label, className, capitalize = true, variant }: StatusBadgeProps) {
   const text = label ?? statusLabel(status)
   return (
     <Badge
-      variant={statusVariant(status)}
+      variant={variant ?? statusVariant(status)}
       className={cn(capitalize ? "capitalize" : undefined, className)}
     >
       {text}

@@ -84,7 +84,7 @@ function cashierEntry(data: SetupData, registerId: string): MenuEntry {
     action: { type: "assign-cashier", registerId },
     disabled: !data.isOwner || data.employees.length === 0,
     reason: !data.isOwner
-      ? "Only the organization owner can assign cashiers."
+      ? data.company.kind === "personal" ? "Only the owner can assign cashiers." : "Only the company owner can assign cashiers."
       : data.employees.length === 0
         ? "Add people in the Staff view first."
         : undefined,
@@ -97,7 +97,7 @@ function staffEntry(data: SetupData, locationId: string, label = "Assign staff")
     action: { type: "assign-staff", storeId: locationId },
     disabled: !data.isOwner || data.employees.length === 0,
     reason: !data.isOwner
-      ? "Only the organization owner can assign staff."
+      ? data.company.kind === "personal" ? "Only the owner can assign staff." : "Only the company owner can assign staff."
       : data.employees.length === 0
         ? "Add people in the Staff view first."
         : undefined,
@@ -116,7 +116,7 @@ function registerEntry(data: SetupData, store: SetupData["locations"][number]): 
       label: "Add register",
       action: { type: "add-register", storeId: store.id },
       disabled: !ready,
-      reason: ready ? undefined : "Add the store’s warehouse first.",
+      reason: ready ? undefined : "Add the store’s inventory first.",
     },
   ]
 }
@@ -132,7 +132,7 @@ function storeColumnTail(data: SetupData, store: SetupData["locations"][number])
 export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[] {
   if (!data) return []
   const action = node.action
-  if (action.type === "organization") {
+  if (action.type === "company") {
     const exists = data.industries.some((industry) => industry.name.trim().toLowerCase() === cafeIndustry.label.toLowerCase())
     if (exists) return []
     return [
@@ -140,30 +140,48 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
         label: "Add industry",
         action: { type: "add-industry" },
         disabled: !data.isOwner,
-        reason: data.isOwner ? undefined : "Only the organization owner can add an industry.",
+        reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add an industry." : "Only the company owner can add an industry.",
       },
     ]
   }
   if (action.type === "industry") {
     const industry = data.industries.find((row) => row.id === action.id)
     if (!industry || !isRetailIndustry(industry.name)) return []
-    return [
-      {
-        label: "Add business",
-        action: { type: "add-business", industryId: industry.id, side: "right" },
-        disabled: !data.isOwner,
-        reason: data.isOwner ? undefined : "Only the organization owner can add a business.",
-      },
-    ]
+    const entries: MenuEntry[] = []
+    if (data.company.kind === "personal") {
+      const exists = data.industries.some((row) => row.name.trim().toLowerCase() === cafeIndustry.label.toLowerCase())
+      if (!exists) {
+        entries.push({
+          label: "Add industry",
+          action: { type: "add-industry" },
+          disabled: !data.isOwner,
+          reason: data.isOwner ? undefined : "Only the owner can add an industry.",
+        })
+      }
+    }
+    entries.push({
+      label: "Add business",
+      action: { type: "add-business", industryId: industry.id, side: "right" },
+      disabled: !data.isOwner,
+      reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add a business." : "Only the company owner can add a business.",
+    })
+    return entries
   }
   if (action.type === "business") {
-    return [
+    const entries: MenuEntry[] = [
       { label: "Add store", action: { type: "add-store", businessId: action.id, placeId: null } },
       {
-        label: "Add external warehouse",
+        label: "Add warehouse",
         action: { type: "add-warehouse", businessId: action.id, placeId: null, storeId: null },
       },
     ]
+    if (data.company.kind === "personal") {
+      entries.push({
+        label: "Manage managers",
+        action: { type: "assign-business", businessId: action.id },
+      })
+    }
+    return entries
   }
   if (action.type === "place") {
     const place = data.places.find((row) => row.id === action.id)
@@ -188,7 +206,7 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
     if (!sells(location.kind) || storeColumnTail(data, location) !== "store") return []
     return [
       {
-        label: "Add warehouse",
+        label: "Add inventory",
         action: { type: "add-warehouse", businessId: location.businessId, placeId: location.placeId, storeId: location.id },
       },
       ...registerEntry(data, location),
@@ -214,7 +232,7 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
         label: "Add staff",
         action: { type: "add-employee", reportsToId: null },
         disabled: !data.isOwner,
-        reason: data.isOwner ? undefined : "Only the organization owner can add staff.",
+        reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add staff." : "Only the company owner can add staff.",
       },
     ]
   }
@@ -224,7 +242,7 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
         label: "Add subordinate",
         action: { type: "add-employee", reportsToId: action.id },
         disabled: !data.isOwner,
-        reason: data.isOwner ? undefined : "Only the organization owner can add staff.",
+        reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add staff." : "Only the company owner can add staff.",
       },
     ]
   }
@@ -248,11 +266,13 @@ function namesFor(data: SetupData, rows: { employeeId: string }[]) {
 
 function accessPeople(data: SetupData | null, action: SetupAction) {
   if (!data) return null
-  if (action.type === "organization") {
-    return [data.ownerName || "Owner", ...namesFor(data, data.organizationAssignments)]
+  if (action.type === "company") {
+    return [data.ownerName || "Owner", ...namesFor(data, data.companyAssignments)]
   }
   if (action.type === "business") {
-    return namesFor(data, data.businessAssignments.filter((row) => row.businessId === action.id))
+    const managers = namesFor(data, data.businessAssignments.filter((row) => row.businessId === action.id))
+    if (data.company.kind !== "personal") return managers
+    return [data.ownerName || "Owner", ...namesFor(data, data.companyAssignments), ...managers]
   }
   if (action.type === "register") {
     return namesFor(data, data.registerAssignments.filter((row) => row.registerId === action.id))
@@ -265,16 +285,16 @@ function accessPeople(data: SetupData | null, action: SetupAction) {
   return null
 }
 
-function accessLabel(action: SetupAction) {
-  if (action.type === "organization") return "Manage organization access"
-  if (action.type === "business") return "Manage managers for this business"
+function accessLabel(action: SetupAction, personal = false) {
+  if (action.type === "company") return "Manage company access"
+  if (action.type === "business") return personal ? "Manage access for this business" : "Manage managers for this business"
   if (action.type === "location") return "Manage staff for this store"
   return "Manage cashiers assigned to this register"
 }
 
-function editHint(action: SetupAction) {
-  if (action.type === "organization") return "Manage access"
-  if (action.type === "business") return "Edit managers"
+function editHint(action: SetupAction, personal = false) {
+  if (action.type === "company") return "Manage access"
+  if (action.type === "business") return personal ? "Manage access" : "Edit managers"
   if (action.type === "location") return "Edit staff"
   return "Edit cashiers"
 }
@@ -520,8 +540,11 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
     : null
   const openAccess = () => {
     if (inert) return
-    if (data.action.type === "organization") menu.onAction({ type: "assign-organization" })
-    if (data.action.type === "business") menu.onAction({ type: "assign-business", businessId: data.action.id })
+    if (data.action.type === "company") menu.onAction({ type: "assign-company" })
+    if (data.action.type === "business") {
+      if (menu.data?.company.kind === "personal") menu.onAction({ type: "assign-company" })
+      else menu.onAction({ type: "assign-business", businessId: data.action.id })
+    }
     if (data.action.type === "register") menu.onAction({ type: "assign-cashier", registerId: data.action.id })
     if (data.action.type === "location") menu.onAction({ type: "assign-staff", storeId: data.action.id })
   }
@@ -534,7 +557,7 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
       <RegisterTag openedAt={data.openedAt ?? null} />
       <span className="flex h-5 w-full items-center justify-center text-sm leading-5 font-medium text-foreground">Register</span>
     </>
-  ) : data.compact && data.title === "Warehouse" ? (
+  ) : data.compact && data.title === "Inventory" ? (
     <span className="flex h-5 w-full items-center justify-center truncate text-center text-sm leading-5 font-medium text-foreground">{data.subtitle}</span>
   ) : (
     <>
@@ -585,12 +608,12 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
             )}
             style={{ opacity: 1 - reveal }}
           >
-            {data.compact && data.title === "Warehouse" ? (
+            {data.compact && data.title === "Inventory" ? (
               identity
             ) : (
               <span className="flex w-full flex-col items-center gap-1.5">
                 {identity}
-                {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action)} onOpen={openAccess} inert={inert} /></span> : null}
+                {people ? <span className="mt-0.5"><StaffAvatars names={people} label={accessLabel(data.action, menu.data?.company.kind === "personal")} onOpen={openAccess} inert={inert} /></span> : null}
               </span>
             )}
           </div>
@@ -618,7 +641,7 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
               className="nodrag nopan relative mx-2 mb-3 cursor-pointer overflow-hidden rounded-lg border border-border bg-card"
             >
               <div className="px-2 py-2">
-                <StaffRows rows={data.staffRows} label={accessLabel(data.action)} onOpen={openAccess} />
+                <StaffRows rows={data.staffRows} label={accessLabel(data.action, menu.data?.company.kind === "personal")} onOpen={openAccess} />
               </div>
               <span
                 className={cn(
@@ -626,7 +649,7 @@ export function SetupNode({ data }: NodeProps<SetupFlowNode>) {
                   staffHot ? "opacity-100" : "opacity-0",
                 )}
               >
-                {editHint(data.action)}
+                {editHint(data.action, menu.data?.company.kind === "personal")}
               </span>
             </div>
           </div>

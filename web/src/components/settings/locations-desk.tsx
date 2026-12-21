@@ -86,11 +86,11 @@ function warehouseLabel(
   row: { id: string; kind: string; stock_warehouse_id: string | null },
   rows: { id: string; name: string; kind: string; parent_store_id: string | null; is_active: boolean }[],
 ) {
-  if (asKind(row.kind) === "warehouse") return "External"
+  if (asKind(row.kind) === "warehouse") return "Warehouse"
   const attached = rows.find((item) => asKind(item.kind) === "warehouse" && item.parent_store_id === row.id)
-  if (attached) return "Warehouse"
+  if (attached) return "Inventory"
   if (!row.stock_warehouse_id) return "—"
-  return rows.find((item) => item.id === row.stock_warehouse_id)?.name ?? "Warehouse"
+  return rows.find((item) => item.id === row.stock_warehouse_id)?.name ?? "Inventory"
 }
 
 function locationCount(rows: LocationRow[]) {
@@ -99,7 +99,7 @@ function locationCount(rows: LocationRow[]) {
   const standalone = rows.length - stores
   const parts: string[] = []
   if (stores > 0) parts.push(`${stores} store${stores === 1 ? "" : "s"}`)
-  if (standalone > 0) parts.push(`${standalone} external warehouse${standalone === 1 ? "" : "s"}`)
+  if (standalone > 0) parts.push(`${standalone} warehouse${standalone === 1 ? "" : "s"}`)
   return parts.join(", ")
 }
 
@@ -305,7 +305,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       .from("locations")
       .insert({
         business_id: business?.id ?? "",
-        name: "Warehouse",
+        name: "Inventory",
         kind: "warehouse",
         address: { line },
         is_active: true,
@@ -313,7 +313,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       })
       .select("id")
       .single()
-    return { id: created.data?.id ?? null, error: created.error?.message ?? (created.data ? null : "Couldn't assign the warehouse.") }
+      return { id: created.data?.id ?? null, error: created.error?.message ?? (created.data ? null : "Couldn't assign the inventory.") }
   }
 
   async function ensureRegister(storeId: string, warehouseId: string, create: boolean) {
@@ -367,7 +367,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       },
       {
         accessorKey: "warehouse",
-        header: ({ column }) => <DataTableColumnHeader column={column} title="Warehouse" />,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Inventory" />,
       },
       {
         accessorKey: "register",
@@ -410,7 +410,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-xl font-medium tracking-tight">Locations</h1>
           <p className="text-sm text-muted-foreground">
-            Stores for {business?.name ?? "this business"}. A store gets its own warehouse, and a register when you set it up. An external warehouse is a separate location a store can connect to.
+            Stores for {business?.name ?? "this business"}. A store gets its own inventory, and a register when you set it up. A warehouse is a separate location a store can connect to.
           </p>
         </div>
         <Button type="button" disabled={!ready || !business} onClick={openCreate}>
@@ -441,28 +441,28 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
           <CardDescription>{locationCount(rows)}</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable columns={columns} data={rows} filterColumn="name" filterPlaceholder="Search locations…" empty="Add a store or an external warehouse to start." getRowId={(row) => row.id} loading={!listReady} />
+          <DataTable columns={columns} data={rows} filterColumn="name" filterPlaceholder="Search locations…" empty="Add a store or a warehouse to start." getRowId={(row) => row.id} loading={!listReady} />
         </CardContent>
       </Card>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {editing ? (sells ? "Edit store" : "Edit external warehouse") : step === "kind" ? "Add a location" : step === "channel" ? (sells ? "Store" : "External warehouse") : step === "warehouse" ? "Warehouse" : step === "register" ? "Register" : "Address"}
+              {editing ? (sells ? "Edit store" : "Edit warehouse") : step === "kind" ? "Add a location" : step === "channel" ? (sells ? "Store" : "Warehouse") : step === "warehouse" ? "Inventory" : step === "register" ? "Register" : "Address"}
             </DialogTitle>
             <DialogDescription>
               {editing
                 ? sells
-                  ? "The warehouse and register stay with this store. An external warehouse is a separate location this store can connect to."
-                  : "An external warehouse is its own location. Stores can connect to it."
+                  ? "The inventory and register stay with this store. A warehouse is a separate location this store can connect to."
+                  : "A warehouse is its own location. Stores can connect to it."
                 : step === "kind"
-                  ? "Add a store or an external warehouse."
+                  ? "Add a store or a warehouse."
                   : step === "channel"
                     ? "Choose physical, online, or both."
                     : step === "warehouse"
-                      ? "A warehouse is assigned to this store, at the same address."
+                      ? "Inventory is assigned to this store, at the same address."
                       : step === "register"
-                        ? "A store needs a register. It sells from the warehouse assigned to the store."
+                        ? "A store needs a register. It sells from the inventory assigned to the store."
                         : "The address is the place for this location."}
             </DialogDescription>
           </DialogHeader>
@@ -500,9 +500,9 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
               </Field>
               {sells ? (
                 <Field>
-                  <FieldLabel>Warehouse</FieldLabel>
+                  <FieldLabel>Inventory</FieldLabel>
                   <p className="text-sm text-muted-foreground">
-                    {attachedWarehouses.some((item) => item.parent_store_id === draft.id) ? "Warehouse" : "A warehouse will be assigned when you save."}
+                    {attachedWarehouses.some((item) => item.parent_store_id === draft.id) ? "Inventory" : "Inventory will be assigned when you save."}
                   </p>
                 </Field>
               ) : null}
@@ -520,7 +520,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
               ) : null}
               {sells && warehouses.length > 0 ? (
                 <Field>
-                  <FieldLabel htmlFor="location-warehouse">External warehouse</FieldLabel>
+                  <FieldLabel htmlFor="location-warehouse">Warehouse</FieldLabel>
                   <Select
                     value={draft.fulfillmentWarehouseId || "none"}
                     items={{ none: "None", ...warehouseItems }}
@@ -546,7 +546,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
           ) : step === "kind" ? (
             <div className="flex flex-col gap-2">
               <Button type="button" variant="outline" onClick={() => chooseKind("store")}>Store</Button>
-              <Button type="button" variant="outline" onClick={() => chooseKind("warehouse")}>External warehouse</Button>
+              <Button type="button" variant="outline" onClick={() => chooseKind("warehouse")}>Warehouse</Button>
             </div>
           ) : step === "channel" ? (
             <div className="flex flex-col gap-2">
@@ -566,7 +566,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
               </Field>
             </FieldGroup>
           ) : step === "warehouse" ? (
-            <p className="text-sm text-muted-foreground">Warehouse</p>
+            <p className="text-sm text-muted-foreground">Inventory</p>
           ) : (
             <p className="text-sm text-muted-foreground">Register</p>
           )}

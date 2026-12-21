@@ -60,7 +60,7 @@ export type RegisterAssignment = {
   registerId: string
 }
 
-export type OrganizationAssignment = {
+export type CompanyAssignment = {
   employeeId: string
 }
 
@@ -74,7 +74,7 @@ export function isCashier(employee: Employee) {
 }
 
 export type SetupData = {
-  organization: { id: string; name: string; kind: "personal" | "company"; ownerId: string }
+  company: { id: string; name: string; kind: "personal" | "company"; ownerId: string }
   ownerName: string
   isOwner: boolean
   industries: Industry[]
@@ -84,13 +84,13 @@ export type SetupData = {
   registers: SetupRegister[]
   employees: Employee[]
   assignments: Assignment[]
-  organizationAssignments: OrganizationAssignment[]
+  companyAssignments: CompanyAssignment[]
   businessAssignments: BusinessAssignment[]
   registerAssignments: RegisterAssignment[]
 }
 
 export type SetupAction =
-  | { type: "organization" }
+  | { type: "company" }
   | { type: "industry"; id: string }
   | { type: "business"; id: string }
   | { type: "add-industry" }
@@ -104,7 +104,7 @@ export type SetupAction =
   | { type: "register"; id: string }
   | { type: "add-register"; storeId: string }
   | { type: "assign-staff"; storeId: string }
-  | { type: "assign-organization" }
+  | { type: "assign-company" }
   | { type: "assign-business"; businessId: string }
   | { type: "assign-cashier"; registerId: string }
   | { type: "owner" }
@@ -175,5 +175,5 @@ export function actionKey(action: SetupAction) {
 }
 
 export function opensDialog(action: SetupAction) {
-  return action.type !== "organization" && action.type !== "owner"
+  return action.type !== "company" && action.type !== "owner"
 }

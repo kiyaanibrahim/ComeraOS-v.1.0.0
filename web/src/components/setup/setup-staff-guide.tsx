@@ -13,7 +13,7 @@ export type StaffGuideItem = {
   detail: string
   done: boolean
   ready: boolean
-  view: "organization" | "staff" | null
+  view: "operations" | "staff" | null
   action: SetupAction | null
 }
 
@@ -27,11 +27,11 @@ function staffAssigned(data: SetupData | null) {
   if (!data) return false
   return data.assignments.length > 0
     || data.registerAssignments.length > 0
-    || data.organizationAssignments.length > 0
+    || data.companyAssignments.length > 0
     || data.businessAssignments.length > 0
 }
 
-export function setupStaffGuide(data: SetupData | null, view: "organization" | "staff"): StaffGuideItem[] {
+export function setupStaffGuide(data: SetupData | null, view: "operations" | "staff"): StaffGuideItem[] {
   const store = firstStore(data)
   const hasStaff = (data?.employees.length ?? 0) > 0
   const assigned = staffAssigned(data)
@@ -40,7 +40,7 @@ export function setupStaffGuide(data: SetupData | null, view: "organization" | "
     {
       id: "toggle",
       label: "Staff toggle",
-      detail: view === "staff" ? "The canvas is showing Staff" : "Switch the canvas from Organization to Staff",
+      detail: view === "staff" ? "The canvas is showing Staff" : "Switch the canvas from Operations to Staff",
       done: view === "staff" || hasStaff,
       ready: true,
       view: "staff",
@@ -65,7 +65,7 @@ export function setupStaffGuide(data: SetupData | null, view: "organization" | "
           : "Assign people to the store or register",
       done: assigned,
       ready: hasStaff && Boolean(store),
-      view: "organization",
+      view: "operations",
       action: store ? { type: "assign-staff", storeId: store.id } : null,
     },
   ]

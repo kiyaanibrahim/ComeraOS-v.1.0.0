@@ -111,6 +111,7 @@ function ProductEditor({
   const [deleting, setDeleting] = useState(false)
   const [typeFilter, setTypeFilter] = useState<string>("all")
   const [ready, setReady] = useState(false)
+  const [createNonce, setCreateNonce] = useState(0)
   const [locationId, setLocationId] = useState("all")
   const [places, setPlaces] = useState<StockPlace[]>([])
   const [balances, setBalances] = useState<BalanceRow[]>([])
@@ -341,6 +342,7 @@ function ProductEditor({
   return (
     <div className="flex flex-col gap-4">
       <ProductCreateView
+        key={createNonce}
         open={creatingOpen}
         business={business}
         supabase={supabase}
@@ -365,7 +367,13 @@ function ProductEditor({
               )}
             </CardDescription>
           </div>
-          <Button type="button" onClick={() => setCreatingOpen(true)}>
+          <Button
+            type="button"
+            onClick={() => {
+              setCreateNonce((current) => current + 1)
+              setCreatingOpen(true)
+            }}
+          >
             Add product
           </Button>
         </CardHeader>

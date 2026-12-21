@@ -115,6 +115,47 @@ type ParkedTicket = {
 function localTicketKey() {
   return `local:${randomUUID()}`
 }
+
+function contentNeedsScroll(el: HTMLElement) {
+  const rect = el.getBoundingClientRect()
+  const visibleTop = rect.top + el.clientTop
+  const visibleBottom = visibleTop + el.clientHeight
+  for (const node of el.querySelectorAll("*")) {
+    if (!(node instanceof HTMLElement) || node.hidden || node.getAttribute("aria-hidden") === "true") continue
+    const style = getComputedStyle(node)
+    if (style.display === "none" || style.visibility === "hidden" || style.position === "fixed") continue
+    const box = node.getBoundingClientRect()
+    if (box.width <= 1 && box.height <= 1) continue
+    if (box.right <= rect.left || box.left >= rect.right) continue
+    const top = box.top + el.scrollTop
+    const bottom = box.bottom + el.scrollTop
+    if (bottom - visibleBottom > 1 || visibleTop - top > 1) return true
+  }
+  return false
+}
+
+function useNeedsScroll(ref: { current: HTMLElement | null }) {
+  const [needs, setNeeds] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => setNeeds(contentNeedsScroll(el))
+    update()
+    const resize = new ResizeObserver(update)
+    resize.observe(el)
+    for (const child of el.children) resize.observe(child)
+    const mutation = new MutationObserver(() => {
+      update()
+      for (const child of el.children) resize.observe(child)
+    })
+    mutation.observe(el, { childList: true, subtree: true, characterData: true })
+    return () => {
+      resize.disconnect()
+      mutation.disconnect()
+    }
+  }, [ref])
+  return needs
+}
 const PAY_METHODS: { id: PayMethod; label: string }[] = [
   { id: "bank_transfer", label: "Bank transfer" },
   { id: "cash", label: "Cash" },
@@ -182,11 +223,6 @@ function Desk({
   const [creditEnabled, setCreditEnabled] = useState(true)
   const [defaultCreditLimit, setDefaultCreditLimit] = useState(0)
   const [maxCreditLimit, setMaxCreditLimit] = useState(0)
-  const [splitPay, setSplitPay] = useState(false)
-  const [splitRows, setSplitRows] = useState<{ method: PayMethod; amount: string }[]>([
-    { method: "cash", amount: "" },
-    { method: "card", amount: "" },
-  ])
   const [owed, setOwed] = useState<Record<string, number>>({})
   const [pendingSales, setPendingSales] = useState(0)
   const [offline, setOffline] = useState(false)
@@ -199,6 +235,7 @@ function Desk({
   const [ticketOrder, setTicketOrder] = useState<string[]>([initialTicketKey])
   const quoteParams = useSearchParams()
   const quoteId = quoteParams.get("quote")
+  const requestedRegister = quoteParams.get("register")
   const loadedQuote = useRef<string | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const activeKeyRef = useRef(initialTicketKey)
@@ -209,6 +246,10 @@ function Desk({
   const switching = useRef(false)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ticketStrip = useRef<HTMLDivElement>(null)
+  const checkoutCard = useRef<HTMLDivElement>(null)
+  const checkoutBody = useRef<HTMLDivElement>(null)
+  const cardScrolls = useNeedsScroll(checkoutCard)
+  const bodyScrolls = useNeedsScroll(checkoutBody)
   activeKeyRef.current = activeKey
   ticketOrderRef.current = ticketOrder
   parkedRef.current = parked
@@ -326,7 +367,11 @@ function Desk({
     })
 
     const nextRegisterId =
-      registerId && tills.some((row) => row.id === registerId) ? registerId : tills[0]?.id || ""
+      registerId && tills.some((row) => row.id === registerId)
+        ? registerId
+        : requestedRegister && tills.some((row) => row.id === requestedRegister)
+          ? requestedRegister
+          : tills[0]?.id || ""
     setRegisterId(nextRegisterId)
 
     if (!nextRegisterId) {
@@ -356,7 +401,7 @@ function Desk({
           }
         : null,
     )
-  }, [business.id, registerId, supabase])
+  }, [business.id, registerId, requestedRegister, supabase])
 
   useEffect(() => {
     void load()
@@ -1129,15 +1174,10 @@ function Desk({
   }, [])
 
   function buildTenders(): OfflineTender[] {
-    if (!splitPay) {
-      if (method === "on_account") return [{ method: "on_account", amount: total }]
-      if (method === "cash") return [{ method: "cash", amount: total, tendered: cashReceived }]
-      if (method === "bank_transfer") return [{ method: "bank_transfer", amount: total, external_ref: transferRef.trim() || undefined }]
-      return [{ method: "card", amount: total }]
-    }
-    return splitRows
-      .map((row) => ({ method: row.method, amount: Number(row.amount) || 0, tendered: row.method === "cash" ? Number(row.amount) || 0 : undefined }))
-      .filter((row) => row.amount > 0)
+    if (method === "on_account") return [{ method: "on_account", amount: total }]
+    if (method === "cash") return [{ method: "cash", amount: total, tendered: cashReceived }]
+    if (method === "bank_transfer") return [{ method: "bank_transfer", amount: total, external_ref: transferRef.trim() || undefined }]
+    return [{ method: "card", amount: total }]
   }
 
   async function charge() {
@@ -1164,7 +1204,7 @@ function Desk({
         return
       }
     }
-    if (!splitPay && method === "cash" && cashReceived < total) {
+    if (method === "cash" && cashReceived < total) {
       toast.error("Cash received is less than the total.")
       return
     }
@@ -1260,8 +1300,8 @@ function Desk({
         p_business_id: business.id,
         p_register_id: selected.id,
         p_lines: lines,
-        p_method: splitPay ? "split" : method,
-        p_tendered: !splitPay && method === "cash" ? cashReceived : null,
+        p_method: method,
+        p_tendered: method === "cash" ? cashReceived : null,
         p_notes: notes.trim() || null,
         p_customer_id: customerId || null,
         p_discount: discount,
@@ -1295,7 +1335,7 @@ function Desk({
         discount: Number(sale.discount),
         tax: Number(sale.tax),
         total: Number(sale.total),
-        payment: paymentLabel(sale.method || (splitPay ? "split" : method)),
+        payment: paymentLabel(sale.method || method),
         tendered: sale.method === "cash" ? Number(sale.tendered) : null,
         change: sale.method === "cash" ? Number(sale.change) : null,
         tenders: tenders.map((row) => ({
@@ -1465,7 +1505,7 @@ function Desk({
         </div>
       </div>
 
-      <Card className="flex min-h-0 flex-col overflow-hidden">
+      <Card ref={checkoutCard} className={cn("flex min-h-0 flex-col overflow-x-hidden", cardScrolls ? "overflow-y-auto" : "overflow-y-hidden")}>
         <div className="flex shrink-0 items-stretch gap-2 px-5 pt-5">
           <div
             ref={ticketStrip}
@@ -1523,8 +1563,8 @@ function Desk({
           </button>
           </div>
         </div>
-        <CardContent className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden px-5 py-6">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-5">
+        <CardContent ref={checkoutBody} className={cn("flex min-h-0 flex-1 flex-col gap-6 overflow-x-hidden px-5 py-6", bodyScrolls ? "overflow-y-auto" : "overflow-y-hidden")}>
+          <div className="flex flex-col gap-4">
             <div className="sticky top-0 z-10 shrink-0 bg-card pb-2">
               <CardDescription>Current order</CardDescription>
               <CardTitle className="text-3xl tabular-nums">{money(total, business.currency)}</CardTitle>
@@ -1644,7 +1684,7 @@ function Desk({
               <p className="text-sm text-muted-foreground">No CRM customer matches that search.</p>
             ) : null}
             {customerMatches.length > 0 && !selectedCustomer ? (
-              <div className="overflow-hidden rounded-lg border" role="listbox">
+              <div className="max-h-40 overflow-y-auto rounded-lg border" role="listbox">
                 {customerMatches.map((customer, index) => (
                   <button
                     key={customer.id}
@@ -1788,67 +1828,13 @@ function Desk({
               <p className="text-sm text-muted-foreground">Change {money(changeDue, business.currency)}</p>
             </div>
           ) : null}
-          {method === "bank_transfer" && registerOpen && !splitPay ? (
+          {method === "bank_transfer" && registerOpen ? (
             <Input placeholder="Transfer reference" value={transferRef} onValueChange={setTransferRef} />
           ) : null}
           {method === "on_account" && selectedCustomer ? (
             <p className="text-sm text-muted-foreground">
               This sale uses {money(availableCredit(owed[selectedCustomer.id] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit), business.currency)} of available credit.
             </p>
-          ) : null}
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={splitPay} onChange={(event) => setSplitPay(event.target.checked)} />
-            Split payment
-          </label>
-          {splitPay ? (
-            <div className="flex flex-col gap-2">
-              {splitRows.map((row, index) => (
-                <div key={index} className="flex gap-2">
-                  <Select
-                    value={row.method}
-                    items={{
-                      cash: "Cash",
-                      card: "Card",
-                      bank_transfer: "Bank transfer",
-                      ...(creditEnabled ? { on_account: "Credit" } : {}),
-                    }}
-                    onValueChange={(value) => {
-                      if (!value) return
-                      setSplitRows((current) =>
-                        current.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, method: value as PayMethod } : item,
-                        ),
-                      )
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="min-w-32">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="start" alignItemWithTrigger={false}>
-                      <SelectItem value="cash">Cash</SelectItem>
-                      <SelectItem value="card">Card</SelectItem>
-                      <SelectItem value="bank_transfer">Bank transfer</SelectItem>
-                      {creditEnabled ? <SelectItem value="on_account">Credit</SelectItem> : null}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    placeholder="Amount"
-                    value={row.amount}
-                    onChange={(event) =>
-                      setSplitRows((current) =>
-                        current.map((item, itemIndex) => (itemIndex === index ? { ...item, amount: event.target.value } : item)),
-                      )
-                    }
-                  />
-                </div>
-              ))}
-              <p className="text-sm text-muted-foreground">
-                Remaining {money(Math.max(0, total - splitRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)), business.currency)}
-              </p>
-            </div>
           ) : null}
           {offline || pendingSales > 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -1883,7 +1869,7 @@ function Desk({
               <Button
                 type="button"
                 size="lg"
-                disabled={busy || cart.length === 0 || (!splitPay && method === "cash" && cashReceived < total)}
+                disabled={busy || cart.length === 0 || (method === "cash" && cashReceived < total)}
                 onClick={() => void charge()}
               >
                 {busy ? "Charging…" : `Charge ${money(total, business.currency)}`}

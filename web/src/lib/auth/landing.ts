@@ -17,7 +17,7 @@ export async function landingPath(supabase: SupabaseClient): Promise<string> {
   if (!userId) return "/app"
 
   const [owned, members] = await Promise.all([
-    supabase.from("organizations").select("id").eq("owner_id", userId).limit(1),
+    supabase.from("companies").select("id").eq("owner_id", userId).limit(1),
     supabase
       .from("business_members")
       .select("role_key, businesses(name, slug)")

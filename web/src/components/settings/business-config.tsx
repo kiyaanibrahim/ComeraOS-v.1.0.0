@@ -74,7 +74,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
   const [locale, setLocale] = useState("en-US")
   const [timezone, setTimezone] = useState("Asia/Karachi")
   const [legalName, setLegalName] = useState("")
-  const [organizationKind, setOrganizationKind] = useState("company")
+  const [companyKind, setCompanyKind] = useState("company")
   const [industryId, setIndustryId] = useState("")
   const [saving, setSaving] = useState(false)
   const [baseline, setBaseline] = useState("")
@@ -94,7 +94,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     const [businessRow, settingsRow] = await Promise.all([
       supabase
         .from("businesses")
-        .select("name, currency, locale, timezone, industry_id, organization_id, organizations(name, kind)")
+        .select("name, currency, locale, timezone, industry_id, company_id, companies(name, kind)")
         .eq("id", business.id)
         .maybeSingle(),
       supabase
@@ -107,8 +107,8 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       toast.error(businessRow.error?.message ?? settingsRow.error?.message ?? "Couldn't load settings.")
       return
     }
-    const organizationId = businessRow.data?.organization_id
-    const retail = organizationId ? await ensureRetailIndustry(supabase, organizationId) : { id: null, error: null }
+    const companyId = businessRow.data?.company_id
+    const retail = companyId ? await ensureRetailIndustry(supabase, companyId) : { id: null, error: null }
     if (retail.error) {
       toast.error(retail.error)
       return
@@ -120,15 +120,15 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
         return
       }
     }
-    const organization = businessRow.data?.organizations
-    const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
-    const nextKind = organization && !Array.isArray(organization) && organization.kind === "personal" ? "personal" : "company"
+    const company = businessRow.data?.companies
+    const companyName = company && !Array.isArray(company) ? company.name : ""
+    const nextKind = company && !Array.isArray(company) && company.kind === "personal" ? "personal" : "company"
     const next = {
       name: businessRow.data?.name ?? "",
       currency: businessRow.data?.currency || "USD",
       locale: businessRow.data?.locale || "en-US",
       timezone: businessRow.data?.timezone || "Asia/Karachi",
-      legalName: organizationName || settingsRow.data?.legal_name || "",
+      legalName: companyName || settingsRow.data?.legal_name || "",
       industryId: retail.id ?? businessRow.data?.industry_id ?? "",
     }
     setName(next.name)
@@ -136,7 +136,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     setLocale(next.locale)
     setTimezone(next.timezone)
     setLegalName(next.legalName)
-    setOrganizationKind(nextKind)
+    setCompanyKind(nextKind)
     setIndustryId(next.industryId)
     setBaseline(formSnapshot(next))
   }, [business, supabase])
@@ -204,10 +204,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
               <Input id="business-name" value={name} onValueChange={setName} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="legal-name">Organization</FieldLabel>
+              <FieldLabel htmlFor="legal-name">{companyKind === "personal" ? "Independent business" : "Company"}</FieldLabel>
               <Input id="legal-name" value={legalName} readOnly />
               <p className="text-sm text-muted-foreground">
-                {organizationKind === "personal" ? "The organization name. Rename it from the business portfolio." : "The incorporated name. Rename it from the business portfolio."}
+                {companyKind === "personal" ? "The independent business name. Rename it from the business portfolio." : "The incorporated name. Rename it from the business portfolio."}
               </p>
             </Field>
             <Field>

@@ -8,7 +8,7 @@ import { cn } from "cn"
 
 import { CountryPicker } from "@/components/country-picker"
 import { RegisterPromo, type FeaturedPlan } from "@/components/register-promo"
-import { OrganizationSetup } from "@/components/setup/organization-setup"
+import { CompanySetup } from "@/components/setup/company-setup"
 import { SetupChecklist, setupChecklist, setupReadyToSell } from "@/components/setup/setup-checklist"
 import type { SetupAction, SetupData } from "@/components/setup/model"
 import { Button } from "@/components/ui/button"
@@ -34,7 +34,7 @@ import { ensureRetailIndustry, industryOptions } from "@/lib/industries"
 import type { RegistryMatch } from "@/lib/business-registry"
 import { createClient } from "@/lib/supabase/client"
 
-type RegisterStep = "kind" | "organization" | "address" | "plan" | "payment" | "done"
+type RegisterStep = "kind" | "company" | "address" | "plan" | "payment" | "done"
 
 const fillEase = [0.22, 1, 0.36, 1] as const
 const planOptions = [
@@ -147,7 +147,7 @@ function mergeCompanies(current: RegistryMatch[], incoming: RegistryMatch[]) {
 }
 
 function stepLabels(kind: "" | "personal" | "company", requiresPayment: boolean) {
-  const nameStep = kind === "personal" ? "Name" : "Organization"
+  const nameStep = kind === "personal" ? "Name" : "Company"
   return requiresPayment
     ? ["Type", nameStep, "Address", "Plan", "Payment"]
     : ["Type", nameStep, "Address", "Plan"]
@@ -155,8 +155,8 @@ function stepLabels(kind: "" | "personal" | "company", requiresPayment: boolean)
 
 function stepIndex(step: RegisterStep, requiresPayment: boolean) {
   const order: RegisterStep[] = requiresPayment
-    ? ["kind", "organization", "address", "plan", "payment"]
-    : ["kind", "organization", "address", "plan"]
+    ? ["kind", "company", "address", "plan", "payment"]
+    : ["kind", "company", "address", "plan"]
   return order.indexOf(step)
 }
 
@@ -193,7 +193,7 @@ function FilledControl({
   )
 }
 
-export function OrganizationRegister({
+export function CompanyRegister({
   open,
   initialKind,
   onOpenChange,
@@ -202,13 +202,13 @@ export function OrganizationRegister({
   open: boolean
   initialKind?: "company" | "personal"
   onOpenChange: (open: boolean) => void
-  onCreated: (organizationId: string) => void
+  onCreated: (companyId: string) => void
 }) {
   const router = useRouter()
   const reduceMotion = useReducedMotion()
   const [step, setStep] = useState<RegisterStep>(firstStep())
   const [kind, setKind] = useState<"" | "personal" | "company">("")
-  const [organization, setOrganization] = useState("")
+  const [company, setCompany] = useState("")
   const [entityType, setEntityType] = useState<"" | "company">("")
   const [detectedType, setDetectedType] = useState("")
   const [registryStatus, setRegistryStatus] = useState("")
@@ -248,7 +248,7 @@ export function OrganizationRegister({
     if (!open) return
     setStep(firstStep())
     setKind(initialKind ?? "")
-    setOrganization("")
+    setCompany("")
     setEntityType("")
     setDetectedType("")
     setRegistryStatus("")
@@ -298,8 +298,8 @@ export function OrganizationRegister({
   }, [open])
 
   useEffect(() => {
-    if (step !== "organization" || kind !== "company") return
-    const query = organization.trim()
+    if (step !== "company" || kind !== "company") return
+    const query = company.trim()
     if (query.length < 3 || query === appliedName.current) return
     let cancelled = false
     const controller = new AbortController()
@@ -368,14 +368,14 @@ export function OrganizationRegister({
       controller.abort()
       clearTimeout(timer)
     }
-  }, [organization, step, kind])
+  }, [company, step, kind])
 
   function applyRegistry(match: RegistryMatch) {
     manualEntity.current = false
     appliedName.current = match.name
     registryMatchesRef.current = []
     setRegistryMatches([])
-    setOrganization(match.name)
+    setCompany(match.name)
     setDetectedType(match.type)
     setEntityType(match.entity_type ?? "")
     setRegistryStatus(match.status.slice(0, 40))
@@ -403,16 +403,16 @@ export function OrganizationRegister({
   }
 
   async function save() {
-    const organizationName = organization.trim()
-    if (!organizationName) {
-      setMessage("Organization name is required.")
-      setStep("organization")
+    const companyName = company.trim()
+    if (!companyName) {
+      setMessage(kind === "personal" ? "Name is required." : "Company name is required.")
+      setStep("company")
       return
     }
     const detailsError = registrationError()
     if (detailsError) {
       setMessage(detailsError)
-      setStep("organization")
+      setStep("company")
       return
     }
     if (kind !== "personal" && kind !== "company") {
@@ -438,9 +438,9 @@ export function OrganizationRegister({
       return
     }
     const created = await supabase
-      .from("organizations")
+      .from("companies")
       .insert({
-        name: organizationName,
+        name: companyName,
         owner_id: user.id,
         kind,
         plan_id: chosenPlan.data.id,
@@ -452,17 +452,17 @@ export function OrganizationRegister({
       .single()
     if (created.error || !created.data) {
       setPending(false)
-      setMessage(created.error?.message ?? "Couldn't add the organization.")
+      setMessage(created.error?.message ?? (kind === "personal" ? "Couldn't add the independent business." : "Couldn't add the company."))
       return
     }
-    const organizationId = created.data.id
-    const industry = await ensureRetailIndustry(supabase, organizationId)
+    const companyId = created.data.id
+    const industry = await ensureRetailIndustry(supabase, companyId)
     setPending(false)
     if (industry.error || !industry.id) {
       setMessage(industry.error ?? "Couldn't save the retail industry.")
       return
     }
-    onCreated(organizationId)
+    onCreated(companyId)
     onOpenChange(false)
   }
 
@@ -474,12 +474,12 @@ export function OrganizationRegister({
         return
       }
       setMessage(null)
-      setStep("organization")
+      setStep("company")
       return
     }
-    if (step === "organization") {
-      if (!organization.trim()) {
-        setMessage("Organization name is required.")
+    if (step === "company") {
+      if (!company.trim()) {
+        setMessage(kind === "personal" ? "Name is required." : "Company name is required.")
         return
       }
       const detailsError = registrationError()
@@ -510,8 +510,8 @@ export function OrganizationRegister({
 
   function onBack() {
     if (pending || step === "done") return
-    if (step === "organization") setStep("kind")
-    if (step === "address") setStep("organization")
+    if (step === "company") setStep("kind")
+    if (step === "address") setStep("company")
     if (step === "plan") setStep("address")
     if (step === "payment") setStep("plan")
     setMessage(null)
@@ -543,9 +543,9 @@ export function OrganizationRegister({
   const description =
     step === "kind"
       ? "Choose a business under a company, or a standalone business."
-      : step === "organization"
+      : step === "company"
         ? kind === "personal"
-          ? "Name this organization. Its first business uses the retail point of sale."
+          ? "Name this independent business. Its first business uses the retail point of sale."
           : "The registry names the company. Its first business uses the retail point of sale."
         : step === "address"
             ? "Add the place this business operates from."
@@ -568,8 +568,8 @@ export function OrganizationRegister({
             active={open}
             plan={featuredPlan}
             preview={step === "done" && createdId ? (
-              <OrganizationSetup
-                organizationId={createdId}
+              <CompanySetup
+                companyId={createdId}
                 embedded
                 onDataChange={setSetupData}
                 requestedAction={setupAction}
@@ -670,22 +670,22 @@ export function OrganizationRegister({
                     </Button>
                   </div>
                 ) : null}
-                {step === "organization" ? (
+                {step === "company" ? (
                   <>
                     <Field>
-                      <FieldLabel htmlFor="register-organization">{kind === "personal" ? "Name" : "Organization name"}</FieldLabel>
+                      <FieldLabel htmlFor="register-company">{kind === "personal" ? "Name" : "Company name"}</FieldLabel>
                       <FilledControl tick={fillTick} reduceMotion={reduceMotion}>
                         <div className="relative">
                           <Input
-                            id="register-organization"
-                            value={organization}
+                            id="register-company"
+                            value={company}
                             autoComplete="organization"
                             aria-busy={kind === "company" && lookup.state === "loading"}
                             className={kind === "company" && lookup.state === "loading" ? "pr-9" : undefined}
                             onValueChange={(value) => {
                               manualEntity.current = false
                               appliedName.current = ""
-                              setOrganization(value)
+                              setCompany(value)
                               setEntityType("")
                               setDetectedType("")
                               setRegistryStatus("")
@@ -712,17 +712,17 @@ export function OrganizationRegister({
                       </FilledControl>
                     </Field>
                     {kind === "personal" ? <p className="text-sm text-muted-foreground">Your name or the trading name.</p> : null}
-                    {kind === "company" && lookup.state === "loading" && visibleCompanies(registryMatches, organization).length === 0 ? (
+                    {kind === "company" && lookup.state === "loading" && visibleCompanies(registryMatches, company).length === 0 ? (
                       <p className="text-sm text-muted-foreground" role="status">Checking the Maldives Business Registry…</p>
                     ) : null}
                     {kind === "company" && lookup.state === "error" ? (
                       <p role="alert" className="text-sm text-muted-foreground">Registry lookup unavailable. You can continue with the name you typed.</p>
                     ) : null}
-                    {kind === "company" && lookup.state === "none" && visibleCompanies(registryMatches, organization).length === 0 ? (
+                    {kind === "company" && lookup.state === "none" && visibleCompanies(registryMatches, company).length === 0 ? (
                       <p className="text-sm text-muted-foreground">No company match in the Maldives Business Registry. You can continue with the name you typed.</p>
                     ) : null}
                     <AnimatePresence initial={false}>
-                    {kind === "company" && visibleCompanies(registryMatches, organization).length > 0 ? (
+                    {kind === "company" && visibleCompanies(registryMatches, company).length > 0 ? (
                       <motion.div
                         key="registry-matches"
                         initial={reduceMotion ? false : { opacity: 0, height: 0 }}
@@ -733,7 +733,7 @@ export function OrganizationRegister({
                       >
                         <p className="text-sm text-muted-foreground">
                           {(() => {
-                            const total = matchingCompanies(registryMatches, organization).length
+                            const total = matchingCompanies(registryMatches, company).length
                             const shown = Math.min(total, 3)
                             if (total > shown) return `${shown} of ${total} matches in the Maldives Business Registry`
                             return `${shown === 1 ? "1 match" : `${shown} matches`} in the Maldives Business Registry`
@@ -741,7 +741,7 @@ export function OrganizationRegister({
                         </p>
                         <div className="flex flex-col gap-2 overflow-hidden">
                           <AnimatePresence initial={false} mode="popLayout">
-                            {visibleCompanies(registryMatches, organization).map((match) => (
+                            {visibleCompanies(registryMatches, company).map((match) => (
                               <motion.div
                                 key={`${match.name}-${match.registration_number ?? match.type}`}
                                 layout={!reduceMotion}
@@ -1008,7 +1008,7 @@ export function OrganizationRegister({
                     </Button>
                   ) : <span />}
                   <Button type="button" disabled={pending} onClick={onContinue}>
-                    {pending ? "Saving…" : lastStep ? "Create organization" : "Next"}
+                    {pending ? "Saving…" : lastStep ? (kind === "personal" ? "Create independent business" : "Create company") : "Next"}
                   </Button>
                 </>
               )}

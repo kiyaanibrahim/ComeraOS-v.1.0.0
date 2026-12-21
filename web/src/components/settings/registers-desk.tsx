@@ -202,12 +202,12 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
       <Card>
         <CardHeader>
           <CardTitle>Add register</CardTitle>
-          <CardDescription>The till sells stock from the store’s warehouse.</CardDescription>
+          <CardDescription>The till sells stock from the store’s inventory.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {!ready ? <FormSkeleton sections={1} /> : null}
           {ready && stores.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Add a store and a warehouse in Locations before adding a register.</p>
+            <p className="text-sm text-muted-foreground">Add a store and inventory in Locations before adding a register.</p>
           ) : null}
           {ready && stores.length > 0 ? (
             <>
@@ -220,7 +220,7 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
                   {stores.map((location) => (
                     <SelectItem key={location.id} value={location.id}>
                       {location.name}
-                      {stockWarehouseId(locations, location.id) ? "" : " · no warehouse"}
+                      {stockWarehouseId(locations, location.id) ? "" : " · no inventory"}
                       {registers.some((row) => row.location_id === location.id) ? " · has a register" : ""}
                     </SelectItem>
                   ))}

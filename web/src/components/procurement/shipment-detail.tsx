@@ -178,6 +178,10 @@ function figureStatus(source: string) {
   return source === "actual" ? "Actual" : "Projected"
 }
 
+function figureBadge(status: string, missing: boolean) {
+  return <StatusBadge status={status} variant={missing ? "destructive" : undefined} />
+}
+
 function roundMoney(value: number) {
   return Math.round(value * 100) / 100
 }
@@ -404,12 +408,16 @@ function Detail({
     const next: string[] = []
     const missing: string[] = []
     if (packageStatus(packageCount) !== "Actual") missing.push("package count")
+    const freightActual =
+      freightSource === "actual" ||
+      draftCharges.some((charge) => charge.group === "freight" && charge.source === "actual")
     const shippingActual = draftCharges.some(
       (charge) => charge.group === "shipping_company" && charge.source === "actual",
     )
     const clearanceActual = draftCharges.some(
       (charge) => charge.group === "clearance" && charge.source === "actual",
     )
+    if (!freightActual) missing.push("freight actuals")
     if (!shippingActual) missing.push("shipping company charges")
     if (!clearanceActual) missing.push("clearance actuals")
     if (missing.length) next.push(`Missing: ${missing.join(", ")}`)
@@ -422,7 +430,7 @@ function Detail({
       next.push("A line is missing unit weight.")
     }
     return next
-  }, [draftCharges, lines, packageCount, shipment])
+  }, [draftCharges, freightSource, lines, packageCount, shipment])
 
   async function run(action: () => Promise<void>, success = "Shipment updated.") {
     setPending(true)
@@ -519,6 +527,9 @@ function Detail({
   const freightFromCharge = draftCharges.some((charge) => charge.group === "freight" && charge.source === "actual")
   const freightFigure = freightFromCharge ? entered("freight") : calculatedFreight
   const previewLanding = freightFigure + entered("shipping_company") + entered("clearance")
+  const flagMissing = open && !draft && !locked
+  const groupMissing = (group: string) => flagMissing && groupBadge(group) !== "Actual"
+  const packageMissing = flagMissing && packageStatus(packageCount) !== "Actual"
 
   return (
     <div className="flex flex-col gap-4">
@@ -808,14 +819,18 @@ function Detail({
             <CardTitle>Actual Financial Truth Inputs</CardTitle>
             <CardDescription>
               Every figure starts as a projection from the last 5 shipments. Type a number and that figure, plus its
-              summary line, turns Actual.
+              summary line, turns Actual. Projected cards stay red until the required actuals are entered.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             {chargeGroups
               .filter(([group]) => group !== "other" || draftCharges.some((charge) => charge.group === group))
               .map(([group]) => (
-                <FormSection key={group} title={group === "shipping_company" ? "Shipping Company Charges" : group === "clearance" ? "Clearance" : groupLabel(group)}>
+                <FormSection
+                  key={group}
+                  title={group === "shipping_company" ? "Shipping Company Charges" : group === "clearance" ? "Clearance" : groupLabel(group)}
+                  invalid={groupMissing(group) || (group === "freight" && packageMissing)}
+                >
                   <div className="flex flex-col gap-2.5 py-3">
                     <FieldGrid>
                       {group === "freight" ? (
@@ -827,8 +842,9 @@ function Detail({
                           />
                           <FieldCard
                             label="USD per kg"
-                            badge={<StatusBadge status={figureStatus(freightSource)} />}
+                            badge={figureBadge(figureStatus(freightSource), groupMissing("freight") && freightSource !== "actual")}
                             quiet={freightSource !== "actual"}
+                            invalid={groupMissing("freight") && freightSource !== "actual"}
                             hint={projectionHint(assumedFreight, "USD", projectionCount, figureStatus(freightSource))}
                           >
                             <Input
@@ -837,6 +853,7 @@ function Detail({
                               step="0.01"
                               value={freightRate}
                               disabled={locked || receivedAny}
+                              aria-invalid={groupMissing("freight") && freightSource !== "actual"}
                               onValueChange={(value) => {
                                 setFreightRate(value)
                                 setFreightSource("actual")
@@ -855,8 +872,9 @@ function Detail({
                           </FieldCard>
                           <FieldCard
                             label="Package Count"
-                            badge={<StatusBadge status={packageStatus(packageCount)} />}
+                            badge={figureBadge(packageStatus(packageCount), packageMissing)}
                             quiet={packageStatus(packageCount) !== "Actual"}
+                            invalid={packageMissing}
                             hint={packageStatus(packageCount) === "Actual" ? "Confirmed by forwarder" : `Pending. Suggested ${suggested}. Required before inventory is applied.`}
                           >
                             <div className="flex gap-2">
@@ -866,6 +884,7 @@ function Detail({
                                 step="1"
                                 value={packageCount}
                                 disabled={locked || receivedAny}
+                                aria-invalid={packageMissing}
                                 onValueChange={setPackageCount}
                               />
                               <Button
@@ -884,12 +903,14 @@ function Detail({
                         .filter((charge) => charge.group === group)
                         .map((charge) => {
                           const status = figureStatus(charge.source)
+                          const missing = groupMissing(charge.group) && status !== "Actual"
                           return (
                           <FieldCard
                             key={charge.key}
                             label={chargeLabel(charge.description)}
-                            badge={<StatusBadge status={status} />}
+                            badge={figureBadge(status, missing)}
                             quiet={status !== "Actual"}
+                            invalid={missing}
                             hint={projectionHint(charge.assumed, business.currency, projectionCount, status)}
                           >
                             <Input
@@ -898,6 +919,7 @@ function Detail({
                               step="0.01"
                               value={charge.amount}
                               disabled={locked || receivedAny}
+                              aria-invalid={missing}
                               onValueChange={(value) =>
                                 setDraftCharges((current) =>
                                   current.map((item) =>
@@ -914,19 +936,22 @@ function Detail({
                       <>
                         <ValueCard
                           label="Freight Total"
-                          badge={<StatusBadge status={groupBadge("freight")} />}
+                          badge={figureBadge(groupBadge("freight"), groupMissing("freight"))}
+                          invalid={groupMissing("freight")}
                           value={money(freightFigure, business.currency)}
                         />
                         <ValueCard
                           label="Actual Freight / Financial Truth"
-                          badge={<StatusBadge status={groupBadge("freight")} />}
+                          badge={figureBadge(groupBadge("freight"), groupMissing("freight"))}
+                          invalid={groupMissing("freight")}
                           value={money(freightFigure, business.currency)}
                         />
                       </>
                     ) : (
                       <ValueCard
                         label={group === "clearance" ? "Clearance Total (Financial Truth Input Basis)" : `${group === "shipping_company" ? "Shipping Company" : groupLabel(group)} Total`}
-                        badge={<StatusBadge status={groupBadge(group)} />}
+                        badge={figureBadge(groupBadge(group), groupMissing(group))}
+                        invalid={groupMissing(group)}
                         value={money(entered(group), business.currency)}
                       />
                     )}
@@ -969,9 +994,9 @@ function Detail({
         </CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           <ValueCard label="Purchase Cost (Products)" badge={<StatusBadge status="Projected" />} quiet value={money(Number(shipment.merchandise_total), business.currency)} />
-          <ValueCard label="Freight Total" badge={<StatusBadge status={groupBadge("freight")} />} quiet={groupBadge("freight") !== "Actual"} value={money(freightFigure, business.currency)} />
-          <ValueCard label="Shipping Company Total" badge={<StatusBadge status={groupBadge("shipping_company")} />} quiet={groupBadge("shipping_company") !== "Actual"} value={money(entered("shipping_company"), business.currency)} />
-          <ValueCard label="Clearance Total" badge={<StatusBadge status={groupBadge("clearance")} />} quiet={groupBadge("clearance") !== "Actual"} value={money(entered("clearance"), business.currency)} />
+          <ValueCard label="Freight Total" badge={figureBadge(groupBadge("freight"), groupMissing("freight"))} quiet={groupBadge("freight") !== "Actual"} invalid={groupMissing("freight")} value={money(freightFigure, business.currency)} />
+          <ValueCard label="Shipping Company Total" badge={figureBadge(groupBadge("shipping_company"), groupMissing("shipping_company"))} quiet={groupBadge("shipping_company") !== "Actual"} invalid={groupMissing("shipping_company")} value={money(entered("shipping_company"), business.currency)} />
+          <ValueCard label="Clearance Total" badge={figureBadge(groupBadge("clearance"), groupMissing("clearance"))} quiet={groupBadge("clearance") !== "Actual"} invalid={groupMissing("clearance")} value={money(entered("clearance"), business.currency)} />
           <Summary emphasis label="Landing Cost Total" value={money(previewLanding, business.currency)} />
           <Summary emphasis label="Total Shipment Cost" value={money(Number(shipment.merchandise_total) + previewLanding, business.currency)} />
           <div className="mt-2 flex items-center justify-between gap-3 border-t pt-3">

@@ -5,7 +5,7 @@ import Link from "next/link"
 import { Background, Controls, Position, ReactFlow, useReactFlow, type NodeChangeset } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 
-import { layoutTree, organizationTree, setupAccessHeight, setupCardHeight, setupCardWidth, setupCompactHeight, setupGrid, setupNodeHeight, setupStep, stockLinks } from "@/components/setup/graph"
+import { layoutForest, companyRoots, setupAccessHeight, setupCardHeight, setupCardWidth, setupCompactHeight, setupGrid, setupNodeHeight, setupStep, stockLinks } from "@/components/setup/graph"
 import {
   type FlowItem,
   type SetupAction,
@@ -32,7 +32,7 @@ async function openRegisterSessions(supabase: ReturnType<typeof createClient>, b
   return new Map((result.data ?? []).map((row) => [row.register_id, row.opened_at]))
 }
 
-type View = "organization" | "staff"
+type View = "operations" | "staff"
 type Point = { x: number; y: number }
 type Pose = { x: number; y: number; h: number }
 
@@ -44,7 +44,7 @@ function staffRowIndex(data: SetupData) {
     if (item.staffRows?.length) map.set(item.id, item.staffRows)
     for (const child of item.children) walk(child)
   }
-  walk(organizationTree(data, true))
+  for (const root of companyRoots(data, true)) walk(root)
   return map
 }
 
@@ -191,8 +191,8 @@ function FitTop({
   return null
 }
 
-export function OrganizationSetup({
-  organizationId,
+export function CompanySetup({
+  companyId,
   embedded = false,
   onDataChange,
   requestedAction = null,
@@ -203,8 +203,9 @@ export function OrganizationSetup({
   layoutKey = "default",
   reserveClose = false,
   resetOnLeft = false,
+  reloadKey = 0,
 }: {
-  organizationId: string
+  companyId: string
   embedded?: boolean
   onDataChange?: (data: SetupData | null) => void
   requestedAction?: SetupAction | null
@@ -215,11 +216,12 @@ export function OrganizationSetup({
   layoutKey?: string
   reserveClose?: boolean
   resetOnLeft?: boolean
+  reloadKey?: number
 }) {
   const supabase = useMemo(() => createClient(), [])
   const [data, setData] = useState<SetupData | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState<View>("organization")
+  const [view, setView] = useState<View>("operations")
   const [blend, setBlend] = useState<{ from: Map<string, Pose>; started: number } | null>(null)
   const [frameTime, setFrameTime] = useState(0)
   const viewRef = useRef(view)
@@ -239,20 +241,20 @@ export function OrganizationSetup({
 
   const load = useCallback(async () => {
     const [orgResult, authResult] = await Promise.all([
-      supabase.from("organizations").select("id, name, kind, owner_id").eq("id", organizationId).maybeSingle(),
+      supabase.from("companies").select("id, name, kind, owner_id").eq("id", companyId).maybeSingle(),
       supabase.auth.getUser(),
     ])
     if (orgResult.error || !orgResult.data) {
-      setError(orgResult.error?.message ?? "This organization is not available.")
+      setError(orgResult.error?.message ?? "This setup is not available.")
       setData(null)
       return
     }
-    const organization = orgResult.data
+    const company = orgResult.data
     const userId = authResult.data.user?.id ?? ""
     const [profileResult, businessResult, employeeResult] = await Promise.all([
-      supabase.from("profiles").select("display_name").eq("id", organization.owner_id).maybeSingle(),
-      supabase.from("businesses").select("id, name, slug, industry_id, map_position").eq("organization_id", organization.id).order("map_position"),
-      supabase.from("organization_employees").select("id, display_name, email, phone, job_title, reports_to_id").eq("organization_id", organization.id).order("display_name"),
+      supabase.from("profiles").select("display_name").eq("id", company.owner_id).maybeSingle(),
+      supabase.from("businesses").select("id, name, slug, industry_id, map_position").eq("company_id", company.id).order("map_position"),
+      supabase.from("company_employees").select("id, display_name, email, phone, job_title, reports_to_id").eq("company_id", company.id).order("display_name"),
     ])
     const failed = profileResult.error ?? businessResult.error ?? employeeResult.error
     if (failed) {
@@ -260,14 +262,14 @@ export function OrganizationSetup({
       return
     }
     const loadedBusinesses = businessResult.data ?? []
-    const retail = userId === organization.owner_id
-      ? await assignRetailIndustry(supabase, organization.id)
-      : await ensureRetailIndustry(supabase, organization.id)
+    const retail = userId === company.owner_id
+      ? await assignRetailIndustry(supabase, company.id)
+      : await ensureRetailIndustry(supabase, company.id)
     if (retail.error || !retail.id) {
       setError(retail.error ?? "Couldn't save the retail industry.")
       return
     }
-    const industryResult = await supabase.from("organization_industries").select("id, name").eq("organization_id", organization.id).order("name")
+    const industryResult = await supabase.from("company_industries").select("id, name").eq("company_id", company.id).order("name")
     if (industryResult.error) {
       setError(industryResult.error.message)
       return
@@ -276,7 +278,7 @@ export function OrganizationSetup({
     const businessIds = businesses.map((business) => business.id)
     const employees = employeeResult.data ?? []
     const employeeIds = employees.map((employee) => employee.id)
-    const [placeResult, locationResult, registerResult, assignmentResult, organizationAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult] = await Promise.all([
+    const [placeResult, locationResult, registerResult, assignmentResult, companyAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult] = await Promise.all([
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("places").select("id, business_id, name, address").in("business_id", businessIds).order("name"),
@@ -289,7 +291,7 @@ export function OrganizationSetup({
       employeeIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("employee_store_assignments").select("employee_id, location_id").in("employee_id", employeeIds),
-      supabase.from("employee_organization_assignments").select("employee_id").eq("organization_id", organization.id),
+      supabase.from("employee_company_assignments").select("employee_id").eq("company_id", company.id),
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("employee_business_assignments").select("employee_id, business_id").in("business_id", businessIds),
@@ -300,7 +302,7 @@ export function OrganizationSetup({
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
     ])
-    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? organizationAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error
+    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? companyAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error
     if (childError) {
       setError(childError.message)
       return
@@ -322,9 +324,9 @@ export function OrganizationSetup({
     for (const location of locations) location.warehouseId = resolvedWarehouseId(locations, location.id)
     const openSessions = new Map((sessionResult.data ?? []).map((row) => [row.register_id, row.opened_at]))
     setData({
-      organization: { id: organization.id, name: organization.name, kind: organization.kind === "personal" ? "personal" : "company", ownerId: organization.owner_id },
+      company: { id: company.id, name: company.name, kind: company.kind === "personal" ? "personal" : "company", ownerId: company.owner_id },
       ownerName: profileResult.data?.display_name || "Owner",
-      isOwner: userId === organization.owner_id,
+      isOwner: userId === company.owner_id,
       industries: (industryResult.data ?? []).map((row) => ({ id: row.id, name: row.name })),
       businesses: businesses.map((row) => ({
         id: row.id,
@@ -359,7 +361,7 @@ export function OrganizationSetup({
         employeeId: row.employee_id,
         locationId: row.location_id,
       })),
-      organizationAssignments: (organizationAssignmentResult.data ?? []).map((row) => ({
+      companyAssignments: (companyAssignmentResult.data ?? []).map((row) => ({
         employeeId: row.employee_id,
       })),
       businessAssignments: (businessAssignmentResult.data ?? []).map((row) => ({
@@ -371,11 +373,11 @@ export function OrganizationSetup({
         registerId: row.register_id,
       })),
     })
-  }, [organizationId, supabase])
+  }, [companyId, supabase])
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, reloadKey])
 
   useEffect(() => {
     onDataChange?.(data)
@@ -399,7 +401,7 @@ export function OrganizationSetup({
   useEffect(() => {
     if (!requestedAction || !data) return
     const staffAction = requestedAction.type === "add-employee" || requestedAction.type === "employee" || requestedAction.type === "owner"
-    const nextView = staffAction ? "staff" : "organization"
+    const nextView = staffAction ? "staff" : "operations"
     if (view !== nextView) setView(nextView)
     if (opensDialog(requestedAction)) setDialog(requestedAction)
     handledAction.current?.()
@@ -426,7 +428,7 @@ export function OrganizationSetup({
       })
     }
     const channel = supabase
-      .channel(`setup-register-sessions-${organizationId}`)
+      .channel(`setup-register-sessions-${companyId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "register_sessions" }, () => {
         void refresh()
       })
@@ -440,12 +442,11 @@ export function OrganizationSetup({
       window.removeEventListener("focus", onFocus)
       void supabase.removeChannel(channel)
     }
-  }, [businessKey, organizationId, supabase])
+  }, [businessKey, companyId, supabase])
 
   const layout = useMemo(() => {
     if (!data) return null
-    const tree = organizationTree(data, view === "staff")
-    const laid = layoutTree(tree)
+    const laid = layoutForest(companyRoots(data, view === "staff"))
     const positions = new Map(laid.nodes.map((node) => [node.id, node.position]))
     const links = stockLinks(data, positions)
     const children = new Map<string, string[]>()
@@ -464,7 +465,7 @@ export function OrganizationSetup({
   }
 
   const motion = blend ? easeOut(Math.min(1, Math.max(0, (frameTime - blend.started) / viewMotion))) : 1
-  const heldStaff = blend && view === "organization" && data ? staffRowIndex(data) : null
+  const heldStaff = blend && view === "operations" && data ? staffRowIndex(data) : null
   const reveal = blend ? (view === "staff" ? motion : 1 - motion) : view === "staff" ? 1 : 0
 
   const swapTarget = useCallback((id: string, position: Point) => {
@@ -776,7 +777,7 @@ export function OrganizationSetup({
     if (skipClick.current) return
     setSelectedId(node.nodeId)
     if (node.disabled) return
-    if (node.action.type === "organization") {
+    if (node.action.type === "company") {
       const entry = menuFor(node, data).find((item) => !item.disabled)
       if (entry) setDialog(entry.action)
       return
@@ -800,7 +801,7 @@ export function OrganizationSetup({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-xl font-medium tracking-tight">
-            {data?.organization.name ?? "Organization setup"}
+            {data?.company.name ?? "Operations map"}
           </h1>
           <p className="text-sm text-muted-foreground">
             Build the business from connected steps. Staff is optional, and Business settings keeps the same records.
@@ -876,11 +877,11 @@ export function OrganizationSetup({
             </ReactFlow>
             <Tabs
               value={view}
-              onValueChange={(value) => setView(value === "staff" ? "staff" : "organization")}
+              onValueChange={(value) => setView(value === "staff" ? "staff" : "operations")}
               className="absolute top-3 left-1/2 z-10 -translate-x-1/2"
             >
               <TabsList>
-                <TabsTrigger value="organization">Organization</TabsTrigger>
+                <TabsTrigger value="operations">Operations</TabsTrigger>
                 <TabsTrigger value="staff">Staff</TabsTrigger>
               </TabsList>
             </Tabs>

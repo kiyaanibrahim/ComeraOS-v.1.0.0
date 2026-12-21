@@ -6,8 +6,8 @@ export type Business = {
   openOrders: number
   staff: number
   billingStatus: string
-  organizationId?: string
-  organization?: string
+  companyId?: string
+  company?: string
 }
 
 export function presentBusiness(row: { slug: string; name: string }): Business {

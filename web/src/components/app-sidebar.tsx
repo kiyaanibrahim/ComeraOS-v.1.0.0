@@ -74,7 +74,7 @@ function SidebarNav() {
     const supabase = createClient()
     void supabase
       .from("businesses")
-      .select("name, slug, organization_id, organizations(name)")
+      .select("name, slug, company_id, companies(name)")
       .order("name")
       .then(({ data, error }) => {
         if (error || !data) {
@@ -83,11 +83,11 @@ function SidebarNav() {
         }
         setListed(
           data.map((row) => {
-            const organization = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations
+            const company = Array.isArray(row.companies) ? row.companies[0] : row.companies
             return {
               ...presentBusiness(row),
-              organizationId: row.organization_id,
-              organization: organization?.name ?? "",
+              companyId: row.company_id,
+              company: company?.name ?? "",
             }
           }),
         )

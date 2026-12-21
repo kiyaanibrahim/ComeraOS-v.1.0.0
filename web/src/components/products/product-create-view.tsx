@@ -515,7 +515,11 @@ export function ProductCreateView({
                       <Input id="opening" type="number" min="0" step="1" value={openingQty} onChange={(event) => setOpeningQty(event.target.value)} />
                     </Field>
                     <Field id="opening-location" label="Opening location">
-                      <Select value={openingLocation} onValueChange={(value) => setOpeningLocation(value ?? "")}>
+                      <Select
+                        value={openingLocation}
+                        items={Object.fromEntries(locations.map((location) => [location.id, location.name]))}
+                        onValueChange={(value) => setOpeningLocation(value ?? "")}
+                      >
                         <SelectTrigger id="opening-location">
                           <SelectValue placeholder="Location" />
                         </SelectTrigger>

@@ -411,8 +411,9 @@ function RegisterFloor({
         <div className="grid gap-3 px-4 pb-4 sm:grid-cols-3">
           {visible.map((place) => {
             const state = registerState(place)
-            const selected = snapshot.selectedLocation === place.id
-            const href = selected ? snapshot.base : `${snapshot.base}?location=${place.id}`
+            const href = place.registerId
+              ? `${snapshot.base}/pos?register=${place.registerId}`
+              : `${snapshot.base}/pos`
             const detail = state === "overdue"
               ? `Open for ${place.openHours}h`
               : state === "open" && place.since
@@ -422,7 +423,7 @@ function RegisterFloor({
               <Link
                 key={place.id}
                 href={href}
-                className={cn("flex min-w-0 flex-col rounded-xl border p-4 hover:bg-muted/40", selected && "bg-muted/40")}
+                className="flex min-w-0 flex-col rounded-xl border p-4 hover:bg-muted/40"
               >
                 <p className="truncate font-medium">{place.name}</p>
                 <div className="mt-2 flex items-center gap-2">

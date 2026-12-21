@@ -117,8 +117,8 @@ function storeNode(data: SetupData, location: SetupData["locations"][number]): F
     children.push(
       compact({
         id: `location-${warehouse.id}`,
-        title: "Warehouse",
-        subtitle: "Warehouse",
+        title: "Inventory",
+        subtitle: "Inventory",
         tone: "flow",
         action: { type: "location", id: warehouse.id },
       }),
@@ -151,7 +151,7 @@ function storeNode(data: SetupData, location: SetupData["locations"][number]): F
 }
 
 function standaloneNode(_data: SetupData, location: SetupData["locations"][number]): FlowItem {
-  const role = "Standalone location"
+  const role = "Warehouse"
   return item({
     id: `location-${location.id}`,
     title: location.name,
@@ -204,19 +204,25 @@ function staffPerson(data: SetupData, employeeId: string, fallback: string): Flo
 
 function assignedRows(data: SetupData, node: FlowItem): FlowStaffRow[] {
   const action = node.action
-  if (action.type === "organization") {
-    const people = data.organizationAssignments.flatMap((row) => {
+  if (action.type === "company") {
+    const people = data.companyAssignments.flatMap((row) => {
       const person = staffPerson(data, row.employeeId, "Full access")
       return person ? [person] : []
     })
     return [{ name: data.ownerName || "Owner", position: "Owner" }, ...people]
   }
   if (action.type === "business") {
-    return data.businessAssignments.flatMap((row) => {
+    const managers = data.businessAssignments.flatMap((row) => {
       if (row.businessId !== action.id) return []
       const person = staffPerson(data, row.employeeId, "Manager")
       return person ? [person] : []
     })
+    if (data.company.kind !== "personal") return managers
+    const fullAccess = data.companyAssignments.flatMap((row) => {
+      const person = staffPerson(data, row.employeeId, "Full access")
+      return person ? [person] : []
+    })
+    return [{ name: data.ownerName || "Owner", position: "Owner" }, ...fullAccess, ...managers]
   }
   if (action.type === "register") {
     return data.registerAssignments.flatMap((row) => {
@@ -243,18 +249,30 @@ function expandAssignedStaff(data: SetupData, node: FlowItem) {
   for (const child of node.children) expandAssignedStaff(data, child)
 }
 
-export function organizationTree(data: SetupData, expandStaff = false): FlowItem {
+export function companyTree(data: SetupData, expandStaff = false): FlowItem {
   const industries = [...data.industries].sort((a, b) => Number(isRetailIndustry(b.name)) - Number(isRetailIndustry(a.name)) || a.name.localeCompare(b.name))
   const root = item({
-    id: "organization",
-    title: data.organization.name,
-    subtitle: data.organization.kind === "personal" ? "Independent business" : "Organization",
+    id: "company",
+    title: data.company.name,
+    subtitle: "Company",
     tone: "neutral",
-    action: { type: "organization" },
+    action: { type: "company" },
     children: industries.map((industry) => industryNode(data, industry)),
   })
   if (expandStaff) expandAssignedStaff(data, root)
   return root
+}
+
+export function companyRoots(data: SetupData, expandStaff = false): FlowItem[] {
+  const industries = [...data.industries].sort((a, b) => Number(isRetailIndustry(b.name)) - Number(isRetailIndustry(a.name)) || a.name.localeCompare(b.name))
+  if (data.company.kind === "personal") {
+    const roots = industries.map((industry) => industryNode(data, industry))
+    if (expandStaff) {
+      for (const root of roots) expandAssignedStaff(data, root)
+    }
+    return roots
+  }
+  return [companyTree(data, expandStaff)]
 }
 
 function workplace(data: SetupData, employeeId: string) {
@@ -344,8 +362,8 @@ export function setupNodeHeight(action: SetupAction, compact?: boolean, subtitle
   const extra = detail ? 22 : 0
   let base = setupCardHeight
   if (compact) base = subtitle === "Register" ? registerBody + setupCardInset * 2 + 2 : setupCompactHeight // +2 keeps the border from eating the inset
-  else if (action.type === "organization" || action.type === "business") base = setupAccessHeight
-  else if (action.type === "location" && subtitle !== "Warehouse" && subtitle !== "Standalone location") base = setupAccessHeight
+  else if (action.type === "company" || action.type === "business") base = setupAccessHeight
+  else if (action.type === "location" && subtitle !== "Inventory" && subtitle !== "Warehouse") base = setupAccessHeight
   if (staffCount === 0) return base + extra
   const expanded = compact ? 74 + staffListHeight(staffCount) : 66 + staffListHeight(staffCount)
   return Math.max(base, expanded) + extra
@@ -423,6 +441,25 @@ export function layoutTree(root: FlowItem) {
   }
 
   walk(root, 0, null)
+  return { nodes, edges }
+}
+
+export function layoutForest(roots: FlowItem[]) {
+  const nodes: LaidOut[] = []
+  const edges: { id: string; source: string; target: string; sourceHandle: string; targetHandle: string }[] = []
+  let offsetX = 0
+  for (const root of roots) {
+    const laid = layoutTree(root)
+    if (laid.nodes.length === 0) continue
+    const minX = Math.min(...laid.nodes.map((node) => node.position.x))
+    const maxX = Math.max(...laid.nodes.map((node) => node.position.x))
+    const shift = offsetX - minX
+    for (const node of laid.nodes) {
+      nodes.push({ ...node, position: { ...node.position, x: node.position.x + shift } })
+    }
+    edges.push(...laid.edges)
+    offsetX += maxX - minX + columnWidth
+  }
   return { nodes, edges }
 }
 

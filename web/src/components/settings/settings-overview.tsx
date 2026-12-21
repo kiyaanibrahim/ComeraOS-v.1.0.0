@@ -28,11 +28,11 @@ const descriptions: Record<string, string> = {
 }
 
 type SetupSummary = {
-  organizationId: string
-  organization: string
-  organizationKind: string
+  companyId: string
+  company: string
+  companyKind: string
   ownerId: string
-  organizationOwnerId: string
+  companyOwnerId: string
   industry: string
   places: string[]
   stores: string[]
@@ -53,7 +53,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
     let cancelled = false
     void (async () => {
       const [businessRow, locations, registers, members, subscription] = await Promise.all([
-        supabase.from("businesses").select("owner_id, organization_id, industry_id, organizations(name, owner_id, kind)").eq("id", business.id).maybeSingle(),
+        supabase.from("businesses").select("owner_id, company_id, industry_id, companies(name, owner_id, kind)").eq("id", business.id).maybeSingle(),
         supabase.from("locations").select("id, name, kind, sales_channel, parent_store_id").eq("business_id", business.id).order("name"),
         supabase.from("registers").select("name, location_id").eq("business_id", business.id).order("name"),
         supabase.from("business_members").select("id", { count: "exact", head: true }).eq("business_id", business.id),
@@ -66,28 +66,28 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
         setSetup(null)
         return
       }
-      const organizationId = businessRow.data?.organization_id ?? ""
+      const companyId = businessRow.data?.company_id ?? ""
       const industryRow = businessRow.data?.industry_id
-        ? await supabase.from("organization_industries").select("name").eq("id", businessRow.data.industry_id).maybeSingle()
+        ? await supabase.from("company_industries").select("name").eq("id", businessRow.data.industry_id).maybeSingle()
         : { data: null, error: null }
       if (cancelled) return
       if (industryRow.error) {
         setSummary(industryRow.error.message)
         return
       }
-      const organization = businessRow.data?.organizations
-      const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
-      const organizationOwnerId = organization && !Array.isArray(organization) ? organization.owner_id : ""
-      const organizationKind = organization && !Array.isArray(organization) ? organization.kind : "company"
+      const company = businessRow.data?.companies
+      const companyName = company && !Array.isArray(company) ? company.name : ""
+      const companyOwnerId = company && !Array.isArray(company) ? company.owner_id : ""
+      const companyKind = company && !Array.isArray(company) ? company.kind : "company"
       const plan = subscription.data?.[0]?.plans
       const planName = plan && typeof plan === "object" && "name" in plan && typeof plan.name === "string" ? plan.name : "No plan"
       const locationRows = locations.data ?? []
       const next = {
-        organizationId,
-        organization: organizationName,
-        organizationKind,
+        companyId,
+        company: companyName,
+        companyKind,
         ownerId: businessRow.data?.owner_id ?? "",
-        organizationOwnerId,
+        companyOwnerId,
         industry: industryRow.data?.name ?? "",
         places: locationRows
           .filter((row) => (row.kind === "store" || row.kind === "site") && row.sales_channel !== "online")
@@ -103,7 +103,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       }
       setSetup(next)
       const parts = [
-        next.organization,
+        next.company,
         next.industry,
         `${next.stores.length + next.warehouses.length} location${next.stores.length + next.warehouses.length === 1 ? "" : "s"}`,
         `${next.registers.length} register${next.registers.length === 1 ? "" : "s"}`,
@@ -118,7 +118,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
   }, [business, supabase])
 
   const links = business ? settingsItems(business.slug).filter((item) => item.label !== "Overview") : []
-  const canDelete = Boolean(user && setup && (user.id === setup.ownerId || user.id === setup.organizationOwnerId))
+  const canDelete = Boolean(user && setup && (user.id === setup.ownerId || user.id === setup.companyOwnerId))
 
   function askDelete() {
     if (!business) return
@@ -160,16 +160,16 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       {setup ? (
         <Card>
           <CardHeader>
-            <CardTitle>{setup.organization || "Organization"}</CardTitle>
+            <CardTitle>{setup.company || "Company"}</CardTitle>
             <CardDescription>
               {setup.industry ? `${setup.industry}. ` : ""}
-              {setup.organizationKind === "personal" ? "Independent business. " : ""}
-              This is the organization setup for {business?.name ?? "this business"}.
-              {setup.organizationId ? (
+              {setup.companyKind === "personal" ? "Independent business. " : ""}
+              This is the operations map for {business?.name ?? "this business"}.
+              {setup.companyId ? (
                 <>
                   {" "}
-                  <Link href={`/app?setup=${setup.organizationId}`} className="text-foreground underline-offset-4 hover:underline">
-                    Organization settings
+                  <Link href={`/app?setup=${setup.companyId}`} className="text-foreground underline-offset-4 hover:underline">
+                    Operations map
                   </Link>
                 </>
               ) : null}

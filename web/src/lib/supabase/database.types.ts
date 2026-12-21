@@ -693,6 +693,7 @@ export type Database = {
       }
       businesses: {
         Row: {
+          company_id: string
           created_at: string
           currency: string
           id: string
@@ -700,7 +701,6 @@ export type Database = {
           locale: string
           map_position: number
           name: string
-          organization_id: string
           owner_id: string
           portfolio_id: string | null
           slug: string
@@ -710,6 +710,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          company_id: string
           created_at?: string
           currency?: string
           id?: string
@@ -717,7 +718,6 @@ export type Database = {
           locale?: string
           map_position?: number
           name: string
-          organization_id: string
           owner_id: string
           portfolio_id?: string | null
           slug: string
@@ -726,6 +726,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          company_id?: string
           created_at?: string
           currency?: string
           id?: string
@@ -733,7 +734,6 @@ export type Database = {
           locale?: string
           map_position?: number
           name?: string
-          organization_id?: string
           owner_id?: string
           portfolio_id?: string | null
           slug?: string
@@ -743,18 +743,18 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "businesses_industry_id_organization_id_fkey"
-            columns: ["industry_id", "organization_id"]
+            foreignKeyName: "businesses_company_id_fkey"
+            columns: ["company_id"]
             isOneToOne: false
-            referencedRelation: "organization_industries"
-            referencedColumns: ["id", "organization_id"]
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "businesses_organization_id_fkey"
-            columns: ["organization_id"]
+            foreignKeyName: "businesses_industry_id_company_id_fkey"
+            columns: ["industry_id", "company_id"]
             isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
+            referencedRelation: "company_industries"
+            referencedColumns: ["id", "company_id"]
           },
           {
             foreignKeyName: "businesses_portfolio_id_fkey"
@@ -881,6 +881,155 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "categories"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      companies: {
+        Row: {
+          created_at: string
+          entity_type: string | null
+          id: string
+          kind: string
+          name: string
+          owner_id: string
+          plan_id: string
+          registration_number: string | null
+          registry_status: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          entity_type?: string | null
+          id?: string
+          kind?: string
+          name: string
+          owner_id: string
+          plan_id: string
+          registration_number?: string | null
+          registry_status?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          entity_type?: string | null
+          id?: string
+          kind?: string
+          name?: string
+          owner_id?: string
+          plan_id?: string
+          registration_number?: string | null
+          registry_status?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "companies_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_employees: {
+        Row: {
+          company_id: string
+          created_at: string
+          department_id: string | null
+          display_name: string
+          email: string | null
+          id: string
+          job_title: string | null
+          phone: string | null
+          reports_to_id: string | null
+          updated_at: string
+          user_id: string | null
+          username: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          department_id?: string | null
+          display_name: string
+          email?: string | null
+          id?: string
+          job_title?: string | null
+          phone?: string | null
+          reports_to_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+          username?: string | null
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          department_id?: string | null
+          display_name?: string
+          email?: string | null
+          id?: string
+          job_title?: string | null
+          phone?: string | null
+          reports_to_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+          username?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_employees_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_employees_department_id_fkey"
+            columns: ["department_id"]
+            isOneToOne: false
+            referencedRelation: "departments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_employees_reports_to_id_company_id_fkey"
+            columns: ["reports_to_id", "company_id"]
+            isOneToOne: false
+            referencedRelation: "company_employees"
+            referencedColumns: ["id", "company_id"]
+          },
+        ]
+      }
+      company_industries: {
+        Row: {
+          company_id: string
+          created_at: string
+          id: string
+          name: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          id?: string
+          name: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          id?: string
+          name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_industries_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -1142,36 +1291,36 @@ export type Database = {
       }
       departments: {
         Row: {
+          company_id: string
           created_at: string
           id: string
           name: string
-          organization_id: string
           sort_order: number
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          company_id: string
           created_at?: string
           id?: string
           name: string
-          organization_id: string
           sort_order?: number
           updated_at?: string
         }
         Update: {
+          company_id?: string
           created_at?: string
           id?: string
           name?: string
-          organization_id?: string
           sort_order?: number
           updated_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: "departments_organization_id_fkey"
-            columns: ["organization_id"]
+            foreignKeyName: "departments_company_id_fkey"
+            columns: ["company_id"]
             isOneToOne: false
-            referencedRelation: "organizations"
+            referencedRelation: "companies"
             referencedColumns: ["id"]
           },
         ]
@@ -1251,41 +1400,41 @@ export type Database = {
             foreignKeyName: "employee_business_assignments_employee_id_fkey"
             columns: ["employee_id"]
             isOneToOne: false
-            referencedRelation: "organization_employees"
+            referencedRelation: "company_employees"
             referencedColumns: ["id"]
           },
         ]
       }
-      employee_organization_assignments: {
+      employee_company_assignments: {
         Row: {
+          company_id: string
           created_at: string
           employee_id: string
-          organization_id: string
         }
         ComputedFields: never
         Insert: {
+          company_id: string
           created_at?: string
           employee_id: string
-          organization_id: string
         }
         Update: {
+          company_id?: string
           created_at?: string
           employee_id?: string
-          organization_id?: string
         }
         Relationships: [
           {
-            foreignKeyName: "employee_organization_assignments_employee_id_fkey"
-            columns: ["employee_id"]
+            foreignKeyName: "employee_company_assignments_company_id_fkey"
+            columns: ["company_id"]
             isOneToOne: false
-            referencedRelation: "organization_employees"
+            referencedRelation: "companies"
             referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "employee_organization_assignments_organization_id_fkey"
-            columns: ["organization_id"]
+            foreignKeyName: "employee_company_assignments_employee_id_fkey"
+            columns: ["employee_id"]
             isOneToOne: false
-            referencedRelation: "organizations"
+            referencedRelation: "company_employees"
             referencedColumns: ["id"]
           },
         ]
@@ -1312,7 +1461,7 @@ export type Database = {
             foreignKeyName: "employee_register_assignments_employee_id_fkey"
             columns: ["employee_id"]
             isOneToOne: false
-            referencedRelation: "organization_employees"
+            referencedRelation: "company_employees"
             referencedColumns: ["id"]
           },
           {
@@ -1346,7 +1495,7 @@ export type Database = {
             foreignKeyName: "employee_store_assignments_employee_id_fkey"
             columns: ["employee_id"]
             isOneToOne: false
-            referencedRelation: "organization_employees"
+            referencedRelation: "company_employees"
             referencedColumns: ["id"]
           },
           {
@@ -2508,155 +2657,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "register_sessions"
             referencedColumns: ["id", "business_id"]
-          },
-        ]
-      }
-      organization_employees: {
-        Row: {
-          created_at: string
-          department_id: string | null
-          display_name: string
-          email: string | null
-          id: string
-          job_title: string | null
-          organization_id: string
-          phone: string | null
-          reports_to_id: string | null
-          updated_at: string
-          user_id: string | null
-          username: string | null
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          department_id?: string | null
-          display_name: string
-          email?: string | null
-          id?: string
-          job_title?: string | null
-          organization_id: string
-          phone?: string | null
-          reports_to_id?: string | null
-          updated_at?: string
-          user_id?: string | null
-          username?: string | null
-        }
-        Update: {
-          created_at?: string
-          department_id?: string | null
-          display_name?: string
-          email?: string | null
-          id?: string
-          job_title?: string | null
-          organization_id?: string
-          phone?: string | null
-          reports_to_id?: string | null
-          updated_at?: string
-          user_id?: string | null
-          username?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "organization_employees_department_id_fkey"
-            columns: ["department_id"]
-            isOneToOne: false
-            referencedRelation: "departments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "organization_employees_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "organization_employees_reports_to_id_organization_id_fkey"
-            columns: ["reports_to_id", "organization_id"]
-            isOneToOne: false
-            referencedRelation: "organization_employees"
-            referencedColumns: ["id", "organization_id"]
-          },
-        ]
-      }
-      organization_industries: {
-        Row: {
-          created_at: string
-          id: string
-          name: string
-          organization_id: string
-          updated_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          id?: string
-          name: string
-          organization_id: string
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          id?: string
-          name?: string
-          organization_id?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "organization_industries_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      organizations: {
-        Row: {
-          created_at: string
-          entity_type: string | null
-          id: string
-          kind: string
-          name: string
-          owner_id: string
-          plan_id: string
-          registration_number: string | null
-          registry_status: string | null
-          updated_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          created_at?: string
-          entity_type?: string | null
-          id?: string
-          kind?: string
-          name: string
-          owner_id: string
-          plan_id: string
-          registration_number?: string | null
-          registry_status?: string | null
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          entity_type?: string | null
-          id?: string
-          kind?: string
-          name?: string
-          owner_id?: string
-          plan_id?: string
-          registration_number?: string | null
-          registry_status?: string | null
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "organizations_plan_id_fkey"
-            columns: ["plan_id"]
-            isOneToOne: false
-            referencedRelation: "plans"
-            referencedColumns: ["id"]
           },
         ]
       }
@@ -5050,10 +5050,7 @@ export type Database = {
         }[]
       }
       delete_business: { Args: { p_business_id: string }; Returns: undefined }
-      delete_organization: {
-        Args: { p_organization_id: string }
-        Returns: undefined
-      }
+      delete_company: { Args: { p_company_id: string }; Returns: undefined }
       delete_shipment_draft: {
         Args: { p_shipment_id: string }
         Returns: undefined
@@ -5084,7 +5081,7 @@ export type Database = {
         Returns: Json
       }
       manageable_staff: {
-        Args: { p_organization_id: string }
+        Args: { p_company_id: string }
         Returns: {
           display_name: string
           id: string
@@ -5240,8 +5237,8 @@ export type Database = {
         Args: { p_note?: string; p_shipment_id: string; p_status: string }
         Returns: undefined
       }
-      sync_organization_directory: {
-        Args: { p_organization_id: string }
+      sync_company_directory: {
+        Args: { p_company_id: string }
         Returns: undefined
       }
       take_pos_hold: {

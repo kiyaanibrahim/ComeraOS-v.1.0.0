@@ -329,7 +329,7 @@ function HeaderNotifications() {
           <div className="my-2 overflow-hidden rounded-lg bg-muted/40 px-4 pt-5 pb-4 text-center">
             <p className="text-sm font-medium">{unread ? "That's everything new" : "You're all caught up"}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {earlier.length ? "Earlier notifications are below." : "Sales, staff changes, and organization updates show up here."}
+              {earlier.length ? "Earlier notifications are below." : "Sales, staff changes, and company updates show up here."}
             </p>
           </div>
           {earlier.length > 0 ? (
@@ -388,6 +388,34 @@ function HeaderBreadcrumb() {
   const match = module ? null : matchNav(pathname, navForShell(shell))
 
   const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  const homePath = Boolean(shell.businessId && path === `/app/${shell.businessId}`)
+  const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string; company: string | null } | null>(null)
+  const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
+
+  React.useEffect(() => {
+    if (!homePath || !shell.businessId) return
+    let stopped = false
+    const slug = shell.businessId
+    const supabase = createClient()
+    void supabase
+      .from("businesses")
+      .select("name, companies(name, kind)")
+      .eq("slug", slug)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (stopped || !data) return
+        const company = Array.isArray(data.companies) ? data.companies[0] : data.companies
+        setHomeCrumb({
+          slug,
+          business: data.name,
+          company: company?.kind === "company" ? company.name : null,
+        })
+      })
+    return () => {
+      stopped = true
+    }
+  }, [homePath, shell.businessId])
+
   if (path === "/app/setup" || path.startsWith("/app/setup/")) {
     return (
       <Breadcrumb>
@@ -397,7 +425,7 @@ function HeaderBreadcrumb() {
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
-            <BreadcrumbPage>Organization setup</BreadcrumbPage>
+            <BreadcrumbPage>Operations map</BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
@@ -408,6 +436,38 @@ function HeaderBreadcrumb() {
   const page = moduleItem?.label ?? match?.label
   const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
   const showPair = Boolean(section && page && section !== page)
+
+  if (homePath && shell.businessId) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink render={<Link href="/app" />}>Business portfolio</BreadcrumbLink>
+          </BreadcrumbItem>
+          {crumb?.company ? (
+            <>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <span className="max-w-40 truncate">{crumb.company}</span>
+              </BreadcrumbItem>
+            </>
+          ) : null}
+          {crumb ? (
+            <>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <BreadcrumbLink render={<Link href={`/app/${shell.businessId}`} />}>{crumb.business}</BreadcrumbLink>
+              </BreadcrumbItem>
+            </>
+          ) : null}
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>
+            <BreadcrumbPage>Overview</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    )
+  }
 
   return (
     <Breadcrumb>
