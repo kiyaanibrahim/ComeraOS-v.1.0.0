@@ -1,29 +1,22 @@
 import { Suspense } from "react"
 
-import { InventoryTabs } from "@/components/products/catalog-tabs"
 import { ModulePage } from "@/components/shell/ModulePage"
 import { PageSkeleton } from "@/components/ui/skeleton"
 
-export default function Page({
-  params,
-}: {
-  params: Promise<{ businessId: string }>
-}) {
+export default function Page() {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <Screen params={params} />
+      <Screen />
     </Suspense>
   )
 }
 
-async function Screen({ params }: { params: Promise<{ businessId: string }> }) {
-  const { businessId } = await params
+async function Screen() {
   return (
     <ModulePage
       section="Inventory"
       title="Batches"
       description="Lot and batch tracking for inventory."
-      nav={<InventoryTabs businessKey={businessId} />}
     />
   )
 }

@@ -14,7 +14,6 @@ import { EditProductSheet } from "@/components/inventory/edit-product-sheet"
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
-import { CatalogTabs } from "@/components/products/catalog-tabs"
 import { ProductCreateView } from "@/components/products/product-create-view"
 import {
   Card,
@@ -77,7 +76,6 @@ export function ProductDesk({ businessKey }: { businessKey: string }) {
       businessKey={businessKey}
       title="Products"
       description="Standard, variable, and bundle products share this catalog."
-      nav={<CatalogTabs businessKey={businessKey} />}
     >
       {({ business, supabase }) => (
         <ProductEditor

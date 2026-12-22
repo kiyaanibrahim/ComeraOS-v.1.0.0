@@ -29,6 +29,7 @@ import {
   MonitorIcon,
   PackageIcon,
   TruckIcon,
+  LayoutGridIcon,
   PieChartIcon,
   PuzzleIcon,
   ScrollTextIcon,
@@ -48,7 +49,7 @@ const sectionIcons: Record<string, LucideIcon> = {
   Financials: LandmarkIcon,
   Analytics: PieChartIcon,
   Reports: ScrollTextIcon,
-  Extensions: PuzzleIcon,
+  Apps: LayoutGridIcon,
   Admin: ShieldIcon,
 }
 
@@ -142,20 +143,24 @@ function SidebarNav() {
   }
 
   const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title) : null
-  const catalogueOpen = routeModule?.id === "extensions"
+  const catalogueOpen = routeModule?.id === "apps"
   const displayed =
     pane === "root" ||
     (pane === null &&
       (catalogueOpen ||
         routeModule?.title === "Customers" ||
-        routeModule?.title === "Products" ||
-        routeModule?.title === "Inventory"))
+        routeModule?.title === "Analytics" ||
+        routeModule?.title === "Reports"))
       ? null
       : (picked ?? (pane === null ? routeModule : null))
 
   function openModule(title: string) {
     setMotionDirection("forward")
     setPane({ title })
+    if (title === "Products" || title === "Inventory") {
+      const href = moduleByTitle(shell.businessId, title)?.items[0]?.href
+      if (href) router.push(href)
+    }
   }
 
   function showRoot() {
@@ -163,20 +168,21 @@ function SidebarNav() {
       router.push(accountReturnHref())
       return
     }
-    const href = displayed?.backHref ?? (shell.businessId ? `/app/${shell.businessId}` : "/app")
-    router.push(href)
+    setMotionDirection("back")
+    setPane("root")
   }
 
   const mainSections = sections.filter((section) => section.title !== "Business settings")
   const settingsSection = sections.find((section) => section.title === "Business settings")
   const navMain = mainSections.map((section) => {
     const Icon = sectionIcons[section.title] ?? Settings2Icon
-    const dedicated = section.title === "Point of Sale"
+    const dedicated =
+      section.title === "Point of Sale" || section.title === "Products" || section.title === "Inventory"
     const direct =
       section.title === "Home" ||
       section.title === "Customers" ||
-      section.title === "Products" ||
-      section.title === "Inventory"
+      section.title === "Analytics" ||
+      section.title === "Reports"
     const dropdown = !direct && !dedicated
     return {
       title: section.title,
@@ -196,8 +202,22 @@ function SidebarNav() {
         : undefined,
     }
   })
-  const extensionItems = (shell.businessId ? extensionModules(shell.businessId) : [])
-    .filter((module) => connected.has(module.id))
+  const connectedModules = (shell.businessId ? extensionModules(shell.businessId) : []).filter((module) =>
+    connected.has(module.id),
+  )
+  const mainApps = connectedModules
+    .filter((module) => module.id === "analytics" || module.id === "reporting")
+    .map((module) => {
+      const Icon = sectionIcons[module.title] ?? PuzzleIcon
+      return {
+        title: module.title,
+        url: module.items[0]?.href ?? "#",
+        icon: <Icon />,
+        isActive: routeModule?.title === module.title,
+      }
+    })
+  const extensionItems = connectedModules
+    .filter((module) => module.id !== "analytics" && module.id !== "reporting")
     .map((module) => {
       const Icon = sectionIcons[module.title] ?? PuzzleIcon
       const drills = module.drill !== false
@@ -235,40 +255,43 @@ function SidebarNav() {
             <NavModule module={displayed} onBack={showRoot} />
           ) : (
             <>
-              {navMain.length > 0 ? <NavMain label={label} items={navMain} /> : null}
-              {shell.layer === "home" && shell.businessId ? (
-                <NavMain
-                  label="Extensions"
-                  items={[
-                    {
-                      title: "Extensions",
-                      url: `/app/${shell.businessId}/extensions`,
-                      icon: <PuzzleIcon />,
-                      isActive: routeModule?.id === "extensions",
-                    },
-                    ...extensionItems,
-                  ]}
-                />
+              {navMain.length > 0 || mainApps.length > 0 ? (
+                <NavMain label={label} items={[...navMain, ...mainApps]} />
               ) : null}
               {shell.layer === "home" && shell.businessId ? <NavShortcuts businessKey={shell.businessId} /> : null}
             </>
           )}
         </motion.div>
       </SidebarContent>
-      {settingsSection && displayed?.id !== "settings" ? (
+      {displayed?.id !== "settings" && ((shell.layer === "home" && shell.businessId) || settingsSection) ? (
         <SidebarFooter>
-          <NavMain
-            items={[
-              {
-                title: settingsSection.title,
-                url: settingsSection.items[0]?.href ?? "#",
-                icon: <Settings2Icon />,
-                drill: true,
-                isActive: routeModule?.id === "settings",
-                onSelect: () => openModule(settingsSection.title),
-              },
-            ]}
-          />
+          {shell.layer === "home" && shell.businessId ? (
+            <NavMain
+              items={[
+                {
+                  title: "Apps",
+                  url: `/app/${shell.businessId}/apps`,
+                  icon: <LayoutGridIcon />,
+                  isActive: routeModule?.id === "apps",
+                },
+                ...extensionItems,
+              ]}
+            />
+          ) : null}
+          {settingsSection && displayed?.id !== "settings" ? (
+            <NavMain
+              items={[
+                {
+                  title: settingsSection.title,
+                  url: settingsSection.items[0]?.href ?? "#",
+                  icon: <Settings2Icon />,
+                  drill: true,
+                  isActive: routeModule?.id === "settings",
+                  onSelect: () => openModule(settingsSection.title),
+                },
+              ]}
+            />
+          ) : null}
         </SidebarFooter>
       ) : null}
     </>

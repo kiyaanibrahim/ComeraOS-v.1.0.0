@@ -387,6 +387,29 @@ function HeaderBreadcrumb() {
   const match = module ? null : matchNav(pathname, navForShell(shell))
 
   const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  const homePath = Boolean(shell.businessId && path === `/app/${shell.businessId}`)
+  const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string } | null>(null)
+  const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
+
+  React.useEffect(() => {
+    if (!homePath || !shell.businessId) return
+    let stopped = false
+    const slug = shell.businessId
+    const supabase = createClient()
+    void supabase
+      .from("businesses")
+      .select("name")
+      .eq("slug", slug)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (stopped || !data) return
+        setHomeCrumb({ slug, business: data.name })
+      })
+    return () => {
+      stopped = true
+    }
+  }, [homePath, shell.businessId])
+
   if (path === "/app/setup" || path.startsWith("/app/setup/")) {
     return (
       <Breadcrumb>
@@ -407,6 +430,28 @@ function HeaderBreadcrumb() {
   const page = moduleItem?.label ?? match?.label
   const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
   const showPair = Boolean(section && page && section !== page)
+
+  if (homePath && shell.businessId) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList className="flex-nowrap">
+          {crumb ? (
+            <>
+              <BreadcrumbItem>
+                <BreadcrumbLink render={<Link href={`/app/${shell.businessId}`} />} className="max-w-40 truncate">
+                  {crumb.business}
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+            </>
+          ) : null}
+          <BreadcrumbItem>
+            <BreadcrumbPage>Overview</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    )
+  }
 
   return (
     <Breadcrumb>
@@ -620,7 +665,7 @@ export function AppHeader() {
           </>
         )}
         <Suspense fallback={<div className="hidden h-4 w-28 rounded bg-muted sm:block" />}>
-          <div className="hidden min-w-0 sm:block">
+          <div className="hidden min-w-0 max-w-[calc(50%-5rem)] overflow-hidden sm:block">
             <HeaderBreadcrumb />
           </div>
         </Suspense>

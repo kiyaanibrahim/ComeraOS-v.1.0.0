@@ -8,7 +8,6 @@ import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { AdjustStockDialog } from "@/components/inventory/adjust-stock-dialog"
-import { InventoryTabs } from "@/components/products/catalog-tabs"
 import { EditProductSheet } from "@/components/inventory/edit-product-sheet"
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { FinanceSelect } from "@/components/financials/finance-shell"
@@ -77,7 +76,6 @@ export function InventoryDesk({ businessKey }: { businessKey: string }) {
       businessKey={businessKey}
       title="Inventory"
       description="Stock posted when a shipment is delivered. A store sells the in-stock products from its warehouse."
-      nav={<InventoryTabs businessKey={businessKey} />}
     >
       {({ business, supabase }) => <Stock business={business} supabase={supabase} />}
     </FlowFrame>
