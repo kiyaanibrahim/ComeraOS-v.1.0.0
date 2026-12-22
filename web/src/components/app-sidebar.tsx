@@ -10,6 +10,7 @@ import { NavShortcuts } from "@/components/nav-shortcuts"
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarHeader,
   SidebarRail,
 } from "@/components/ui/sidebar"
@@ -28,7 +29,6 @@ import {
   MonitorIcon,
   PackageIcon,
   TruckIcon,
-  LayoutGridIcon,
   PieChartIcon,
   PuzzleIcon,
   ScrollTextIcon,
@@ -48,7 +48,7 @@ const sectionIcons: Record<string, LucideIcon> = {
   Financials: LandmarkIcon,
   Analytics: PieChartIcon,
   Reports: ScrollTextIcon,
-  Apps: LayoutGridIcon,
+  Extensions: PuzzleIcon,
   Admin: ShieldIcon,
 }
 
@@ -142,15 +142,14 @@ function SidebarNav() {
   }
 
   const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title) : null
-  const directFloor =
-    routeModule?.id === "apps" ||
-    routeModule?.id === "customers" ||
-    routeModule?.id === "products" ||
-    routeModule?.id === "inventory" ||
-    routeModule?.id === "analytics" ||
-    routeModule?.id === "reporting"
+  const catalogueOpen = routeModule?.id === "extensions"
   const displayed =
-    pane === "root" || (pane === null && directFloor)
+    pane === "root" ||
+    (pane === null &&
+      (catalogueOpen ||
+        routeModule?.title === "Customers" ||
+        routeModule?.title === "Products" ||
+        routeModule?.title === "Inventory"))
       ? null
       : (picked ?? (pane === null ? routeModule : null))
 
@@ -169,6 +168,7 @@ function SidebarNav() {
   }
 
   const mainSections = sections.filter((section) => section.title !== "Business settings")
+  const settingsSection = sections.find((section) => section.title === "Business settings")
   const navMain = mainSections.map((section) => {
     const Icon = sectionIcons[section.title] ?? Settings2Icon
     const dedicated = section.title === "Point of Sale"
@@ -238,13 +238,13 @@ function SidebarNav() {
               {navMain.length > 0 ? <NavMain label={label} items={navMain} /> : null}
               {shell.layer === "home" && shell.businessId ? (
                 <NavMain
-                  label="Apps"
+                  label="Extensions"
                   items={[
                     {
-                      title: "Apps",
-                      url: `/app/${shell.businessId}/apps`,
-                      icon: <LayoutGridIcon />,
-                      isActive: routeModule?.id === "apps",
+                      title: "Extensions",
+                      url: `/app/${shell.businessId}/extensions`,
+                      icon: <PuzzleIcon />,
+                      isActive: routeModule?.id === "extensions",
                     },
                     ...extensionItems,
                   ]}
@@ -255,6 +255,22 @@ function SidebarNav() {
           )}
         </motion.div>
       </SidebarContent>
+      {settingsSection && displayed?.id !== "settings" ? (
+        <SidebarFooter>
+          <NavMain
+            items={[
+              {
+                title: settingsSection.title,
+                url: settingsSection.items[0]?.href ?? "#",
+                icon: <Settings2Icon />,
+                drill: true,
+                isActive: routeModule?.id === "settings",
+                onSelect: () => openModule(settingsSection.title),
+              },
+            ]}
+          />
+        </SidebarFooter>
+      ) : null}
     </>
   )
 }
@@ -263,7 +279,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
   const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
   if (path === "/app" || path.startsWith("/app/setup")) return null
-  if (path !== "/app/account" && path !== "/app/admin" && /^\/app\/[^/]+$/.test(path)) return null
   return (
     <Sidebar collapsible="icon" {...props}>
       <Suspense fallback={<SidebarNavFallback />}>
