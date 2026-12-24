@@ -4882,6 +4882,172 @@ export type Database = {
         }
         Returns: string
       }
+      analytics_customers: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          avg_ticket: number
+          named_customers: number
+          new_customers: number
+          returning_customers: number
+          walk_in_tickets: number
+        }[]
+      }
+      analytics_daily: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          cost: number
+          day: string
+          discount: number
+          profit: number
+          revenue: number
+          sales: number
+          tax: number
+          tickets: number
+        }[]
+      }
+      analytics_heatmap: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          hour: number
+          sales: number
+          tickets: number
+          weekday: number
+        }[]
+      }
+      analytics_hourly: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          hour: number
+          sales: number
+          tickets: number
+        }[]
+      }
+      analytics_inventory: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          id: string
+          low_stock: boolean
+          name: string
+          quantity: number
+          reorder_level: number
+          sell_through: number
+          sitting: boolean
+          sku: string
+          sold: number
+          value: number
+        }[]
+      }
+      analytics_payment_daily: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          collected: number
+          day: string
+          net: number
+          payments: number
+          refunded: number
+        }[]
+      }
+      analytics_ranked: {
+        Args: {
+          p_business_id: string
+          p_dimension: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          cost: number
+          id: string
+          margin: number
+          name: string
+          profit: number
+          quantity: number
+          sales: number
+          tickets: number
+        }[]
+      }
+      analytics_staff: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          avg_ticket: number
+          cash_variance: number
+          id: string
+          name: string
+          sales: number
+          sessions: number
+          tickets: number
+          voids: number
+        }[]
+      }
+      analytics_summary: {
+        Args: {
+          p_business_id: string
+          p_from: string
+          p_location_id?: string
+          p_to: string
+        }
+        Returns: {
+          avg_daily_sales: number
+          avg_ticket: number
+          cost: number
+          discount: number
+          prior_avg_daily_sales: number
+          prior_avg_ticket: number
+          prior_cost: number
+          prior_discount: number
+          prior_profit: number
+          prior_refund_amount: number
+          prior_refund_bills: number
+          prior_revenue: number
+          prior_sales: number
+          prior_tax: number
+          prior_tickets: number
+          prior_void_bills: number
+          profit: number
+          refund_amount: number
+          refund_bills: number
+          revenue: number
+          sales: number
+          tax: number
+          tickets: number
+          void_bills: number
+        }[]
+      }
       can_manage_staff_credentials: {
         Args: { p_employee_id: string }
         Returns: boolean

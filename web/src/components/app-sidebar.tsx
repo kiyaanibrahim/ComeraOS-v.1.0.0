@@ -149,7 +149,6 @@ function SidebarNav() {
     (pane === null &&
       (catalogueOpen ||
         routeModule?.title === "Customers" ||
-        routeModule?.title === "Analytics" ||
         routeModule?.title === "Reports"))
       ? null
       : (picked ?? (pane === null ? routeModule : null))
@@ -209,11 +208,14 @@ function SidebarNav() {
     .filter((module) => module.id === "analytics" || module.id === "reporting")
     .map((module) => {
       const Icon = sectionIcons[module.title] ?? PuzzleIcon
+      const drills = module.id === "analytics"
       return {
         title: module.title,
         url: module.items[0]?.href ?? "#",
         icon: <Icon />,
+        drill: drills,
         isActive: routeModule?.title === module.title,
+        onSelect: drills ? () => openModule(module.title) : undefined,
       }
     })
   const extensionItems = connectedModules

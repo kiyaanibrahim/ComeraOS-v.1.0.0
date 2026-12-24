@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import {
   BoxesIcon,
   Building2Icon,
@@ -62,6 +62,12 @@ const itemIcons: Record<string, LucideIcon> = {
   Capital: LandmarkIcon,
   Accounting: LandmarkIcon,
   Analytics: PieChartIcon,
+  Summary: PieChartIcon,
+  Brands: TagsIcon,
+  Suppliers: TruckIcon,
+  Customers: UsersIcon,
+  Payments: CreditCardIcon,
+  Hourly: TimerIcon,
   Reporting: ScrollTextIcon,
   Overview: LayoutDashboardIcon,
   "Business config": Building2Icon,
@@ -84,8 +90,15 @@ const itemIcons: Record<string, LucideIcon> = {
   "Account Settings": Settings2Icon,
 }
 
+function analyticsHref(href: string, pathname: string, search: string) {
+  if (!pathname.includes("/analytics") || !href.includes("/analytics") || !search) return href
+  return `${href}?${search}`
+}
+
 export function NavModule({ module, onBack }: { module: NavModule; onBack: () => void }) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const search = searchParams.toString()
   const hrefs = module.items.map((item) => item.href)
 
   return (
@@ -111,7 +124,7 @@ export function NavModule({ module, onBack }: { module: NavModule; onBack: () =>
               <SidebarMenuButton
                 tooltip={item.label}
                 isActive={isNavActive(pathname, item.href, hrefs)}
-                render={<Link href={item.href} />}
+                render={<Link href={analyticsHref(item.href, pathname, search)} />}
               >
                 <Icon />
                 <span>{item.label}</span>
