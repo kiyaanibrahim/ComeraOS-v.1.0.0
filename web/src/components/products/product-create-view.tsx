@@ -1,27 +1,25 @@
 "use client"
 
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from "react"
-import { Boxes, ChevronDown, Layers, Package, Plus, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { Boxes, ChevronDown, ImageIcon, Layers, Package, Plus, X } from "lucide-react"
 
 import { UnsavedChangesDialog, useUnsavedChanges } from "@/components/unsaved-changes"
+import {
+  defaultUnit,
+  Field,
+  NameChoice,
+  ProductLocationsEditor,
+  ProductPricingFields,
+  ProductTaxesEditor,
+  ProductUnitsEditor,
+  Section,
+  type Named,
+  type StoreRow,
+  type TaxRow,
+  type UnitRow,
+} from "@/components/products/product-form"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
 import {
   Dialog,
   DialogContent,
@@ -30,7 +28,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Select,
@@ -39,6 +36,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { FormSkeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/sonner"
 import {
@@ -64,7 +70,6 @@ import {
   type ComponentDraft,
   type OptionDraft,
   type ProductType,
-  type TaxMode,
   type VariantDraft,
 } from "./product-drafts"
 
@@ -77,6 +82,8 @@ type CatalogRow = {
   product_type: string
 }
 
+type LocalImage = { id: string; file: File; url: string }
+
 const TYPE_CARDS: { id: ProductType; index: string; title: string; description: string; icon: typeof Package }[] = [
   { id: "standard", index: "01", title: "Standard", description: "Single item", icon: Package },
   { id: "variable", index: "02", title: "Variable", description: "Multiple variants", icon: Layers },
@@ -87,8 +94,8 @@ export function ProductCreateView({
   open,
   business,
   supabase,
-  brands,
-  categories,
+  brands: brandOptions,
+  categories: categoryOptions,
   stockable,
   onCancel,
   onCreated,
@@ -103,28 +110,32 @@ export function ProductCreateView({
   onCreated: () => Promise<void>
 }) {
   const [pending, setPending] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [productId] = useState(() => randomUUID())
   const [productType, setProductType] = useState<ProductType>("standard")
-  const [sku, setSku] = useState(() => autoSku(productId))
+  const [sku, setSku] = useState("")
   const [barcode, setBarcode] = useState("")
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [price, setPrice] = useState("0")
   const [cost, setCost] = useState("0")
-  const [unit, setUnit] = useState("each")
-  const [taxMode, setTaxMode] = useState<TaxMode>("inherit")
-  const [taxRate, setTaxRate] = useState("")
+  const [brands, setBrands] = useState<Named[]>(brandOptions)
+  const [categories, setCategories] = useState<Named[]>(categoryOptions)
+  const [suppliers, setSuppliers] = useState<Named[]>([])
   const [brandId, setBrandId] = useState("")
-  const [brandName, setBrandName] = useState("")
   const [categoryId, setCategoryId] = useState("")
-  const [categoryName, setCategoryName] = useState("")
+  const [supplierId, setSupplierId] = useState("")
   const [track, setTrack] = useState(true)
   const [openingQty, setOpeningQty] = useState("")
   const [openingLocation, setOpeningLocation] = useState("")
-  const [reorderLevel, setReorderLevel] = useState("0")
+  const [reorder, setReorder] = useState("0")
+  const [companyReorder, setCompanyReorder] = useState("0")
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([])
-  const [listed, setListed] = useState(true)
-  const [sortOrder, setSortOrder] = useState("0")
+  const [stores, setStores] = useState<StoreRow[]>([])
+  const [units, setUnits] = useState<UnitRow[]>([defaultUnit()])
+  const [taxes, setTaxes] = useState<TaxRow[]>([])
+  const [images, setImages] = useState<LocalImage[]>([])
+  const [assigned, setAssigned] = useState<Record<string, string>>({})
   const [options, setOptions] = useState<OptionDraft[]>([])
   const [variants, setVariants] = useState<VariantDraft[]>([])
   const [components, setComponents] = useState<ComponentDraft[]>([])
@@ -136,6 +147,8 @@ export function ProductCreateView({
   const [bulkStatus, setBulkStatus] = useState("active")
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([])
   const [optionMenuOpen, setOptionMenuOpen] = useState(false)
+  const imagesRef = useRef(images)
+  imagesRef.current = images
 
   const unsaved = useUnsavedChanges(
     open &&
@@ -143,31 +156,65 @@ export function ProductCreateView({
         description.trim() !== "" ||
         variants.length > 0 ||
         components.length > 0 ||
-        options.length > 0),
+        options.length > 0 ||
+        images.length > 0),
   )
 
   useEffect(() => {
-    if (!open) return
-    void supabase
-      .from("locations")
-      .select("id, name")
-      .eq("business_id", business.id)
-      .order("name")
-      .then(({ data }) => {
-        const rows = data ?? []
-        setLocations(rows)
-        setOpeningLocation((current) => current || rows[0]?.id || "")
-      })
-  }, [business.id, open, supabase])
+    setBrands(brandOptions)
+  }, [brandOptions])
+
+  useEffect(() => {
+    setCategories(categoryOptions)
+  }, [categoryOptions])
 
   useEffect(() => {
     if (!open) return
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onCancel()
+    let cancelled = false
+    setLoading(true)
+    void Promise.all([
+      supabase.from("suppliers").select("id, name").eq("business_id", business.id).order("name"),
+      supabase.from("locations").select("id, name, kind").eq("business_id", business.id).order("name"),
+      supabase.from("business_taxes").select("id, name, rate, rate_kind, default_for_new, position").eq("business_id", business.id).order("position").order("name"),
+    ]).then(([supplierRes, locationRes, taxRes]) => {
+      if (cancelled) return
+      const error = supplierRes.error || locationRes.error || taxRes.error
+      if (error) {
+        toast.error(error.message)
+        setLoading(false)
+        return
+      }
+      const locationRows = locationRes.data ?? []
+      setSuppliers(supplierRes.data ?? [])
+      setLocations(locationRows.map((location) => ({ id: location.id, name: location.name })))
+      setOpeningLocation((current) => current || locationRows[0]?.id || "")
+      setStores(
+        locationRows
+          .filter((location) => location.kind === "store" || location.kind === "site")
+          .map((location) => ({ id: location.id, name: location.name, applicable: true })),
+      )
+      setTaxes(
+        (taxRes.data ?? []).map((tax) => ({
+          id: tax.id,
+          businessTaxId: tax.id,
+          name: tax.name,
+          rate: String(tax.rate),
+          rateKind: tax.rate_kind === "fixed" ? "fixed" : "percent",
+          applicable: tax.default_for_new,
+        })),
+      )
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [open, onCancel])
+  }, [business.id, open, supabase])
+
+  useEffect(() => {
+    return () => {
+      for (const image of imagesRef.current) URL.revokeObjectURL(image.url)
+    }
+  }, [])
 
   useEffect(() => {
     if (productType !== "variable") {
@@ -175,8 +222,8 @@ export function ProductCreateView({
       setSelectedVariantIds([])
       return
     }
-    setVariants((current) => buildVariantDrafts(options, current, "0", "0"))
-  }, [options, productType])
+    setVariants((current) => buildVariantDrafts(options, current, price, cost))
+  }, [options, productType, price, cost])
 
   const searchableComponents = stockable.filter((product) => {
     const query = componentSearch.trim().toLowerCase()
@@ -192,6 +239,7 @@ export function ProductCreateView({
     () => components.reduce((sum, component) => sum + component.price * (Number(component.quantity) || 0), 0),
     [components],
   )
+  const baseName = units.find((unit) => unit.isBase)?.name || "each"
 
   const variantGroups = useMemo(() => {
     const firstOption = options[0]?.name.trim() ?? ""
@@ -246,23 +294,163 @@ export function ProductCreateView({
     setBulkCost("")
   }
 
-  async function resolveCategoryId() {
-    if (categoryId) return categoryId
-    const nextName = categoryName.trim()
-    if (!nextName) return null
-    const existing = categories.find((category) => category.name.toLowerCase() === nextName.toLowerCase())
-    if (existing) return existing.id
-    const { data, error } = await supabase
-      .from("categories")
-      .insert({ business_id: business.id, name: nextName, slug: categorySlug(nextName) })
-      .select("id")
-      .single()
-    if (error) throw error
-    return data.id as string
+  async function createNamed(
+    table: "brands" | "categories" | "suppliers",
+    rawName: string,
+    existing: Named[],
+    setExisting: (value: Named[]) => void,
+    setSelected: (value: string) => void,
+  ) {
+    const nextName = rawName.trim()
+    if (!nextName) return false
+    const match = existing.find((item) => item.name.toLowerCase() === nextName.toLowerCase())
+    if (match) {
+      setSelected(match.id)
+      return true
+    }
+    const inserted =
+      table === "categories"
+        ? await supabase.from("categories").insert({ business_id: business.id, name: nextName, slug: categorySlug(nextName) }).select("id").single()
+        : await supabase.from(table).insert({ business_id: business.id, name: nextName }).select("id").single()
+    if (inserted.error || !inserted.data) {
+      toast.error(inserted.error?.message ?? "Could not add that option.")
+      return false
+    }
+    setExisting([...existing, { id: inserted.data.id, name: nextName }].sort((a, b) => a.name.localeCompare(b.name)))
+    setSelected(inserted.data.id)
+    return true
+  }
+
+  function addLocalImage(file: File) {
+    setImages((current) => [...current, { id: randomUUID(), file, url: URL.createObjectURL(file) }])
+  }
+
+  function removeLocalImage(image: LocalImage) {
+    URL.revokeObjectURL(image.url)
+    setImages((current) => current.filter((item) => item.id !== image.id))
+    setAssigned((current) => Object.fromEntries(Object.entries(current).filter(([, id]) => id !== image.id)))
+  }
+
+  async function persistCatalogue(namedUnits: UnitRow[], base: UnitRow) {
+    const variantIds = productType === "variable" ? variants.map((variant) => variant.id) : []
+    const parentTrack = productType === "variable" ? false : track
+    const parentUpdate = await supabase
+      .from("products")
+      .update({
+        supplier_id: supplierId || null,
+        track_inventory: parentTrack,
+        reorder_level: Number(reorder) || 0,
+        company_reorder_level: Number(companyReorder) || 0,
+        unit: base.name,
+        cost: productType === "bundle" ? bundleCost : Number(cost) || 0,
+        price: Number(price) || 0,
+      })
+      .eq("id", productId)
+      .eq("business_id", business.id)
+    if (parentUpdate.error) throw parentUpdate.error
+
+    if (variantIds.length) {
+      const variantUpdate = await supabase
+        .from("products")
+        .update({
+          supplier_id: supplierId || null,
+          reorder_level: Number(reorder) || 0,
+          company_reorder_level: Number(companyReorder) || 0,
+          unit: base.name,
+        })
+        .in("id", variantIds)
+        .eq("business_id", business.id)
+      if (variantUpdate.error) throw variantUpdate.error
+    }
+
+    const productIds = [productId, ...variantIds]
+    if (stores.length) {
+      const insertedLocations = await supabase.from("product_locations").insert(
+        productIds.flatMap((id) =>
+          stores.map((store) => ({
+            business_id: business.id,
+            product_id: id,
+            location_id: store.id,
+            applicable: store.applicable,
+          })),
+        ),
+      )
+      if (insertedLocations.error) throw insertedLocations.error
+    }
+
+    const insertedUnits = await supabase.from("product_units").insert(
+      productIds.flatMap((id) =>
+        namedUnits.map((unit, index) => ({
+          business_id: business.id,
+          product_id: id,
+          name: unit.name,
+          factor: unit.isBase ? 1 : Number(unit.factor) || 1,
+          is_base: unit.isBase,
+          is_default: unit.isDefault,
+          position: index,
+        })),
+      ),
+    )
+    if (insertedUnits.error) throw insertedUnits.error
+
+    const namedTaxes = taxes.filter((tax) => tax.businessTaxId && tax.name.trim())
+    if (namedTaxes.length) {
+      const insertedTaxes = await supabase.from("product_taxes").insert(
+        productIds.flatMap((id) =>
+          namedTaxes.map((tax, index) => ({
+            business_id: business.id,
+            product_id: id,
+            business_tax_id: tax.businessTaxId,
+            name: tax.name,
+            rate: Number(tax.rate) || 0,
+            rate_kind: tax.rateKind,
+            applicable: tax.applicable,
+            position: index,
+          })),
+        ),
+      )
+      if (insertedTaxes.error) throw insertedTaxes.error
+    }
+
+    const uploaded = new Map<string, string>()
+    for (const [index, image] of images.entries()) {
+      const path = `${business.id}/${productId}/${randomUUID()}-${image.file.name.replace(/[^\w.-]+/g, "-")}`
+      const stored = await supabase.storage.from("product-images").upload(path, image.file)
+      if (stored.error) throw stored.error
+      const inserted = await supabase.from("product_images").insert({
+        business_id: business.id,
+        product_id: productId,
+        path,
+        sort_order: index,
+        is_primary: index === 0,
+      })
+      if (inserted.error) throw inserted.error
+      uploaded.set(image.id, path)
+    }
+
+    if (productType === "variable") {
+      for (const variant of variants) {
+        const imageId = assigned[variant.id]
+        const path = imageId ? uploaded.get(imageId) : undefined
+        if (!path) continue
+        const inserted = await supabase.from("product_images").insert({
+          business_id: business.id,
+          product_id: variant.id,
+          path,
+          sort_order: 0,
+          is_primary: true,
+        })
+        if (inserted.error) throw inserted.error
+      }
+    }
   }
 
   async function create(event: FormEvent) {
     event.preventDefault()
+    if (!name.trim()) {
+      toast.error("Product name is required.")
+      return
+    }
     if (productType === "variable" && variants.length === 0) {
       toast.error("Add option values to generate variants.")
       return
@@ -271,15 +459,20 @@ export function ProductCreateView({
       toast.error("Add at least one bundle item.")
       return
     }
+    const namedUnits = units.map((unit) => ({ ...unit, name: unit.name.trim() })).filter((unit) => unit.name)
+    if (namedUnits.filter((unit) => unit.isBase).length !== 1) {
+      toast.error("Choose one base unit.")
+      return
+    }
+    const base = namedUnits.find((unit) => unit.isBase)!
     setPending(true)
     try {
-      const resolvedCategoryId = await resolveCategoryId()
       await callRpc(supabase, "save_product", {
         p_business_id: business.id,
         p_payload: {
           id: productId,
           product_type: productType,
-          sku: productType === "variable" ? autoSku(productId) : sku.trim() || autoSku(productId),
+          sku: sku.trim() || autoSku(productId),
           barcode: productType === "variable" ? null : barcode.trim() || null,
           name: name.trim(),
           description: description.trim() || null,
@@ -289,15 +482,14 @@ export function ProductCreateView({
           supplier_sku: sku.trim() || autoSku(productId),
           pack_size: null,
           track_inventory: productType === "standard" ? track : false,
-          is_visible: listed,
-          sort_order: Number(sortOrder) || 0,
+          is_visible: true,
+          sort_order: 0,
           status: "active",
-          unit,
-          tax_mode: taxMode,
-          tax_rate: taxMode === "custom" ? Number(taxRate) || 0 : null,
+          unit: base.name,
+          tax_mode: "inherit",
+          tax_rate: null,
           brand_id: brandId || null,
-          brand_name: !brandId ? brandName.trim() || null : null,
-          category_id: resolvedCategoryId,
+          category_id: categoryId || null,
           options:
             productType === "variable"
               ? options
@@ -315,7 +507,7 @@ export function ProductCreateView({
                   status: variant.status,
                   variant_key: variant.variant_key,
                   option_values: variant.option_values,
-                  image_path: variant.image_path || null,
+                  image_path: null,
                 }))
               : [],
           components:
@@ -328,6 +520,7 @@ export function ProductCreateView({
           images: [],
         },
       })
+      await persistCatalogue(namedUnits, base)
       const opening = Number(openingQty) || 0
       if (productType === "standard" && track && opening > 0 && openingLocation) {
         await callRpc(supabase, "adjust_inventory", {
@@ -337,9 +530,6 @@ export function ProductCreateView({
           p_quantity: opening,
           p_reason: "opening",
         })
-      }
-      if (productType === "standard") {
-        await supabase.from("products").update({ reorder_level: Number(reorderLevel) || 0 }).eq("id", productId).eq("business_id", business.id)
       }
       toast.success("Product saved.")
       await onCreated()
@@ -356,470 +546,472 @@ export function ProductCreateView({
 
   return (
     <>
-      <button
-        type="button"
-        tabIndex={open ? 0 : -1}
-        aria-hidden={!open}
-        aria-label="Close product form"
-        className={cn(
-          "fixed inset-0 z-40 bg-black/40 transition-opacity duration-200 ease-linear",
-          open ? "opacity-100" : "pointer-events-none opacity-0",
-        )}
-        onClick={onCancel}
-      />
-      <div
-        data-state={open ? "expanded" : "collapsed"}
-        aria-hidden={!open}
-        {...(!open ? { inert: "" as never } : {})}
-        style={{ "--product-form-width": "min(calc(100vw - 2rem), 44rem)" } as CSSProperties}
-        className={cn(
-          "fixed top-4 bottom-4 z-50 flex w-(--product-form-width) flex-col overflow-hidden rounded-2xl border bg-muted/40 shadow-2xl transition-[right] duration-200 ease-linear",
-          open ? "right-4" : "right-[calc(var(--product-form-width)*-1)]",
-        )}
+      <UnsavedChangesDialog open={unsaved.open} onStay={unsaved.stay} onLeave={unsaved.leave} />
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onCancel()
+        }}
       >
-        <UnsavedChangesDialog open={unsaved.open} onStay={unsaved.stay} onLeave={unsaved.leave} />
-        <form id="new-product-form" className="flex min-h-0 flex-1 flex-col" onSubmit={create}>
-          <div className="flex items-start justify-between gap-4 border-b bg-background px-4 py-3">
-            <div className="space-y-0.5">
-              <h2 className="font-heading text-base font-medium">New product</h2>
-              <p className="text-sm text-muted-foreground">Add a product to your catalogue.</p>
-            </div>
-            <Button type="button" variant="ghost" size="icon-sm" onClick={onCancel} aria-label="Close">
-              <X />
-            </Button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            <div className="flex flex-col gap-3">
-          <FormSection title="Product type" description="Choose how this product is sold.">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {TYPE_CARDS.map((item) => {
-                const Icon = item.icon
-                const selected = productType === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setProductType(item.id)
-                      setTrack(item.id === "standard")
-                      if (item.id !== "variable") {
-                        setOptions([])
-                        setVariants([])
-                      }
-                      if (item.id !== "bundle") setComponents([])
-                    }}
-                    className={cn(
-                      "flex min-h-28 flex-col items-start gap-3 rounded-2xl border p-4 text-left transition-colors",
-                      selected
-                        ? "border-foreground bg-muted ring-1 ring-foreground"
-                        : "border-transparent bg-muted/50 hover:bg-muted/70",
-                    )}
-                  >
-                    <span className="flex w-full items-center justify-between">
-                      <span className="text-xs text-muted-foreground">{item.index}</span>
-                      <Icon className="size-4" />
-                    </span>
-                    <span>
-                      <span className="font-heading block text-base font-medium">{item.title}</span>
-                      <span className="text-sm text-muted-foreground">{item.description}</span>
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </FormSection>
-
-          <FormSection title="General information" description="Shared information for all product variants.">
-            <div className="grid gap-4">
-              <Field id="name" label="Product name">
-                <Input id="name" required value={name} onChange={(event) => setName(event.target.value)} />
-              </Field>
-              <Field id="description" label="Description">
-                <Textarea
-                  id="description"
-                  rows={3}
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="category" label="Category">
-                  <CreatableCombobox
-                    id="category"
-                    items={categories}
-                    valueId={categoryId}
-                    valueName={categoryName}
-                    placeholder="Search or create a category"
-                    onSelect={(id, label) => {
-                      setCategoryId(id)
-                      setCategoryName(label)
-                    }}
-                  />
-                </Field>
-                <Field id="brand" label="Brand">
-                  <CreatableCombobox
-                    id="brand"
-                    items={brands}
-                    valueId={brandId}
-                    valueName={brandName}
-                    placeholder="Search or create a brand"
-                    onSelect={(id, label) => {
-                      setBrandId(id)
-                      setBrandName(label)
-                    }}
-                  />
-                </Field>
-              </div>
-            </div>
-          </FormSection>
-
-          {productType === "standard" ? (
-            <FormSection title="Pricing and stock" description="This product is sold and counted on its own.">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="price" label="Sell price">
-                  <Input
-                    id="price"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    value={price}
-                    onChange={(event) => setPrice(event.target.value)}
-                  />
-                </Field>
-                <Field id="cost" label="Cost">
-                  <Input
-                    id="cost"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    value={cost}
-                    onChange={(event) => setCost(event.target.value)}
-                  />
-                </Field>
-                <Field id="sku" label="SKU">
-                  <Input id="sku" required value={sku} onChange={(event) => setSku(event.target.value)} />
-                </Field>
-                <Field id="barcode" label="Barcode">
-                  <Input id="barcode" value={barcode} onChange={(event) => setBarcode(event.target.value)} />
-                </Field>
-                <div className="flex items-center gap-2 sm:col-span-2">
-                  <Switch id="track" checked={track} onCheckedChange={setTrack} />
-                  <Label htmlFor="track">Track inventory</Label>
+        <SheetContent
+          overlayClassName="top-12! bottom-0! h-auto! max-h-none!"
+          className="top-12! bottom-0! h-auto! max-h-none! w-full gap-0 overflow-hidden sm:max-w-3xl data-[side=right]:sm:max-w-3xl"
+          style={{ maxHeight: "none", height: "auto" }}
+        >
+          <SheetHeader className="shrink-0">
+            <SheetTitle className="text-xl">New product</SheetTitle>
+            <SheetDescription>Add a product to your catalogue.</SheetDescription>
+          </SheetHeader>
+          <form id="new-product-form" className="flex min-h-0 flex-1 flex-col" onSubmit={create}>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {loading ? (
+                <div className="px-4 pb-4">
+                  <FormSkeleton />
                 </div>
-                {track ? (
-                  <>
-                    <Field id="opening" label="Opening quantity">
-                      <Input id="opening" type="number" min="0" step="1" value={openingQty} onChange={(event) => setOpeningQty(event.target.value)} />
-                    </Field>
-                    <Field id="opening-location" label="Opening location">
-                      <Select
-                        value={openingLocation}
-                        items={Object.fromEntries(locations.map((location) => [location.id, location.name]))}
-                        onValueChange={(value) => setOpeningLocation(value ?? "")}
-                      >
-                        <SelectTrigger id="opening-location">
-                          <SelectValue placeholder="Location" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {locations.map((location) => (
-                            <SelectItem key={location.id} value={location.id}>
-                              {location.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field id="reorder" label="Low stock level">
-                      <Input id="reorder" type="number" min="0" step="1" value={reorderLevel} onChange={(event) => setReorderLevel(event.target.value)} />
-                    </Field>
-                  </>
-                ) : null}
-              </div>
-            </FormSection>
-          ) : null}
+              ) : (
+                <div className="flex flex-col gap-6 px-4 pb-4">
+                  <Section title="Product type" description="Choose how this product is sold.">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {TYPE_CARDS.map((item) => {
+                        const Icon = item.icon
+                        const selected = productType === item.id
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setProductType(item.id)
+                              setTrack(item.id === "standard")
+                              if (item.id !== "variable") {
+                                setOptions([])
+                                setVariants([])
+                              }
+                              if (item.id !== "bundle") setComponents([])
+                            }}
+                            className={cn(
+                              "flex min-h-24 flex-col items-start gap-3 rounded-xl border p-4 text-left transition-colors",
+                              selected ? "border-foreground bg-muted/40" : "hover:bg-muted/40",
+                            )}
+                          >
+                            <span className="flex w-full items-center justify-between">
+                              <span className="text-xs text-muted-foreground">{item.index}</span>
+                              <Icon className="size-4" />
+                            </span>
+                            <span>
+                              <span className="block font-medium">{item.title}</span>
+                              <span className="text-sm text-muted-foreground">{item.description}</span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </Section>
 
-          {productType === "variable" ? (
-            <>
-              <FormSection title="Variant options" description="Define the attributes and values customers can choose.">
-                <div className="grid gap-4">
-                  <Popover open={optionMenuOpen} onOpenChange={setOptionMenuOpen}>
-                    <PopoverTrigger render={<Button type="button" variant="outline" />}>
-                      <Plus />
-                      Add option
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="z-[80] w-48 p-1">
-                      {unusedPresets.map((preset) => (
+                  <Section title="Basic information">
+                    <Field label="Product name" htmlFor="create-name">
+                      <Input id="create-name" value={name} onValueChange={setName} />
+                    </Field>
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      <NameChoice
+                        label="Brand"
+                        placeholder="Enter brand name"
+                        value={brandId}
+                        options={brands}
+                        onSelect={setBrandId}
+                        onCreate={(next) => createNamed("brands", next, brands, setBrands, setBrandId)}
+                      />
+                      <NameChoice
+                        label="Category"
+                        placeholder="Enter category name"
+                        value={categoryId}
+                        options={categories}
+                        onSelect={setCategoryId}
+                        onCreate={(next) => createNamed("categories", next, categories, setCategories, setCategoryId)}
+                      />
+                    </div>
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                      <NameChoice
+                        label="Supplier"
+                        placeholder="Enter supplier name"
+                        value={supplierId}
+                        options={suppliers}
+                        onSelect={setSupplierId}
+                        onCreate={(next) => createNamed("suppliers", next, suppliers, setSuppliers, setSupplierId)}
+                      />
+                    </div>
+                    <Field label="Description" htmlFor="create-description">
+                      <Textarea id="create-description" value={description} onChange={(event) => setDescription(event.target.value)} />
+                    </Field>
+                  </Section>
+
+                  {productType === "variable" ? (
+                    <>
+                      <Section title="Variant options" description="Define the attributes and values customers can choose.">
+                        <Popover open={optionMenuOpen} onOpenChange={setOptionMenuOpen}>
+                          <PopoverTrigger render={<Button type="button" variant="outline" />}>
+                            <Plus />
+                            Add option
+                          </PopoverTrigger>
+                          <PopoverContent align="start" className="z-[80] w-48 p-1">
+                            {unusedPresets.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                                onClick={() => addOption(preset)}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                              onClick={() => addOption("")}
+                            >
+                              Custom option
+                            </button>
+                          </PopoverContent>
+                        </Popover>
+                        {options.map((option, index) => (
+                          <OptionEditor
+                            key={`${option.name}-${index}`}
+                            option={option}
+                            onName={(value) =>
+                              setOptions((current) =>
+                                current.map((item, itemIndex) => (itemIndex === index ? { ...item, name: value } : item)),
+                              )
+                            }
+                            onAddValue={(value) => addOptionValue(index, value)}
+                            onRemoveValue={(value) =>
+                              setOptions((current) =>
+                                current.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...item, values: item.values.filter((entry) => entry !== value) }
+                                    : item,
+                                ),
+                              )
+                            }
+                            onRemove={() => setOptions((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                          />
+                        ))}
+                      </Section>
+                      <Section
+                        title="Variants"
+                        description={`${name.trim() || "Product"} · ${variants.length} combination${variants.length === 1 ? "" : "s"}`}
+                        action={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={selectedVariantIds.length === 0}
+                            onClick={() => setBulkOpen(true)}
+                          >
+                            Bulk edit
+                          </Button>
+                        }
+                      >
+                        {variants.length === 0 ? (
+                          <p className="text-sm text-muted-foreground">Add option values to generate combinations.</p>
+                        ) : (
+                          <>
+                            <div className="grid gap-2">
+                              {variants.map((variant) => {
+                                const chosen = images.find((image) => image.id === assigned[variant.id])
+                                return (
+                                  <div key={variant.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 rounded-md border px-3 py-2">
+                                    <Popover>
+                                      <PopoverTrigger
+                                        render={
+                                          <button
+                                            type="button"
+                                            className="size-10 overflow-hidden rounded-md border bg-muted bg-cover bg-center"
+                                            style={chosen ? { backgroundImage: `url(${chosen.url})` } : undefined}
+                                            aria-label={`Assign image to ${variantLabel(variant)}`}
+                                          />
+                                        }
+                                      >
+                                        {chosen ? null : <ImageIcon className="mx-auto size-4 text-muted-foreground" />}
+                                      </PopoverTrigger>
+                                      <PopoverContent className="w-72 gap-2 p-3">
+                                        <p className="text-sm font-medium">Assign a picture</p>
+                                        {images.length === 0 ? (
+                                          <p className="text-sm text-muted-foreground">Upload an image first.</p>
+                                        ) : (
+                                          <div className="grid grid-cols-4 gap-2">
+                                            {images.map((image) => (
+                                              <button
+                                                key={image.id}
+                                                type="button"
+                                                className={`size-14 rounded-md border bg-cover bg-center ${chosen?.id === image.id ? "border-primary" : ""}`}
+                                                style={{ backgroundImage: `url(${image.url})` }}
+                                                aria-label="Product image"
+                                                onPointerDown={(event) => {
+                                                  event.preventDefault()
+                                                  setAssigned((current) => ({ ...current, [variant.id]: image.id }))
+                                                }}
+                                              />
+                                            ))}
+                                          </div>
+                                        )}
+                                      </PopoverContent>
+                                    </Popover>
+                                    <span>
+                                      <span className="block">{variantLabel(variant)}</span>
+                                      <span className="text-sm text-muted-foreground">{variant.sku}</span>
+                                    </span>
+                                    <span className="tabular-nums">{money(Number(variant.price) || 0, business.currency)}</span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                            <div className="overflow-x-auto rounded-xl border">
+                              <Table>
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead className="w-10">
+                                      <Checkbox
+                                        checked={selectedVariantIds.length === variants.length && variants.length > 0}
+                                        onCheckedChange={(checked) =>
+                                          setSelectedVariantIds(checked === true ? variants.map((variant) => variant.id) : [])
+                                        }
+                                        aria-label="Select all variants"
+                                      />
+                                    </TableHead>
+                                    <TableHead>Variant / SKU</TableHead>
+                                    <TableHead className="w-28">Price</TableHead>
+                                    <TableHead className="w-28">Cost</TableHead>
+                                    <TableHead className="w-28">Status</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {variantGroups.map(([group, rows]) => {
+                                    const collapsed = collapsedGroups.includes(group)
+                                    return (
+                                      <VariantGroup
+                                        key={group}
+                                        group={group}
+                                        rows={rows}
+                                        collapsed={collapsed}
+                                        optionsCount={options.length}
+                                        selectedVariantIds={selectedVariantIds}
+                                        onToggle={() =>
+                                          setCollapsedGroups((current) =>
+                                            collapsed ? current.filter((item) => item !== group) : [...current, group],
+                                          )
+                                        }
+                                        onSelect={(id, checked) =>
+                                          setSelectedVariantIds((current) =>
+                                            checked ? [...current, id] : current.filter((item) => item !== id),
+                                          )
+                                        }
+                                        onChange={(next) =>
+                                          setVariants((current) => current.map((item) => (item.id === next.id ? next : item)))
+                                        }
+                                      />
+                                    )
+                                  })}
+                                </TableBody>
+                              </Table>
+                            </div>
+                          </>
+                        )}
+                      </Section>
+                    </>
+                  ) : null}
+
+                  {productType === "bundle" ? (
+                    <Section title="Bundle items" description="Add products or variants. Selling the bundle deducts stock from these items.">
+                      <Field label="Add from catalogue" htmlFor="component-search">
+                        <Input
+                          id="component-search"
+                          placeholder="Search by name or SKU"
+                          value={componentSearch}
+                          onValueChange={setComponentSearch}
+                        />
+                      </Field>
+                      {searchableComponents.slice(0, 8).map((product) => (
                         <button
-                          key={preset}
+                          key={product.id}
                           type="button"
-                          className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-                          onClick={() => addOption(preset)}
+                          className="rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted"
+                          onClick={() => {
+                            if (components.some((item) => item.component_id === product.id)) return
+                            setComponents((current) => [
+                              ...current,
+                              {
+                                component_id: product.id,
+                                quantity: "1",
+                                label: `${product.name} (${product.sku})`,
+                                cost: Number(product.cost),
+                                price: Number(product.price),
+                              },
+                            ])
+                            setComponentSearch("")
+                          }}
                         >
-                          {preset}
+                          {product.name} · {product.sku} · {money(Number(product.price), business.currency)}
                         </button>
                       ))}
-                      <button
-                        type="button"
-                        className="flex w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-                        onClick={() => addOption("")}
-                      >
-                        Custom option
-                      </button>
-                    </PopoverContent>
-                  </Popover>
+                      {components.map((component) => (
+                        <div key={component.component_id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_auto]">
+                          <div className="text-sm">{component.label}</div>
+                          <Input
+                            aria-label={`Quantity for ${component.label}`}
+                            type="number"
+                            min="0.001"
+                            step="0.001"
+                            value={component.quantity}
+                            onValueChange={(value) =>
+                              setComponents((current) =>
+                                current.map((item) =>
+                                  item.component_id === component.component_id ? { ...item, quantity: value } : item,
+                                ),
+                              )
+                            }
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() =>
+                              setComponents((current) => current.filter((item) => item.component_id !== component.component_id))
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      ))}
+                    </Section>
+                  ) : null}
 
-                  {options.map((option, index) => (
-                    <OptionEditor
-                      key={`${option.name}-${index}`}
-                      option={option}
-                      onName={(value) =>
-                        setOptions((current) =>
-                          current.map((item, itemIndex) => (itemIndex === index ? { ...item, name: value } : item)),
-                        )
-                      }
-                      onAddValue={(value) => addOptionValue(index, value)}
-                      onRemoveValue={(value) =>
-                        setOptions((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index
-                              ? { ...item, values: item.values.filter((entry) => entry !== value) }
-                              : item,
-                          ),
-                        )
-                      }
-                      onRemove={() => setOptions((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-                    />
-                  ))}
-                </div>
-              </FormSection>
-
-              <FormSection
-                title={`Variants (${variants.length})`}
-                description={`Combinations generated automatically. Prices shown in ${business.currency}.`}
-                action={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={selectedVariantIds.length === 0}
-                    onClick={() => setBulkOpen(true)}
+                  <ProductLocationsEditor stores={stores} onChange={setStores} />
+                  <Section
+                    title="Inventory"
+                    description="Track quantity when this product is received and sold."
+                    action={<Switch checked={track} onCheckedChange={setTrack} aria-label="Track inventory" />}
                   >
-                    Bulk edit
-                  </Button>
-                }
-              >
-                {variants.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Add option values to generate combinations.</p>
-                ) : (
-                  <div className="overflow-x-auto rounded-xl border">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead className="w-10">
-                            <Checkbox
-                              checked={selectedVariantIds.length === variants.length && variants.length > 0}
-                              onCheckedChange={(checked) =>
-                                setSelectedVariantIds(checked === true ? variants.map((variant) => variant.id) : [])
-                              }
-                              aria-label="Select all variants"
-                            />
-                          </TableHead>
-                          <TableHead>Variant / SKU</TableHead>
-                          <TableHead className="w-28">Price</TableHead>
-                          <TableHead className="w-28">Cost</TableHead>
-                          <TableHead className="w-28">Status</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {variantGroups.map(([group, rows]) => {
-                          const collapsed = collapsedGroups.includes(group)
-                          return (
-                            <VariantGroup
-                              key={group}
-                              group={group}
-                              rows={rows}
-                              collapsed={collapsed}
-                              optionsCount={options.length}
-                              selectedVariantIds={selectedVariantIds}
-                              onToggle={() =>
-                                setCollapsedGroups((current) =>
-                                  collapsed ? current.filter((item) => item !== group) : [...current, group],
-                                )
-                              }
-                              onSelect={(id, checked) =>
-                                setSelectedVariantIds((current) =>
-                                  checked ? [...current, id] : current.filter((item) => item !== id),
-                                )
-                              }
-                              onChange={(next) =>
-                                setVariants((current) => current.map((item) => (item.id === next.id ? next : item)))
-                              }
-                            />
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              </FormSection>
-            </>
-          ) : null}
-
-          {productType === "bundle" ? (
-            <>
-              <FormSection
-                title="Bundle items"
-                description="Add products or variants. Selling the bundle deducts stock from these items."
-              >
-                <div className="grid gap-3">
-                  <Field id="component-search" label="Add from catalogue">
-                    <Input
-                      id="component-search"
-                      placeholder="Search by name or SKU"
-                      value={componentSearch}
-                      onChange={(event) => setComponentSearch(event.target.value)}
-                    />
-                  </Field>
-                  {searchableComponents.slice(0, 8).map((product) => (
-                    <button
-                      key={product.id}
-                      type="button"
-                      className="rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted"
-                      onClick={() => {
-                        if (components.some((item) => item.component_id === product.id)) return
-                        setComponents((current) => [
-                          ...current,
-                          {
-                            component_id: product.id,
-                            quantity: "1",
-                            label: `${product.name} (${product.sku})`,
-                            cost: Number(product.cost),
-                            price: Number(product.price),
-                          },
-                        ])
-                        setComponentSearch("")
-                      }}
-                    >
-                      {product.name} · {product.sku} · {money(Number(product.price), business.currency)}
-                    </button>
-                  ))}
-                  {components.map((component) => (
-                    <div key={component.component_id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_auto]">
-                      <div className="text-sm">{component.label}</div>
-                      <Input
-                        aria-label={`Quantity for ${component.label}`}
-                        type="number"
-                        min="0.001"
-                        step="0.001"
-                        value={component.quantity}
-                        onChange={(event) =>
-                          setComponents((current) =>
-                            current.map((item) =>
-                              item.component_id === component.component_id
-                                ? { ...item, quantity: event.target.value }
-                                : item,
-                            ),
-                          )
-                        }
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() =>
-                          setComponents((current) =>
-                            current.filter((item) => item.component_id !== component.component_id),
-                          )
-                        }
-                      >
-                        Remove
-                      </Button>
+                    {productType === "standard" && track ? (
+                      <div className="grid items-start gap-4 sm:grid-cols-2">
+                        <Field label="Opening quantity" htmlFor="create-opening">
+                          <Input id="create-opening" type="number" min="0" step="1" value={openingQty} onValueChange={setOpeningQty} />
+                        </Field>
+                        <Field label="Opening location" htmlFor="create-opening-location">
+                          <Select
+                            value={openingLocation}
+                            items={Object.fromEntries(locations.map((location) => [location.id, location.name]))}
+                            onValueChange={(value) => setOpeningLocation(value ?? "")}
+                          >
+                            <SelectTrigger id="create-opening-location">
+                              <SelectValue placeholder="Location" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {locations.map((location) => (
+                                <SelectItem key={location.id} value={location.id}>
+                                  {location.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                      </div>
+                    ) : null}
+                  </Section>
+                  <ProductUnitsEditor units={units} onChange={setUnits} />
+                  <ProductTaxesEditor taxes={taxes} settingsHref={`/app/${business.slug}/settings/taxes`} onChange={setTaxes} />
+                  <Section title="Identifiers">
+                    <div className="grid items-start gap-x-4 gap-y-4 sm:grid-cols-2">
+                      <Field label="SKU" htmlFor="create-sku">
+                        <Input id="create-sku" value={sku} onValueChange={setSku} />
+                      </Field>
+                      <Field label="Barcode" htmlFor="create-barcode">
+                        <Input id="create-barcode" value={barcode} onValueChange={setBarcode} />
+                      </Field>
+                      <p className="-mt-2 text-sm text-muted-foreground sm:col-span-2">If left blank a code will be auto generated.</p>
+                      <Field label={`Outlet reorder limit (${baseName})`} htmlFor="create-reorder">
+                        <Input id="create-reorder" type="number" min="0" value={reorder} onValueChange={setReorder} />
+                      </Field>
+                      <Field label={`Company reorder limit (${baseName})`} htmlFor="create-company-reorder">
+                        <Input id="create-company-reorder" type="number" min="0" value={companyReorder} onValueChange={setCompanyReorder} />
+                      </Field>
                     </div>
-                  ))}
-                </div>
-              </FormSection>
-              <FormSection title="Price" description="Cost is the sum of the items. You set the bundle selling price.">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field id="price" label="Sell price">
-                    <Input
-                      id="price"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      required
-                      value={price}
-                      onChange={(event) => setPrice(event.target.value)}
+                  </Section>
+                  <Section title="Images" description={productType === "variable" ? "Upload pictures here, then assign one to each variant." : undefined}>
+                    <div className="flex flex-wrap gap-3">
+                      {images.map((image) => (
+                        <div key={image.id} className="grid gap-1">
+                          <div
+                            className="size-28 rounded-lg border bg-cover bg-center"
+                            style={{ backgroundImage: `url(${image.url})` }}
+                            role="img"
+                            aria-label="Product image"
+                          />
+                          <Button type="button" variant="ghost" size="sm" onClick={() => removeLocalImage(image)}>
+                            Remove
+                          </Button>
+                        </div>
+                      ))}
+                      <label className="grid size-28 cursor-pointer place-items-center rounded-lg border border-dashed text-muted-foreground hover:bg-muted/40">
+                        <span className="grid justify-items-center gap-1 text-sm">
+                          <Plus className="size-5" />
+                          Upload
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          className="sr-only"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0]
+                            if (file) addLocalImage(file)
+                            event.target.value = ""
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </Section>
+                  {productType === "bundle" ? (
+                    <ProductPricingFields
+                      cost={String(bundleCost)}
+                      price={price}
+                      taxes={taxes}
+                      currency={business.currency}
+                      baseName={baseName}
+                      costId="create-cost"
+                      onCost={() => undefined}
+                      onPrice={setPrice}
+                      extra={
+                        <div className="rounded-lg border p-3 text-sm sm:col-span-2">
+                          <div>Item cost {money(bundleCost, business.currency)}</div>
+                          <div>Combined retail {money(bundleRetail, business.currency)}</div>
+                          <div>Savings {money(Math.max(bundleRetail - (Number(price) || 0), 0), business.currency)}</div>
+                        </div>
+                      }
                     />
-                  </Field>
-                  <Field id="sku" label="SKU">
-                    <Input id="sku" required value={sku} onChange={(event) => setSku(event.target.value)} />
-                  </Field>
-                  <div className="rounded-lg border p-3 text-sm sm:col-span-2">
-                    <div>Item cost {money(bundleCost, business.currency)}</div>
-                    <div>Combined retail {money(bundleRetail, business.currency)}</div>
-                    <div>Savings {money(Math.max(bundleRetail - (Number(price) || 0), 0), business.currency)}</div>
-                  </div>
+                  ) : (
+                    <ProductPricingFields
+                      cost={cost}
+                      price={price}
+                      taxes={taxes}
+                      currency={business.currency}
+                      baseName={baseName}
+                      costId="create-cost"
+                      onCost={setCost}
+                      onPrice={setPrice}
+                    />
+                  )}
                 </div>
-              </FormSection>
-            </>
-          ) : null}
-
-          <FormSection title="Additional settings" description="Configure shared product defaults.">
-            <div className="-mx-3 divide-y">
-              <SettingsRow label="Tax configuration">
-                <Select value={taxMode} onValueChange={(value) => setTaxMode((value as TaxMode | null) ?? "inherit")}>
-                  <SelectTrigger className="w-44">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="inherit">Inherit</SelectItem>
-                    <SelectItem value="exempt">Exempt</SelectItem>
-                    <SelectItem value="custom">Custom rate</SelectItem>
-                  </SelectContent>
-                </Select>
-              </SettingsRow>
-              {taxMode === "custom" ? (
-                <SettingsRow label="Tax rate %">
-                  <Input
-                    className="w-44"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.001"
-                    value={taxRate}
-                    onChange={(event) => setTaxRate(event.target.value)}
-                  />
-                </SettingsRow>
-              ) : null}
-              <SettingsRow label="Unit of measurement">
-                <Input className="w-44" value={unit} onChange={(event) => setUnit(event.target.value)} />
-              </SettingsRow>
-              <SettingsRow label="Sort order">
-                <Input
-                  className="w-44"
-                  type="number"
-                  value={sortOrder}
-                  onChange={(event) => setSortOrder(event.target.value)}
-                />
-              </SettingsRow>
-              <SettingsRow label="Listed in catalogue">
-                <Switch id="listed" checked={listed} onCheckedChange={setListed} />
-              </SettingsRow>
+              )}
             </div>
-          </FormSection>
-            </div>
-          </div>
-          <div className="mt-auto flex justify-end gap-2 border-t bg-background p-4">
-            <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button type="submit" form="new-product-form" disabled={pending}>
-              {pending ? "Saving…" : "Create product"}
-            </Button>
-          </div>
-        </form>
+            <SheetFooter className="shrink-0 flex-row gap-2 px-4 py-3">
+              <Button type="button" variant="outline" className="flex-1" onClick={onCancel}>
+                Cancel
+              </Button>
+              <Button type="submit" className="flex-1" disabled={pending || loading}>
+                {pending ? "Saving…" : "Create product"}
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
 
       <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
         <DialogContent className="sm:max-w-md">
@@ -827,15 +1019,15 @@ export function ProductCreateView({
             <DialogTitle>Bulk edit {selectedVariantIds.length} variants</DialogTitle>
           </DialogHeader>
           <div className="grid gap-3">
-            <Field id="bulk-price" label="Sell price">
-              <Input id="bulk-price" value={bulkPrice} placeholder="Leave blank to keep" onChange={(event) => setBulkPrice(event.target.value)} />
+            <Field label="Sell price" htmlFor="bulk-price">
+              <Input id="bulk-price" value={bulkPrice} placeholder="Leave blank to keep" onValueChange={setBulkPrice} />
             </Field>
-            <Field id="bulk-cost" label="Cost">
-              <Input id="bulk-cost" value={bulkCost} placeholder="Leave blank to keep" onChange={(event) => setBulkCost(event.target.value)} />
+            <Field label="Cost" htmlFor="bulk-cost">
+              <Input id="bulk-cost" value={bulkCost} placeholder="Leave blank to keep" onValueChange={setBulkCost} />
             </Field>
-            <Field id="bulk-status" label="Status">
+            <Field label="Status" htmlFor="bulk-status">
               <Select value={bulkStatus} onValueChange={(value) => setBulkStatus(value ?? "active")}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger id="bulk-status" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -855,7 +1047,6 @@ export function ProductCreateView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      </div>
     </>
   )
 }
@@ -910,7 +1101,7 @@ function VariantGroup({
                   className="mt-1"
                   aria-label={`SKU for ${variantLabel(variant)}`}
                   value={variant.sku}
-                  onChange={(event) => onChange({ ...variant, sku: event.target.value })}
+                  onValueChange={(value) => onChange({ ...variant, sku: value })}
                 />
               </TableCell>
               <TableCell>
@@ -920,7 +1111,7 @@ function VariantGroup({
                   min="0"
                   step="0.01"
                   value={variant.price}
-                  onChange={(event) => onChange({ ...variant, price: event.target.value })}
+                  onValueChange={(value) => onChange({ ...variant, price: value })}
                 />
               </TableCell>
               <TableCell>
@@ -930,7 +1121,7 @@ function VariantGroup({
                   min="0"
                   step="0.01"
                   value={variant.cost}
-                  onChange={(event) => onChange({ ...variant, cost: event.target.value })}
+                  onValueChange={(value) => onChange({ ...variant, cost: value })}
                 />
               </TableCell>
               <TableCell>
@@ -980,7 +1171,7 @@ function OptionEditor({
           aria-label="Option name"
           placeholder="Option name"
           value={option.name}
-          onChange={(event) => onName(event.target.value)}
+          onValueChange={onName}
         />
         <Button type="button" variant="ghost" onClick={onRemove}>
           Remove
@@ -1003,7 +1194,7 @@ function OptionEditor({
           <Input
             value={draft}
             placeholder="Add value"
-            onChange={(event) => setDraft(event.target.value)}
+            onValueChange={setDraft}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault()
@@ -1016,131 +1207,6 @@ function OptionEditor({
           </Button>
         </div>
       </div>
-    </div>
-  )
-}
-
-function CreatableCombobox({
-  id,
-  items,
-  valueId,
-  valueName,
-  placeholder,
-  onSelect,
-}: {
-  id: string
-  items: { id: string; name: string }[]
-  valueId: string
-  valueName: string
-  placeholder: string
-  onSelect: (id: string, name: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState("")
-  const selected = items.find((item) => item.id === valueId)
-  const label = selected?.name || valueName
-  const filtered = items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()))
-  const canCreate =
-    query.trim() !== "" && !items.some((item) => item.name.toLowerCase() === query.trim().toLowerCase())
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        id={id}
-        render={
-          <Button type="button" variant="outline" className="w-full justify-between font-normal" />
-        }
-      >
-        <span className={cn("truncate", !label && "text-muted-foreground")}>{label || placeholder}</span>
-        <ChevronDown className="size-4 opacity-50" />
-      </PopoverTrigger>
-      <PopoverContent align="start" className="z-[80] w-80 p-0">
-        <Command>
-          <CommandInput placeholder={placeholder} value={query} onValueChange={setQuery} />
-          <CommandList>
-            <CommandEmpty>No matches.</CommandEmpty>
-            <CommandGroup>
-              {filtered.map((item) => (
-                <CommandItem
-                  key={item.id}
-                  value={item.name}
-                  data-checked={item.id === valueId}
-                  onSelect={() => {
-                    onSelect(item.id, item.name)
-                    setQuery("")
-                    setOpen(false)
-                  }}
-                >
-                  {item.name}
-                </CommandItem>
-              ))}
-              {canCreate ? (
-                <CommandItem
-                  value={`create ${query}`}
-                  onSelect={() => {
-                    onSelect("", query.trim())
-                    setQuery("")
-                    setOpen(false)
-                  }}
-                >
-                  Create “{query.trim()}”
-                </CommandItem>
-              ) : null}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function FormSection({
-  title,
-  description,
-  action,
-  children,
-}: {
-  title: string
-  description?: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <Card size="sm" className="shadow-sm">
-      <CardHeader className={description ? "border-b" : undefined}>
-        <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
-        {action ? <CardAction>{action}</CardAction> : null}
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  )
-}
-
-function Field({
-  id,
-  label,
-  className,
-  children,
-}: {
-  id: string
-  label: string
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-    </div>
-  )
-}
-
-function SettingsRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 px-4 py-3">
-      <div className="text-sm">{label}</div>
-      {children}
     </div>
   )
 }
