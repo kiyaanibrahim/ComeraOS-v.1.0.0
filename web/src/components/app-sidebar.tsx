@@ -204,34 +204,18 @@ function SidebarNav() {
   const connectedModules = (shell.businessId ? extensionModules(shell.businessId) : []).filter((module) =>
     connected.has(module.id),
   )
-  const mainApps = connectedModules
-    .filter((module) => module.id === "analytics" || module.id === "reporting")
-    .map((module) => {
-      const Icon = sectionIcons[module.title] ?? PuzzleIcon
-      const drills = module.id === "analytics"
-      return {
-        title: module.title,
-        url: module.items[0]?.href ?? "#",
-        icon: <Icon />,
-        drill: drills,
-        isActive: routeModule?.title === module.title,
-        onSelect: drills ? () => openModule(module.title) : undefined,
-      }
-    })
-  const extensionItems = connectedModules
-    .filter((module) => module.id !== "analytics" && module.id !== "reporting")
-    .map((module) => {
-      const Icon = sectionIcons[module.title] ?? PuzzleIcon
-      const drills = module.drill !== false
-      return {
-        title: module.title,
-        url: module.items[0]?.href ?? "#",
-        icon: <Icon />,
-        drill: drills,
-        isActive: routeModule?.title === module.title,
-        onSelect: drills ? () => openModule(module.title) : undefined,
-      }
-    })
+  const mainApps = connectedModules.map((module) => {
+    const Icon = sectionIcons[module.title] ?? PuzzleIcon
+    const drills = module.drill !== false
+    return {
+      title: module.title,
+      url: module.items[0]?.href ?? "#",
+      icon: <Icon />,
+      drill: drills,
+      isActive: routeModule?.title === module.title,
+      onSelect: drills ? () => openModule(module.title) : undefined,
+    }
+  })
   const reduceMotion = useReducedMotion()
   const slide =
     reduceMotion || motionDirection === "idle" ? false : { opacity: 0, x: motionDirection === "forward" ? 16 : -16 }
@@ -276,7 +260,6 @@ function SidebarNav() {
                   icon: <LayoutGridIcon />,
                   isActive: routeModule?.id === "apps",
                 },
-                ...extensionItems,
               ]}
             />
           ) : null}

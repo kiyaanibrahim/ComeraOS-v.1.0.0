@@ -82,12 +82,10 @@ function cashierEntry(data: SetupData, registerId: string): MenuEntry {
   return {
     label: "Assign cashier",
     action: { type: "assign-cashier", registerId },
-    disabled: !data.isOwner || data.employees.length === 0,
+    disabled: !data.isOwner,
     reason: !data.isOwner
       ? data.company.kind === "personal" ? "Only the owner can assign cashiers." : "Only the company owner can assign cashiers."
-      : data.employees.length === 0
-        ? "Add people in the Staff view first."
-        : undefined,
+      : undefined,
   }
 }
 
@@ -95,12 +93,10 @@ function staffEntry(data: SetupData, locationId: string, label = "Assign staff")
   return {
     label,
     action: { type: "assign-staff", storeId: locationId },
-    disabled: !data.isOwner || data.employees.length === 0,
+    disabled: !data.isOwner,
     reason: !data.isOwner
       ? data.company.kind === "personal" ? "Only the owner can assign staff." : "Only the company owner can assign staff."
-      : data.employees.length === 0
-        ? "Add people in the Staff view first."
-        : undefined,
+      : undefined,
   }
 }
 

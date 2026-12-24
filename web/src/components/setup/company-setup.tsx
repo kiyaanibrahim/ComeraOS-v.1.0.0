@@ -912,6 +912,7 @@ export function CompanySetup({
             setDialog(null)
             await load()
           }}
+          onReload={load}
         />
       ) : null}
     </div>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -77,16 +77,18 @@ export function SetupDialog({
   data,
   onClose,
   onSaved,
+  onReload,
 }: {
   action: SetupAction
   data: SetupData
   onClose: () => void
   onSaved: () => Promise<void>
+  onReload: () => Promise<void>
 }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="sm:max-w-lg">
-        <DialogBody key={JSON.stringify(action)} action={action} data={data} onClose={onClose} onSaved={onSaved} />
+        <DialogBody key={JSON.stringify(action)} action={action} data={data} onClose={onClose} onSaved={onSaved} onReload={onReload} />
       </DialogContent>
     </Dialog>
   )
@@ -97,14 +99,17 @@ function DialogBody({
   data,
   onClose,
   onSaved,
+  onReload,
 }: {
   action: SetupAction
   data: SetupData
   onClose: () => void
   onSaved: () => Promise<void>
+  onReload: () => Promise<void>
 }) {
   const supabase = createClient()
   const [saving, setSaving] = useState(false)
+  const [addingStaff, setAddingStaff] = useState<string | null>(null)
 
   async function finish(error: { message: string } | null, success: string) {
     setSaving(false)
@@ -466,6 +471,38 @@ function DialogBody({
     )
   }
 
+  if (addingStaff) {
+    return (
+      <EmployeeForm
+        data={data}
+        current={null}
+        initialManager={null}
+        initialTitle={addingStaff}
+        saving={saving}
+        onClose={() => setAddingStaff(null)}
+        onSave={async (draft) => {
+          setSaving(true)
+          const result = await supabase.from("company_employees").insert({
+            company_id: data.company.id,
+            display_name: draft.name,
+            email: draft.email || null,
+            phone: draft.phone || null,
+            job_title: draft.title || null,
+            reports_to_id: draft.reportsToId,
+          })
+          setSaving(false)
+          if (result.error) {
+            toast.error(result.error.message)
+            return
+          }
+          toast.success("Staff added.")
+          await onReload()
+          setAddingStaff(null)
+        }}
+      />
+    )
+  }
+
   if (action.type === "assign-company") {
     return (
       <AssignForm
@@ -477,6 +514,7 @@ function DialogBody({
         locked={[{ id: "owner", name: data.ownerName || "Owner", role: "Owner" }]}
         saving={saving}
         onClose={onClose}
+        onAddStaff={data.isOwner ? () => setAddingStaff("Staff") : undefined}
         onAssign={async (employeeId) => {
           setSaving(true)
           const result = await supabase
@@ -508,6 +546,7 @@ function DialogBody({
         role="Manager"
         saving={saving}
         onClose={onClose}
+        onAddStaff={data.isOwner ? () => setAddingStaff("Manager") : undefined}
         onAssign={async (employeeId) => {
           setSaving(true)
           const result = await supabase
@@ -540,6 +579,7 @@ function DialogBody({
         role="Cashier"
         saving={saving}
         onClose={onClose}
+        onAddStaff={data.isOwner ? () => setAddingStaff("Cashier") : undefined}
         onAssign={async (employeeId) => {
           setSaving(true)
           const result = await supabase
@@ -572,6 +612,7 @@ function DialogBody({
         role="Staff"
         saving={saving}
         onClose={onClose}
+        onAddStaff={data.isOwner ? () => setAddingStaff("Staff") : undefined}
         onAssign={async (employeeId) => {
           setSaving(true)
           const result = await supabase
@@ -960,6 +1001,7 @@ function AssignForm({
   locked = [],
   saving,
   onClose,
+  onAddStaff,
   onAssign,
   onRemove,
 }: {
@@ -971,6 +1013,7 @@ function AssignForm({
   locked?: { id: string; name: string; role?: string }[]
   saving: boolean
   onClose: () => void
+  onAddStaff?: () => void
   onAssign: (employeeId: string) => Promise<void>
   onRemove: (employeeId: string) => Promise<void>
 }) {
@@ -979,6 +1022,11 @@ function AssignForm({
   const [pendingId, setPendingId] = useState<string | null>(null)
   const items = Object.fromEntries(available.map((employee) => [employee.id, employee.title ? `${employee.name} · ${employee.title}` : employee.name]))
   const listed = assigned.length > 0 || locked.length > 0
+  const availableKey = available.map((employee) => employee.id).join(",")
+  useEffect(() => {
+    if (employeeId && available.some((employee) => employee.id === employeeId)) return
+    setEmployeeId(available[0]?.id ?? "")
+  }, [available, availableKey, employeeId])
   return (
     <>
       <DialogHeader>
@@ -1050,9 +1098,20 @@ function AssignForm({
           </Select>
         </Field>
       ) : (
-        <p className="text-sm text-muted-foreground">Everyone in the staff directory is already assigned, or the staff directory is empty.</p>
+        <p className="text-sm text-muted-foreground">
+          {data.employees.length === 0
+            ? onAddStaff
+              ? "The staff directory is empty. Add someone, then assign them."
+              : "The staff directory is empty."
+            : "Everyone in the staff directory is already assigned."}
+        </p>
       )}
       <DialogFooter>
+        {onAddStaff ? (
+          <Button type="button" variant="outline" className="sm:mr-auto" disabled={saving} onClick={onAddStaff}>
+            Add staff
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" onClick={onClose}>Close</Button>
         <Button type="button" disabled={saving || employeeId === ""} onClick={() => void onAssign(employeeId)}>
           {saving ? "Saving…" : "Assign"}
