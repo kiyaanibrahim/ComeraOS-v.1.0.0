@@ -409,7 +409,9 @@ function RegisterFloor({
           {visible.map((place) => {
             const state = registerState(place)
             const href = place.registerId
-              ? `${snapshot.base}/pos?register=${place.registerId}`
+              ? state === "closed"
+                ? `${snapshot.base}/pos/register?register=${place.registerId}`
+                : `${snapshot.base}/pos?register=${place.registerId}`
               : `${snapshot.base}/pos`
             const detail = state === "overdue"
               ? `Open for ${place.openHours}h`

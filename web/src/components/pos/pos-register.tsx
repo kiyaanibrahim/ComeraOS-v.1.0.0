@@ -1,7 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { CashCounter, countPayload, countTotal, emptyCount } from "@/components/pos/pos-cash"
 import { PosScreen } from "@/components/pos/pos-screen"
@@ -12,6 +13,7 @@ import { toast } from "@/components/ui/sonner"
 import { money } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { cn } from "@/lib/utils"
 
 type LocationRow = {
   id: string
@@ -117,6 +119,9 @@ export function PosRegister({ businessKey }: { businessKey: string }) {
 }
 
 function RegisterDesk({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+  const searchParams = useSearchParams()
+  const requestedRegister = searchParams.get("register")
+  const focusedCard = useRef<HTMLDivElement | null>(null)
   const [locations, setLocations] = useState<LocationRow[]>([])
   const [registers, setRegisters] = useState<RegisterRow[]>([])
   const [sessions, setSessions] = useState<SessionView[]>([])
@@ -254,6 +259,14 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
   }, [placeName, registers, sessionByRegister])
   const activeSession = sessionByRegister.get(registerId) ?? null
   const activeRegister = registers.find((row) => row.id === registerId) ?? null
+  const focusedRegister = requestedRegister && registers.some((row) => row.id === requestedRegister)
+    ? requestedRegister
+    : null
+
+  useEffect(() => {
+    if (!focusedRegister) return
+    focusedCard.current?.scrollIntoView({ block: "center", behavior: "smooth" })
+  }, [focusedRegister, registers.length])
 
   function setDenom(value: number, raw: string) {
     const qty = Math.max(0, Math.floor(Number(raw) || 0))
@@ -388,7 +401,10 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
           const title = placeName(row.location_id)
           return (
             <Fragment key={row.id}>
-              <Card>
+              <Card
+                ref={focusedRegister === row.id ? focusedCard : undefined}
+                className={cn(focusedRegister === row.id && "ring-2 ring-foreground/40")}
+              >
                 <CardHeader>
                   <div className="flex items-start justify-between gap-3">
                     <div>
