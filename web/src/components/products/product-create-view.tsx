@@ -415,7 +415,7 @@ export function ProductCreateView({
     const uploaded = new Map<string, string>()
     for (const [index, image] of images.entries()) {
       const path = `${business.id}/${productId}/${randomUUID()}-${image.file.name.replace(/[^\w.-]+/g, "-")}`
-      const stored = await supabase.storage.from("product-images").upload(path, image.file)
+      const stored = await supabase.storage.from("product-images").upload(path, image.file, { contentType: image.file.type })
       if (stored.error) throw stored.error
       const inserted = await supabase.from("product_images").insert({
         business_id: business.id,
@@ -424,7 +424,10 @@ export function ProductCreateView({
         sort_order: index,
         is_primary: index === 0,
       })
-      if (inserted.error) throw inserted.error
+      if (inserted.error) {
+        await supabase.storage.from("product-images").remove([path])
+        throw inserted.error
+      }
       uploaded.set(image.id, path)
     }
 

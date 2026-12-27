@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { money } from "@/lib/flow/format"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { removeUnreferencedProductImages, signProductImageUrl, signProductImageUrls } from "@/lib/storage"
 import { randomUUID } from "@/lib/utils"
 type ImageRow = { id: string; path: string; url: string; label?: string }
 type OptionValue = { id: string; value: string }
@@ -185,16 +186,18 @@ export function EditProductSheet({
           }
         }),
       )
-      const toImage = (image: { id: string; path: string }): ImageRow => ({
-        id: image.id,
-        path: image.path,
-        url: supabase.storage.from("product-images").getPublicUrl(image.path).data.publicUrl,
-      })
       const familyId = product.product_type === "variant" ? product.parent_id : product.product_type === "variable" ? requestedId : null
       const parentGallery = familyId
         ? await supabase.from("product_images").select("id, path").eq("business_id", business.id).eq("product_id", familyId).order("sort_order")
         : null
-      setImages((parentGallery?.data ?? imageRes.data ?? []).map(toImage))
+      const gallery = parentGallery?.data ?? imageRes.data ?? []
+      let signed = new Map<string, string>()
+      try {
+        signed = await signProductImageUrls(supabase, gallery.map((image) => image.path))
+      } catch (signError) {
+        toast.error(signError instanceof Error ? signError.message : "Could not load product images.")
+      }
+      setImages(gallery.map((image) => ({ id: image.id, path: image.path, url: signed.get(image.path) ?? "" })))
       const familyData = familyId ? await loadFamily(supabase, business.id, familyId) : null
       setFamily(familyData)
       const siblingIds = familyData?.siblings.map((variant) => variant.id) ?? []
@@ -249,7 +252,7 @@ export function EditProductSheet({
     const ownerId = family?.parentId ?? editingId
     if (!ownerId) return
     const path = `${business.id}/${ownerId}/${randomUUID()}-${file.name.replace(/[^\w.-]+/g, "-")}`
-    const uploaded = await supabase.storage.from("product-images").upload(path, file)
+    const uploaded = await supabase.storage.from("product-images").upload(path, file, { contentType: file.type })
     if (uploaded.error) {
       toast.error(uploaded.error.message)
       return
@@ -260,24 +263,32 @@ export function EditProductSheet({
       .select("id, path")
       .single()
     if (error) {
+      await supabase.storage.from("product-images").remove([path])
       toast.error(error.message)
       return
     }
+    let url = ""
+    try {
+      url = await signProductImageUrl(supabase, data.path)
+    } catch (signError) {
+      toast.error(signError instanceof Error ? signError.message : "Could not load that image.")
+    }
     setImages((current) => [
       ...current,
-      { id: data.id, path: data.path, url: supabase.storage.from("product-images").getPublicUrl(data.path).data.publicUrl },
+      { id: data.id, path: data.path, url },
     ])
   }
 
   async function removeImage(image: ImageRow) {
-    const removed = await supabase.storage.from("product-images").remove([image.path])
-    if (removed.error) {
-      toast.error(removed.error.message)
-      return
-    }
     const { error } = await supabase.from("product_images").delete().eq("business_id", business.id).eq("path", image.path)
     if (error) {
       toast.error(error.message)
+      return
+    }
+    try {
+      await removeUnreferencedProductImages(supabase, business.id, [image.path])
+    } catch (removeError) {
+      toast.error(removeError instanceof Error ? removeError.message : "Could not remove that image.")
       return
     }
     setImages((current) => current.filter((item) => item.path !== image.path))
@@ -285,6 +296,7 @@ export function EditProductSheet({
   }
 
   async function assignImage(variantId: string, image: ImageRow) {
+    const previous = assigned[variantId]
     const cleared = await supabase.from("product_images").delete().eq("business_id", business.id).eq("product_id", variantId)
     if (cleared.error) {
       toast.error(cleared.error.message)
@@ -300,6 +312,13 @@ export function EditProductSheet({
     if (inserted.error) {
       toast.error(inserted.error.message)
       return
+    }
+    if (previous && previous !== image.path) {
+      try {
+        await removeUnreferencedProductImages(supabase, business.id, [previous])
+      } catch (removeError) {
+        toast.error(removeError instanceof Error ? removeError.message : "Could not remove that image.")
+      }
     }
     setAssigned((current) => ({ ...current, [variantId]: image.path }))
   }
