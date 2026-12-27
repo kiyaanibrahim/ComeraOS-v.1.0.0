@@ -15,6 +15,7 @@ import {
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { money, quantity } from "@/lib/flow/format"
 import { paymentLabel } from "@/lib/print/receipt"
+import { formatInZone } from "@/lib/zoned-time"
 
 export type BillLineView = {
   id: string
@@ -48,25 +49,8 @@ export type BillSheetBill = {
   updatedAt: string
 }
 
-function zone(timeZone: string) {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone })
-    return timeZone
-  } catch {
-    return "UTC"
-  }
-}
-
 export function billWhen(value: string | null, timeZone: string) {
-  if (!value) return "—"
-  return new Date(value).toLocaleString("en-GB", {
-    timeZone: zone(timeZone),
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  })
+  return formatInZone(value, timeZone)
 }
 
 function Note({ label, value, detail }: { label: string; value: string; detail?: string }) {
@@ -88,10 +72,10 @@ function taxLabel(subtotal: number, discount: number, tax: number) {
   return `Tax @ ${shown}%`
 }
 
-const lineGrid = "grid w-full"
+const lineGrid = "grid w-full min-w-0"
 const lineColumns = {
-  gridTemplateColumns: "1.75rem max-content 4.5rem minmax(5.5rem,1fr) minmax(6.5rem,1fr) minmax(6.5rem,1fr) minmax(6.5rem,1fr) 6.25rem",
-  columnGap: "1.25rem",
+  gridTemplateColumns: "1.5rem minmax(0,1.6fr) 3.5rem minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)",
+  columnGap: "0.75rem",
 } as const
 
 export function BillSheet({
@@ -159,7 +143,7 @@ export function BillSheet({
       <SheetContent
         side="right"
         showCloseButton={false}
-        className="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
+        className="w-full max-w-full gap-0 overflow-x-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-5xl"
       >
         <SheetHeader className="sticky top-0 z-10 border-b bg-popover px-5 py-4">
           <div className="flex items-center justify-between gap-3">
@@ -208,7 +192,7 @@ export function BillSheet({
             )}
           </div>
         </SheetHeader>
-        <div className="flex flex-col gap-4 px-5 py-4">
+        <div className="flex min-w-0 flex-col gap-4 px-5 py-4">
           {loading || !bill ? (
             <p className="text-sm text-muted-foreground">Loading bill…</p>
           ) : (
@@ -237,7 +221,7 @@ export function BillSheet({
               </div>
 
               <section className="overflow-hidden rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-                <div className="overflow-x-auto">
+                <div className="min-w-0 overflow-x-auto">
                   <div className={lineGrid} style={lineColumns}>
                     {["#", "Product", "Qty", "Total tax", "Unit cost", "Sales price", "Total cost", "Total"].map((label, index) => (
                       <span key={label} className={`border-b pb-2 text-xs text-muted-foreground ${index > 1 ? "text-right" : ""}`}>
@@ -248,9 +232,9 @@ export function BillSheet({
                     {lines.map((line, index) => (
                       <Fragment key={line.id}>
                         <span className="border-b py-2.5 text-sm tabular-nums text-muted-foreground">{index + 1}</span>
-                        <span className="border-b py-2.5 text-sm">
-                          <span className="block">{line.description}</span>
-                          {line.code ? <span className="block text-xs text-muted-foreground">{line.code}</span> : null}
+                        <span className="min-w-0 border-b py-2.5 text-sm">
+                          <span className="block truncate">{line.description}</span>
+                          {line.code ? <span className="block truncate text-xs text-muted-foreground">{line.code}</span> : null}
                         </span>
                         <span className="border-b py-2.5 text-right text-sm tabular-nums">{quantity(line.quantity)} pcs</span>
                         <span className="border-b py-2.5 text-right text-sm tabular-nums">{money(line.lineTax, currency)}</span>

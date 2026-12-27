@@ -9,8 +9,10 @@ import { PosScreen } from "@/components/pos/pos-screen"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { PageSkeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/sonner"
 import { money } from "@/lib/flow/format"
+import { formatInZone } from "@/lib/zoned-time"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import { cn } from "@/lib/utils"
@@ -58,23 +60,13 @@ function openDuration(opened: string, now: number) {
   return rest ? `${hours}h ${rest}m` : `${hours}h`
 }
 
-function businessZone(timeZone: string) {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone })
-    return timeZone
-  } catch {
-    return "UTC"
-  }
-}
-
 function openedClock(opened: string, timeZone: string) {
-  return new Date(opened).toLocaleString("en-US", {
-    timeZone: businessZone(timeZone),
+  return formatInZone(opened, timeZone, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  })
+  }, "en-US")
 }
 function totalsFor(view: SessionView): SessionTotals {
   const succeeded = view.payments.filter((row) => row.status === "succeeded")
@@ -132,8 +124,10 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
   const [cashCount, setCashCount] = useState(() => emptyCount(business.currency))
   const [userId, setUserId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [listReady, setListReady] = useState(false)
 
   const load = useCallback(async () => {
+    try {
     const [locationRes, registerRes, authRes] = await Promise.all([
       supabase
         .from("locations")
@@ -222,6 +216,11 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
         cashMoveNet: netBySession.get(row.id) ?? 0,
       })),
     )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load registers")
+    } finally {
+      setListReady(true)
+    }
   }, [business.id, supabase])
 
   useEffect(() => {
@@ -351,6 +350,8 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
       setBusy(false)
     }
   }
+
+  if (!listReady) return <PageSkeleton />
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">

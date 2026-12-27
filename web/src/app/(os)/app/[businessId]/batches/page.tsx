@@ -1,22 +1,21 @@
 import { Suspense } from "react"
 
-import { ModulePage } from "@/components/shell/ModulePage"
+import { BatchDesk } from "@/components/inventory/batch-desk"
 import { PageSkeleton } from "@/components/ui/skeleton"
 
-export default function Page() {
+export default function Page({
+  params,
+}: {
+  params: Promise<{ businessId: string }>
+}) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <Screen />
+      <Desk params={params} />
     </Suspense>
   )
 }
 
-async function Screen() {
-  return (
-    <ModulePage
-      section="Inventory"
-      title="Batches"
-      description="Lot and batch tracking for inventory."
-    />
-  )
+async function Desk({ params }: { params: Promise<{ businessId: string }> }) {
+  const { businessId } = await params
+  return <BatchDesk businessKey={businessId} />
 }

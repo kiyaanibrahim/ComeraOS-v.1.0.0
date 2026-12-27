@@ -11,9 +11,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { CompanySettings } from "@/components/company-settings"
 import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { settingsItems } from "@/lib/nav"
 import { useBusiness } from "@/lib/flow/use-business"
+import { removeBusinessStorage } from "@/lib/storage"
 
 const descriptions: Record<string, string> = {
   "Business config": "Name, currency, locale, and timezone.",
@@ -47,6 +49,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
   const { supabase, user, business, error } = useBusiness(businessKey)
   const [summary, setSummary] = useState("Loading business settings…")
   const [setup, setSetup] = useState<SetupSummary | null>(null)
+  const [mapOpen, setMapOpen] = useState(false)
 
   useEffect(() => {
     if (!business) return
@@ -105,7 +108,7 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       const parts = [
         next.company,
         next.industry,
-        `${next.stores.length + next.warehouses.length} location${next.stores.length + next.warehouses.length === 1 ? "" : "s"}`,
+        `${next.stores.length} location${next.stores.length === 1 ? "" : "s"}`,
         `${next.registers.length} register${next.registers.length === 1 ? "" : "s"}`,
         `${next.staff} staff`,
         next.plan,
@@ -127,14 +130,21 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
       pushIslandConfirm(
         `${title} and its records will be deleted for good.`,
         () => {
-          void supabase.rpc("delete_business", { p_business_id: business.id }).then(({ error: deleteError }) => {
+          void (async () => {
+            try {
+              await removeBusinessStorage(supabase, business.id)
+            } catch (storageError) {
+              pushIslandToast(storageError instanceof Error ? storageError.message : "Could not remove business files.", "error")
+              return
+            }
+            const { error: deleteError } = await supabase.rpc("delete_business", { p_business_id: business.id })
             if (deleteError) {
               pushIslandToast(deleteError.message, "error")
               return
             }
             pushIslandToast(`${title} deleted.`, "success")
             router.push("/app")
-          })
+          })()
         },
         { label: "Delete forever", destructive: true },
       )
@@ -168,9 +178,9 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
               {setup.companyId ? (
                 <>
                   {" "}
-                  <Link href={`/app?setup=${setup.companyId}`} className="text-foreground underline-offset-4 hover:underline">
+                  <button type="button" className="text-foreground underline-offset-4 hover:underline" onClick={() => setMapOpen(true)}>
                     Operations map
-                  </Link>
+                  </button>
                 </>
               ) : null}
             </CardDescription>
@@ -199,6 +209,13 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
           </Link>
         ))}
       </div>
+      {setup?.companyId ? (
+        <CompanySettings
+          companyId={setup.companyId}
+          open={mapOpen}
+          onOpenChange={setMapOpen}
+        />
+      ) : null}
     </div>
   )
 }

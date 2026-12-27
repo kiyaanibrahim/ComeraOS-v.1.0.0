@@ -97,6 +97,8 @@ export function isNavActive(pathname: string, href: string, hrefs: string[]) {
   const path = pathOnly(pathname)
   const target = pathOnly(href)
   if (path === target) return true
+  if (/\/procurement\/new$/.test(path) && /\/procurement\/drafts$/.test(target)) return true
+  if (/\/procurement\/new$/.test(path) && /\/procurement$/.test(target)) return false
   if (/^\/app\/[^/]+$/.test(target)) return false
   if (!path.startsWith(`${target}/`)) return false
   return !hrefs.some((other) => {

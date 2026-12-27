@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { formatInZone } from "@/lib/zoned-time"
 
 type SessionRow = {
   id: string
@@ -47,18 +48,8 @@ type Source = {
   forceClosed: boolean
 }
 
-function businessZone(timeZone: string) {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone })
-    return timeZone
-  } catch {
-    return "UTC"
-  }
-}
-
 function stamp(value: string, timeZone: string) {
-  return new Date(value).toLocaleString("en-GB", {
-    timeZone: businessZone(timeZone),
+  return formatInZone(value, timeZone, {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -107,6 +98,7 @@ function Sessions({ business, supabase }: { business: BusinessRecord; supabase: 
 
   const load = useCallback(async () => {
     setLoading(true)
+    try {
     const [sessionRes, registerRes, locationRes] = await Promise.all([
       supabase
         .from("register_sessions")
@@ -157,7 +149,11 @@ function Sessions({ business, supabase }: { business: BusinessRecord; supabase: 
         }
       }),
     )
-    setLoading(false)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load register sessions")
+    } finally {
+      setLoading(false)
+    }
   }, [business.id, supabase])
 
   useEffect(() => {

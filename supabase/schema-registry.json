@@ -25,7 +25,7 @@
     "/app/[businessId]/inventory": { "tables": ["inventory_balances", "inventory_movements", "products", "locations", "brands", "categories", "suppliers", "product_locations", "product_units", "product_taxes", "business_taxes", "product_images", "product_options", "product_option_values", "product_variant_values"] },
     "/app/[businessId]/products": { "tables": ["products", "brands", "categories", "product_options", "product_option_values", "product_variant_values", "bundle_components", "product_images", "inventory_balances", "locations", "suppliers", "product_locations", "product_units", "product_taxes", "business_taxes"] },
     "/app/[businessId]/categories": { "tables": ["categories"] },
-    "/app/[businessId]/batches": { "tables": ["batches"] },
+    "/app/[businessId]/batches": { "tables": ["batches", "products", "locations"] },
     "/app/[businessId]/financials/revenue": { "tables": ["revenues", "orders", "order_lines", "bills", "bill_lines", "payments", "sale_returns", "customers", "locations"] },
     "/app/[businessId]/financials/purchasing": { "tables": ["shipments", "shipment_lines", "shipment_charges", "supplier_payments", "shipment_returns", "shipment_return_lines", "locations", "suppliers"] },
     "/app/[businessId]/financials/expenses": { "tables": ["expenses", "expense_schedules", "expense_payments", "expense_files", "expense_categories", "loans"] },

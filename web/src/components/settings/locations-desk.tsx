@@ -183,7 +183,10 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
   }, [business, supabase])
 
   useEffect(() => {
-    if (!business) return
+    if (!business) {
+      if (ready) markReady()
+      return
+    }
     let stop = false
     void reload().finally(() => {
       if (!stop) markReady()
@@ -191,7 +194,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
     return () => {
       stop = true
     }
-  }, [business, reload, markReady])
+  }, [business, ready, reload, markReady])
 
   const warehouses = rows.filter((row) => row.kind === "warehouse")
   const warehouseItems = Object.fromEntries(warehouses.map((row) => [row.id, row.name]))
@@ -438,7 +441,7 @@ export function LocationsDesk({ businessKey }: { businessKey: string }) {
       <Card>
         <CardHeader>
           <CardTitle>Sites</CardTitle>
-          <CardDescription>{locationCount(rows)}</CardDescription>
+          <CardDescription>{listReady ? locationCount(rows) : "Loading locations…"}</CardDescription>
         </CardHeader>
         <CardContent>
           <DataTable columns={columns} data={rows} filterColumn="name" filterPlaceholder="Search locations…" empty="Add a store or a warehouse to start." getRowId={(row) => row.id} loading={!listReady} />

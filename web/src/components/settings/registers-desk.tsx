@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { FormSkeleton } from "@/components/ui/skeleton"
+import { FormSkeleton, useListReady } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import {
   Select,
@@ -48,6 +48,7 @@ type RegisterRow = {
 
 export function RegistersDesk({ businessKey }: { businessKey: string }) {
   const { supabase, business, ready, error: loadError } = useBusiness(businessKey)
+  const { ready: listReady, markReady } = useListReady(business?.id)
   const canManage = useCanManage(supabase, business?.id ?? null)
   const [locations, setLocations] = useState<LocationRow[]>([])
   const [registers, setRegisters] = useState<RegisterRow[]>([])
@@ -62,6 +63,7 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
 
   const load = useCallback(async () => {
     if (!business) return
+    try {
     const [locationRes, registerRes, settingsRes] = await Promise.all([
       supabase
         .from("locations")
@@ -96,11 +98,20 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
         places.find((place) => (place.kind === "store" || place.kind === "site") && stockWarehouseId(places, place.id))?.id ||
         "",
     )
-  }, [business, supabase])
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't load registers.")
+    } finally {
+      markReady()
+    }
+  }, [business, markReady, supabase])
 
   useEffect(() => {
+    if (!business) {
+      if (ready) markReady()
+      return
+    }
     void load()
-  }, [load])
+  }, [business, load, markReady, ready])
 
   const placeName = useMemo(() => {
     return (id: string) => {
@@ -205,11 +216,11 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
           <CardDescription>The till sells stock from the store’s inventory.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {!ready ? <FormSkeleton sections={1} /> : null}
-          {ready && stores.length === 0 ? (
+          {!listReady ? <FormSkeleton sections={1} /> : null}
+          {listReady && stores.length === 0 ? (
             <p className="text-sm text-muted-foreground">Add a store and inventory in Locations before adding a register.</p>
           ) : null}
-          {ready && stores.length > 0 ? (
+          {listReady && stores.length > 0 ? (
             <>
               <Input placeholder="Location" value={name} onChange={(event) => setName(event.target.value)} />
               <Select value={storeId} items={storeItems} onValueChange={(value) => setStoreId(value ?? "")}>
@@ -241,9 +252,10 @@ export function RegistersDesk({ businessKey }: { businessKey: string }) {
       <Card>
         <CardHeader>
           <CardTitle>Tills</CardTitle>
-          <CardDescription>{registers.length === 0 ? "No registers yet." : `${registers.length} register${registers.length === 1 ? "" : "s"}.`}</CardDescription>
+          <CardDescription>{!listReady ? "Loading registers…" : registers.length === 0 ? "No registers yet." : `${registers.length} register${registers.length === 1 ? "" : "s"}.`}</CardDescription>
         </CardHeader>
-        {registers.length > 0 ? (
+        {!listReady ? <CardContent><FormSkeleton sections={2} /></CardContent> : null}
+        {listReady && registers.length > 0 ? (
           <CardContent className="flex flex-col gap-3 text-sm">
             {registers.map((row) => (
               <div key={row.id} className="flex items-start justify-between gap-3">
