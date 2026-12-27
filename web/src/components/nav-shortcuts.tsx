@@ -40,6 +40,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/sonner"
+import { useShellShortcuts } from "@/components/shell/shell-data"
 import { coreNav } from "@/lib/nav"
 import { createClient } from "@/lib/supabase/client"
 
@@ -75,9 +76,10 @@ function shortcutIcon(path: string) {
 export function NavShortcuts({ businessKey }: { businessKey: string }) {
   const pathname = usePathname()
   const { isMobile } = useSidebar()
-  const [businessId, setBusinessId] = useState<string | null>(null)
-  const [saved, setSaved] = useState<Shortcut[] | null>(null)
-  const [customized, setCustomized] = useState(false)
+  const seeded = useShellShortcuts(businessKey)
+  const [businessId, setBusinessId] = useState<string | null>(seeded.businessId)
+  const [saved, setSaved] = useState<Shortcut[] | null>(seeded.customized ? seeded.shortcuts : [])
+  const [customized, setCustomized] = useState(seeded.customized)
   const visible = customized ? (saved ?? []).filter((item) => item.path) : defaults
   const pages = coreNav(businessKey).flatMap((section) =>
     section.items.flatMap((item) => {
@@ -116,8 +118,14 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   }, [businessKey])
 
   useEffect(() => {
+    if (seeded.businessId) {
+      setBusinessId(seeded.businessId)
+      setCustomized(seeded.customized)
+      setSaved(seeded.customized ? seeded.shortcuts : [])
+      return
+    }
     void load()
-  }, [load])
+  }, [load, seeded.businessId, seeded.customized, seeded.shortcuts])
 
   async function persist(next: Shortcut[]) {
     if (!businessId) return

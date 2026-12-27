@@ -16,11 +16,12 @@ import {
 } from "@/components/ui/sidebar"
 import { motion, useReducedMotion } from "motion/react"
 
-import { presentBusiness, type Business } from "@/lib/businesses"
 import { NavModule } from "@/components/nav-module"
+import { useShellData } from "@/components/shell/shell-data"
 import { EXTENSIONS_CHANGED, extensionModules, matchModule, moduleByTitle, navForShell } from "@/lib/nav"
 import { accountReturnHref } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
+import type { BusinessShellData } from "@/lib/shell-data"
 import { createClient } from "@/lib/supabase/client"
 import {
   BoxesIcon,
@@ -53,6 +54,24 @@ const sectionIcons: Record<string, LucideIcon> = {
   Admin: ShieldIcon,
 }
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function connectedFrom(businessId: string | null, capabilities: string[]) {
+  if (!businessId) return new Set<string>()
+  const enabled = new Set(capabilities)
+  return new Set(
+    extensionModules(businessId)
+      .filter((module) => module.keys.every((key) => enabled.has(key)))
+      .map((module) => module.id),
+  )
+}
+
+function matchingShellBusiness(businessKey: string | null, business: BusinessShellData | null) {
+  if (!businessKey || !business) return null
+  if (business.record.slug !== businessKey && business.record.id !== businessKey) return null
+  return business
+}
+
 function SidebarNavFallback() {
   return (
     <SidebarHeader>
@@ -65,65 +84,57 @@ function SidebarNav() {
   const pathname = usePathname()
   const router = useRouter()
   const shell = resolveShell(pathname)
-  const [listed, setListed] = React.useState<Business[]>([])
-  const [connected, setConnected] = React.useState<Set<string>>(new Set())
+  const shellData = useShellData()
+  const listed = shellData.businesses
+  const seededBusiness = matchingShellBusiness(shell.businessId, shellData.business)
+  const [loaded, setLoaded] = React.useState<{ key: string; ids: Set<string> } | null>(null)
+  const connected =
+    !shell.businessId
+      ? new Set<string>()
+      : loaded?.key === shell.businessId
+        ? loaded.ids
+        : connectedFrom(shell.businessId, seededBusiness?.capabilities ?? [])
   const business = shell.businessId
     ? listed.find((item) => item.id === shell.businessId) ?? null
     : null
 
   React.useEffect(() => {
-    const supabase = createClient()
-    void supabase
-      .from("businesses")
-      .select("name, slug, company_id, companies(name)")
-      .order("name")
-      .then(({ data, error }) => {
-        if (error || !data) {
-          setListed([])
-          return
-        }
-        setListed(
-          data.map((row) => {
-            const company = Array.isArray(row.companies) ? row.companies[0] : row.companies
-            return {
-              ...presentBusiness(row),
-              companyId: row.company_id,
-              company: company?.name ?? "",
-            }
-          }),
-        )
-      })
-  }, [pathname])
-
-  React.useEffect(() => {
     if (!shell.businessId) return
+    const businessKey = shell.businessId
+    const seeded = matchingShellBusiness(businessKey, shellData.business)
     let stopped = false
     const supabase = createClient()
     async function load() {
-      const business = await supabase.from("businesses").select("id").eq("slug", shell.businessId!).maybeSingle()
-      if (stopped || !business.data) {
-        if (!stopped) setConnected(new Set())
+      const current = matchingShellBusiness(businessKey, shellData.business)?.record
+      let businessId = current?.id ?? null
+      if (!businessId) {
+        const query = supabase.from("businesses").select("id")
+        const lookup = uuidPattern.test(businessKey)
+          ? await query.eq("id", businessKey).maybeSingle()
+          : await query.eq("slug", businessKey).maybeSingle()
+        businessId = lookup.data?.id ?? null
+      }
+      if (stopped) return
+      if (!businessId) {
+        setLoaded({ key: businessKey, ids: new Set() })
         return
       }
       const caps = await supabase
         .from("business_capabilities")
         .select("capability_key, enabled")
-        .eq("business_id", business.data.id)
+        .eq("business_id", businessId)
       if (stopped) return
-      const enabled = new Set((caps.data ?? []).filter((row) => row.enabled).map((row) => row.capability_key))
-      const ids = extensionModules(shell.businessId!)
-        .filter((module) => module.keys.every((key) => enabled.has(key)))
-        .map((module) => module.id)
-      setConnected(new Set(ids))
+      const enabled = (caps.data ?? []).filter((row) => row.enabled).map((row) => row.capability_key)
+      setLoaded({ key: businessKey, ids: connectedFrom(businessKey, enabled) })
     }
-    void load()
+    if (!seeded) void load()
     const onChange = () => void load()
     window.addEventListener(EXTENSIONS_CHANGED, onChange)
     return () => {
       stopped = true
       window.removeEventListener(EXTENSIONS_CHANGED, onChange)
     }
-  }, [pathname, shell.businessId])
+  }, [shell.businessId, shellData.business])
 
   const sections =
     shell.layer === "home" || shell.layer === "settings" || shell.layer === "admin"

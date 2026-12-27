@@ -37,8 +37,11 @@ import {
 import { toast } from "@/components/ui/sonner"
 import { useCanManage } from "@/lib/access"
 import { money, quantity } from "@/lib/flow/format"
+import { formatInZone } from "@/lib/zoned-time"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import type { InventoryCatalog } from "@/lib/desk-load"
+import { signProductImageUrls } from "@/lib/storage"
 
 type Balance = {
   product_id: string
@@ -70,32 +73,69 @@ type Movement = {
   created_at: string
 }
 
-export function InventoryDesk({ businessKey }: { businessKey: string }) {
+function namesFromCatalog(catalog: InventoryCatalog) {
+  return Object.fromEntries(
+    catalog.products.map((product) => [
+      product.id,
+      {
+        sku: product.sku,
+        name: product.name,
+        cost: Number(product.cost),
+        price: Number(product.price),
+        reorder: Number(product.reorder_level),
+        image: null as string | null,
+      },
+    ]),
+  )
+}
+
+export function InventoryDesk({
+  businessKey,
+  initial = null,
+}: {
+  businessKey: string
+  initial?: InventoryCatalog | null
+}) {
   return (
     <FlowFrame
       businessKey={businessKey}
       title="Inventory"
       description="Stock posted when a shipment is delivered. A store sells the in-stock products from its warehouse."
     >
-      {({ business, supabase }) => <Stock business={business} supabase={supabase} />}
+      {({ business, supabase }) => <Stock business={business} supabase={supabase} initial={initial} />}
     </FlowFrame>
   )
 }
 
-function Stock({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+function Stock({
+  business,
+  supabase,
+  initial,
+}: {
+  business: BusinessRecord
+  supabase: FlowClient
+  initial: InventoryCatalog | null
+}) {
   const canManage = useCanManage(supabase, business.id)
-  const [balances, setBalances] = useState<Balance[]>([])
-  const [movements, setMovements] = useState<Movement[]>([])
-  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number; price: number; reorder: number; image: string | null }>>({})
-  const [locations, setLocations] = useState<Record<string, string>>({})
-  const [locationList, setLocationList] = useState<{ id: string; name: string; kind: string }[]>([])
+  const [balances, setBalances] = useState<Balance[]>(initial?.balances ?? [])
+  const [movements, setMovements] = useState<Movement[]>(initial?.movements ?? [])
+  const [names, setNames] = useState<Record<string, { sku: string; name: string; cost: number; price: number; reorder: number; image: string | null }>>(
+    initial ? namesFromCatalog(initial) : {},
+  )
+  const [locations, setLocations] = useState<Record<string, string>>(
+    Object.fromEntries((initial?.locations ?? []).map((location) => [location.id, location.name])),
+  )
+  const [locationList, setLocationList] = useState<{ id: string; name: string; kind: string }[]>(initial?.locations ?? [])
   const [warehouseId, setWarehouseId] = useState("all")
-  const [products, setProducts] = useState<{ id: string; name: string }[]>([])
+  const [products, setProducts] = useState<{ id: string; name: string }[]>(
+    (initial?.products ?? []).map((product) => ({ id: product.id, name: product.name })),
+  )
+  const [imagePaths, setImagePaths] = useState(initial?.imagePaths ?? [])
   const [adjustRow, setAdjustRow] = useState<StockRow | null>(null)
   const [editProductId, setEditProductId] = useState<string | null>(null)
   const [transfer, setTransfer] = useState({ productId: "", fromId: "", toId: "", quantity: "" })
   const [count, setCount] = useState({ productId: "", locationId: "", counted: "" })
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState(Boolean(initial))
 
   const load = useCallback(async () => {
     const [balanceRes, movementRes, productRes, locationRes, imageRes] = await Promise.all([
@@ -128,6 +168,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
     }
     setBalances(balanceRes.data ?? [])
     setMovements(movementRes.data ?? [])
+    setImagePaths(imageRes.data ?? [])
     setNames(
       Object.fromEntries(
         (productRes.data ?? []).map((product) => [
@@ -138,9 +179,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
             cost: Number(product.cost),
             price: Number(product.price),
             reorder: Number(product.reorder_level),
-            image: imageByProduct.has(product.id)
-              ? supabase.storage.from("product-images").getPublicUrl(imageByProduct.get(product.id)!.path).data.publicUrl
-              : null,
+            image: null,
           },
         ]),
       ),
@@ -152,8 +191,45 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
   }, [business.id, supabase])
 
   useEffect(() => {
+    if (initial) return
     void load()
-  }, [load])
+  }, [initial, load])
+
+  useEffect(() => {
+    if (!ready) return
+    let cancelled = false
+    const imageByProduct = new Map<string, { path: string; is_primary: boolean; sort_order: number }>()
+    for (const image of imagePaths) {
+      const current = imageByProduct.get(image.product_id)
+      if (!current || (image.is_primary && !current.is_primary) || (image.is_primary === current.is_primary && image.sort_order < current.sort_order)) {
+        imageByProduct.set(image.product_id, image)
+      }
+    }
+    void signProductImageUrls(
+      supabase,
+      [...imageByProduct.values()].map((image) => image.path),
+    )
+      .then((signed) => {
+        if (cancelled) return
+        setNames((current) =>
+          Object.fromEntries(
+            Object.entries(current).map(([id, product]) => [
+              id,
+              {
+                ...product,
+                image: imageByProduct.has(id) ? signed.get(imageByProduct.get(id)!.path) ?? null : null,
+              },
+            ]),
+          ),
+        )
+      })
+      .catch((signError) => {
+        if (!cancelled) toast.error(signError instanceof Error ? signError.message : "Could not load product images.")
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [imagePaths, ready, supabase])
 
   const warehouses = useMemo(
     () => locationList.filter((location) => location.kind === "warehouse"),
@@ -200,7 +276,7 @@ function Stock({ business, supabase }: { business: BusinessRecord; supabase: Flo
         ...row,
         product: names[row.product_id]?.name ?? "Product",
         detail: row.reference ? `${row.reason} · ${row.reference}` : row.reason,
-        when: new Date(row.created_at).toLocaleString(),
+        when: formatInZone(row.created_at, business.timezone),
       })),
     [movements, names],
   )

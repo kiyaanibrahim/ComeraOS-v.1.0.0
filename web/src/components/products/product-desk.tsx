@@ -34,6 +34,8 @@ import { toast } from "@/components/ui/sonner"
 import { margin } from "@/lib/flow/cost"
 import { money, quantity } from "@/lib/flow/format"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import type { ProductCatalog } from "@/lib/desk-load"
+import { removeUnreferencedProductImages, signProductImageUrls } from "@/lib/storage"
 
 type ProductRow = {
   id: string
@@ -69,7 +71,13 @@ const TYPE_LABEL: Record<string, string> = {
   bundle: "Bundle",
   variant: "Variant",
 }
-export function ProductDesk({ businessKey }: { businessKey: string }) {
+export function ProductDesk({
+  businessKey,
+  initial = null,
+}: {
+  businessKey: string
+  initial?: ProductCatalog | null
+}) {
   const [creatingOpen, setCreatingOpen] = useState(false)
   return (
     <FlowFrame
@@ -81,6 +89,7 @@ export function ProductDesk({ businessKey }: { businessKey: string }) {
         <ProductEditor
           business={business}
           supabase={supabase}
+          initial={initial}
           creatingOpen={creatingOpen}
           setCreatingOpen={setCreatingOpen}
         />
@@ -92,27 +101,30 @@ export function ProductDesk({ businessKey }: { businessKey: string }) {
 function ProductEditor({
   business,
   supabase,
+  initial,
   creatingOpen,
   setCreatingOpen,
 }: {
   business: BusinessRecord
   supabase: FlowClient
+  initial: ProductCatalog | null
   creatingOpen: boolean
   setCreatingOpen: (open: boolean) => void
 }) {
-  const [rows, setRows] = useState<ProductRow[]>([])
+  const [rows, setRows] = useState<ProductRow[]>(initial?.rows ?? [])
   const [images, setImages] = useState<Record<string, string>>({})
-  const [brands, setBrands] = useState<BrandRow[]>([])
-  const [categories, setCategories] = useState<CategoryRow[]>([])
+  const [imagePaths, setImagePaths] = useState(initial?.imagePaths ?? [])
+  const [brands, setBrands] = useState<BrandRow[]>(initial?.brands ?? [])
+  const [categories, setCategories] = useState<CategoryRow[]>(initial?.categories ?? [])
   const [editProductId, setEditProductId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<ProductRow | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [typeFilter, setTypeFilter] = useState<string>("all")
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState(Boolean(initial))
   const [createNonce, setCreateNonce] = useState(0)
   const [locationId, setLocationId] = useState("all")
-  const [places, setPlaces] = useState<StockPlace[]>([])
-  const [balances, setBalances] = useState<BalanceRow[]>([])
+  const [places, setPlaces] = useState<StockPlace[]>(initial ? stockPlaces(initial.places) : [])
+  const [balances, setBalances] = useState<BalanceRow[]>(initial?.balances ?? [])
 
   const stockable = useMemo(
     () => rows.filter((row) => row.product_type === "standard" || row.product_type === "variant"),
@@ -177,52 +189,44 @@ function ProductEditor({
     setRows((productRes.data as ProductRow[] | null) ?? [])
     setBrands(brandRes.data ?? [])
     setCategories(categoryRes.data ?? [])
-    setImages(imageUrls(supabase, imageRes.data ?? []))
+    setImagePaths(imageRes.data ?? [])
     setPlaces(stockPlaces(locationRes.data ?? []))
     setBalances(balanceRes.data ?? [])
   }, [business.id, supabase])
 
   useEffect(() => {
+    if (initial) return
     let cancelled = false
     void (async () => {
-      const [productRes, brandRes, categoryRes, imageRes, locationRes, balanceRes] = await Promise.all([
-        supabase
-          .from("products")
-          .select(
-            "id, sku, barcode, name, description, price, cost, weight_grams, supplier_sku, pack_size, track_inventory, is_visible, sort_order, status, product_type, parent_id, brand_id, category_id, unit, tax_mode, tax_rate, variant_key",
-          )
-          .eq("business_id", business.id)
-          .order("sort_order")
-          .order("name"),
-        supabase.from("brands").select("id, name").eq("business_id", business.id).order("name"),
-        supabase.from("categories").select("id, name").eq("business_id", business.id).order("name"),
-        supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
-        supabase
-          .from("locations")
-          .select("id, name, kind, is_active, parent_store_id, fulfillment_warehouse_id")
-          .eq("business_id", business.id)
-          .order("name"),
-        supabase.from("inventory_balances").select("product_id, location_id, quantity").eq("business_id", business.id),
-      ])
-      if (cancelled) return
-      if (productRes.error) toast.error(productRes.error.message)
-      if (brandRes.error) toast.error(brandRes.error.message)
-      if (categoryRes.error) toast.error(categoryRes.error.message)
-      if (imageRes.error) toast.error(imageRes.error.message)
-      if (locationRes.error) toast.error(locationRes.error.message)
-      if (balanceRes.error) toast.error(balanceRes.error.message)
-      setRows((productRes.data as ProductRow[] | null) ?? [])
-      setBrands(brandRes.data ?? [])
-      setCategories(categoryRes.data ?? [])
-      setImages(imageUrls(supabase, imageRes.data ?? []))
-      setPlaces(stockPlaces(locationRes.data ?? []))
-      setBalances(balanceRes.data ?? [])
-      setReady(true)
+      await load()
+      if (!cancelled) setReady(true)
     })()
     return () => {
       cancelled = true
     }
-  }, [business.id, supabase])
+  }, [business.id, initial, load, supabase])
+
+  useEffect(() => {
+    if (!ready) return
+    let cancelled = false
+    const visible = new Set(
+      rows.filter((row) => row.product_type !== "variable").map((row) => row.id),
+    )
+    const paths = imagePaths.filter((image) => visible.has(image.product_id))
+    void imageUrls(supabase, paths)
+      .then((next) => {
+        if (!cancelled) setImages(next)
+      })
+      .catch((signError) => {
+        if (!cancelled) {
+          toast.error(signError instanceof Error ? signError.message : "Could not load product images.")
+          setImages({})
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [imagePaths, ready, rows, supabase])
 
   const columns = useMemo<ColumnDef<DataTableFeatures, ProductRow>[]>(
     () => [
@@ -326,12 +330,40 @@ function ProductEditor({
   async function remove() {
     if (!pendingDelete) return
     setDeleting(true)
+    const imageRows = await supabase
+      .from("product_images")
+      .select("path")
+      .eq("business_id", business.id)
+      .eq("product_id", pendingDelete.id)
+    const variantRows = pendingDelete.product_type === "variable"
+      ? await supabase.from("products").select("id").eq("business_id", business.id).eq("parent_id", pendingDelete.id)
+      : { data: [] as { id: string }[], error: null }
+    const variantIds = (variantRows.data ?? []).map((row) => row.id)
+    const variantImages = variantIds.length
+      ? await supabase.from("product_images").select("path").eq("business_id", business.id).in("product_id", variantIds)
+      : { data: [] as { path: string }[], error: null }
+    const paths = [...(imageRows.data ?? []), ...(variantImages.data ?? [])].map((row) => row.path)
+    const loadError = imageRows.error || variantRows.error || variantImages.error
+    if (loadError) {
+      setDeleting(false)
+      toast.error(loadError.message)
+      return
+    }
     const { error } = await supabase.from("products").delete().eq("id", pendingDelete.id).eq("business_id", business.id)
-    setDeleting(false)
     if (error) {
+      setDeleting(false)
       toast.error(error.message)
       return
     }
+    try {
+      await removeUnreferencedProductImages(supabase, business.id, paths)
+    } catch (removeError) {
+      setDeleting(false)
+      toast.error(removeError instanceof Error ? removeError.message : "Product deleted, but an image could not be removed.")
+      await load()
+      return
+    }
+    setDeleting(false)
     toast.success("Product deleted.")
     setPendingDelete(null)
     await load()
@@ -486,7 +518,7 @@ function stockQuantity(row: ProductRow, totals: Map<string, number>, variantsByP
   return totals.get(row.id) ?? 0
 }
 
-function imageUrls(
+async function imageUrls(
   supabase: FlowClient,
   images: { product_id: string; path: string; is_primary: boolean; sort_order: number }[],
 ) {
@@ -501,7 +533,8 @@ function imageUrls(
       chosen.set(image.product_id, image)
     }
   }
+  const signed = await signProductImageUrls(supabase, [...chosen.values()].map((image) => image.path))
   return Object.fromEntries(
-    [...chosen].map(([id, image]) => [id, supabase.storage.from("product-images").getPublicUrl(image.path).data.publicUrl]),
+    [...chosen].map(([id, image]) => [id, signed.get(image.path) ?? ""]),
   )
 }

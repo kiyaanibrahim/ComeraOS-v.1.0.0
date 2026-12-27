@@ -2,6 +2,7 @@ import { Suspense } from "react"
 
 import { ProductDesk } from "@/components/products/product-desk"
 import { PageSkeleton } from "@/components/ui/skeleton"
+import { loadProductCatalog } from "@/lib/desk-load"
 
 export default function Page({
   params,
@@ -17,5 +18,6 @@ export default function Page({
 
 async function Desk({ params }: { params: Promise<{ businessId: string }> }) {
   const { businessId } = await params
-  return <ProductDesk businessKey={businessId} />
+  const initial = await loadProductCatalog(businessId)
+  return <ProductDesk businessKey={businessId} initial={initial} />
 }

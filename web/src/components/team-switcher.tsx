@@ -1,6 +1,5 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
@@ -20,8 +19,8 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { presentBusiness, type Business } from "@/lib/businesses"
-import { createClient } from "@/lib/supabase/client"
+import { type Business } from "@/lib/businesses"
+import { useShellData } from "@/components/shell/shell-data"
 import { withBusiness, type ShellLayer } from "@/lib/shell"
 import {
   ChevronsUpDownIcon,
@@ -185,32 +184,7 @@ function SwitcherMenu({
 
 export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
   const pathname = usePathname()
-  const [listed, setListed] = useState<Business[]>([])
-
-  useEffect(() => {
-    const supabase = createClient()
-    void supabase
-      .from("businesses")
-      .select("name, slug, company_id, companies(name)")
-      .order("name")
-      .then(({ data, error }) => {
-        if (error || !data) {
-          setListed([])
-          return
-        }
-        setListed(
-          data.map((row) => {
-            const company = Array.isArray(row.companies) ? row.companies[0] : row.companies
-            return {
-              ...presentBusiness(row),
-              companyId: row.company_id,
-              company: company?.name ?? "",
-            }
-          }),
-        )
-      })
-  }, [])
-
+  const listed = useShellData().businesses
   const business = listed.find((item) => item.id === businessKey) ?? null
   const title = business?.name ?? "Business"
   const subtitle = business?.company || "Company"

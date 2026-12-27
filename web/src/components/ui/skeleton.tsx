@@ -1,10 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 
 import { cn } from "cn"
-
-const SLOW_MS = 300
 
 function useListReady(id: string | null | undefined) {
   const [readyId, setReadyId] = useState<string | null>(null)
@@ -24,31 +22,6 @@ function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function AfterDelay({
-  children,
-  className,
-}: {
-  children: React.ReactNode
-  className?: string
-}) {
-  const [show, setShow] = useState(false)
-
-  useEffect(() => {
-    const id = window.setTimeout(() => setShow(true), SLOW_MS)
-    return () => window.clearTimeout(id)
-  }, [])
-
-  if (!show) {
-    return (
-      <div className={className} aria-busy="true">
-        <span className="sr-only">Loading</span>
-      </div>
-    )
-  }
-
-  return children
-}
-
 function TableSkeleton({
   rows = 8,
   columns = 5,
@@ -58,11 +31,7 @@ function TableSkeleton({
   columns?: number
   toolbar?: boolean
 }) {
-  return (
-    <AfterDelay>
-      <TableSkeletonFrame rows={rows} columns={columns} toolbar={toolbar} />
-    </AfterDelay>
-  )
+  return <TableSkeletonFrame rows={rows} columns={columns} toolbar={toolbar} />
 }
 
 function TableSkeletonFrame({
@@ -103,11 +72,7 @@ function TableSkeletonFrame({
 }
 
 function FormSkeleton({ sections = 4 }: { sections?: number }) {
-  return (
-    <AfterDelay>
-      <FormSkeletonFrame sections={sections} />
-    </AfterDelay>
-  )
+  return <FormSkeletonFrame sections={sections} />
 }
 
 function FormSkeletonFrame({ sections = 4 }: { sections?: number }) {
@@ -138,11 +103,7 @@ function PageSkeletonFrame() {
 }
 
 function PageSkeleton() {
-  return (
-    <AfterDelay>
-      <PageSkeletonFrame />
-    </AfterDelay>
-  )
+  return <PageSkeletonFrame />
 }
 
 function DashboardSkeletonFrame() {
@@ -162,16 +123,12 @@ function DashboardSkeletonFrame() {
 }
 
 function DashboardSkeleton() {
-  return (
-    <AfterDelay>
-      <DashboardSkeletonFrame />
-    </AfterDelay>
-  )
+  return <DashboardSkeletonFrame />
 }
 
 function ShellSkeleton() {
   return (
-    <AfterDelay className="min-h-dvh bg-background">
+    <div className="min-h-dvh bg-background">
       <div className="flex h-dvh w-full min-w-0 bg-background" aria-busy="true">
         <div className="hidden w-64 shrink-0 flex-col gap-2 border-r bg-sidebar p-3 md:flex">
           <Skeleton className="mb-2 h-12 w-full" />
@@ -192,7 +149,7 @@ function ShellSkeleton() {
           </div>
         </div>
       </div>
-    </AfterDelay>
+    </div>
   )
 }
 

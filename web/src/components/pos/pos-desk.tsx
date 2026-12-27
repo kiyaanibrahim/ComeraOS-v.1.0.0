@@ -34,6 +34,7 @@ import { money, quantity } from "@/lib/flow/format"
 import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import type { PosCatalog } from "@/lib/desk-load"
 import { cn, randomUUID } from "@/lib/utils"
 
 type ProductRow = {
@@ -163,14 +164,22 @@ const PAY_METHODS: { id: PayMethod; label: string }[] = [
   { id: "on_account", label: "Credit" },
 ]
 
-export function PosDesk({ businessKey }: { businessKey: string }) {
+export function PosDesk({
+  businessKey,
+  initial = null,
+}: {
+  businessKey: string
+  initial?: PosCatalog | null
+}) {
   return (
     <PosScreen
       businessKey={businessKey}
       title="Sell"
       description="Take payment from the open register."
     >
-      {({ business, supabase }) => <Desk businessKey={businessKey} business={business} supabase={supabase} />}
+      {({ business, supabase }) => (
+        <Desk businessKey={businessKey} business={business} supabase={supabase} initial={initial} />
+      )}
     </PosScreen>
   )
 }
@@ -179,20 +188,24 @@ function Desk({
   businessKey,
   business,
   supabase,
+  initial,
 }: {
   businessKey: string
   business: BusinessRecord
   supabase: FlowClient
+  initial: PosCatalog | null
 }) {
-  const [products, setProducts] = useState<ProductRow[]>([])
-  const [bundleComponents, setBundleComponents] = useState<BundleComponent[]>([])
-  const [blockedSales, setBlockedSales] = useState<Set<string>>(new Set())
+  const [products, setProducts] = useState<ProductRow[]>(initial?.products ?? [])
+  const [bundleComponents, setBundleComponents] = useState<BundleComponent[]>(initial?.bundles ?? [])
+  const [blockedSales, setBlockedSales] = useState<Set<string>>(
+    new Set((initial?.blocked ?? []).map((row) => `${row.product_id}:${row.location_id}`)),
+  )
   const [variantParent, setVariantParent] = useState<ProductRow | null>(null)
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
-  const [balances, setBalances] = useState<Balance[]>([])
-  const [locations, setLocations] = useState<LocationRow[]>([])
-  const [registers, setRegisters] = useState<RegisterRow[]>([])
-  const [customers, setCustomers] = useState<CustomerRow[]>([])
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>(initial?.categories ?? [])
+  const [balances, setBalances] = useState<Balance[]>(initial?.balances ?? [])
+  const [locations, setLocations] = useState<LocationRow[]>(initial?.locations ?? [])
+  const [registers, setRegisters] = useState<RegisterRow[]>(initial?.registers ?? [])
+  const [customers, setCustomers] = useState<CustomerRow[]>(initial?.customers ?? [])
   const [session, setSession] = useState<SessionRow | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
   const [receiptOptions, setReceiptOptions] = useState<ThermalOptions>(defaultThermalOptions)
@@ -213,16 +226,16 @@ function Desk({
   const [tendered, setTendered] = useState("")
   const [transferRef, setTransferRef] = useState("")
   const [busy, setBusy] = useState(false)
-  const [taxRate, setTaxRate] = useState(0)
+  const [taxRate, setTaxRate] = useState(initial?.settings?.tax_rate ?? 0)
   const [discountMode, setDiscountMode] = useState<DiscountMode>("amount")
   const [discountInput, setDiscountInput] = useState("")
-  const [sellBelowZero, setSellBelowZero] = useState(false)
-  const [acceptCash, setAcceptCash] = useState(true)
-  const [acceptCard, setAcceptCard] = useState(true)
-  const [acceptBank, setAcceptBank] = useState(true)
-  const [creditEnabled, setCreditEnabled] = useState(true)
-  const [defaultCreditLimit, setDefaultCreditLimit] = useState(0)
-  const [maxCreditLimit, setMaxCreditLimit] = useState(0)
+  const [sellBelowZero, setSellBelowZero] = useState(Boolean(initial?.settings?.sell_below_zero))
+  const [acceptCash, setAcceptCash] = useState(initial?.settings?.accept_cash !== false)
+  const [acceptCard, setAcceptCard] = useState(initial?.settings?.accept_card !== false)
+  const [acceptBank, setAcceptBank] = useState(initial?.settings?.accept_bank_transfer !== false)
+  const [creditEnabled, setCreditEnabled] = useState(initial?.settings?.credit_enabled !== false)
+  const [defaultCreditLimit, setDefaultCreditLimit] = useState(initial?.settings?.default_credit_limit ?? 0)
+  const [maxCreditLimit, setMaxCreditLimit] = useState(initial?.settings?.max_credit_limit ?? 0)
   const [owed, setOwed] = useState<Record<string, number>>({})
   const [pendingSales, setPendingSales] = useState(0)
   const [offline, setOffline] = useState(false)
@@ -366,46 +379,62 @@ function Desk({
       maxCreditLimit: Number(settingsRes.data?.max_credit_limit ?? 0),
     })
 
-    const nextRegisterId =
-      registerId && tills.some((row) => row.id === registerId)
-        ? registerId
+    setRegisterId((current) =>
+      current && tills.some((row) => row.id === current)
+        ? current
         : requestedRegister && tills.some((row) => row.id === requestedRegister)
           ? requestedRegister
-          : tills[0]?.id || ""
-    setRegisterId(nextRegisterId)
+          : tills[0]?.id || "",
+    )
+  }, [business.id, requestedRegister, supabase])
 
-    if (!nextRegisterId) {
+  useEffect(() => {
+    if (initial) {
+      const tills = initial.registers
+      const nextRegisterId =
+        requestedRegister && tills.some((row) => row.id === requestedRegister)
+          ? requestedRegister
+          : tills[0]?.id || ""
+      setRegisterId(nextRegisterId)
+      return
+    }
+    void load()
+  }, [initial, load, requestedRegister])
+
+  useEffect(() => {
+    if (!registerId) {
       setSession(null)
       setDrafts([])
       return
     }
-
-    const sessionRes = await supabase
+    let cancelled = false
+    void supabase
       .from("register_sessions")
       .select("id, register_id, opening_cash, opened_at, opened_by, status")
       .eq("business_id", business.id)
-      .eq("register_id", nextRegisterId)
+      .eq("register_id", registerId)
       .eq("status", "open")
       .maybeSingle()
-    if (sessionRes.error) toast.error(sessionRes.error.message)
-    const open = sessionRes.data
-    setSession(
-      open
-        ? {
-            id: open.id,
-            register_id: open.register_id,
-            opening_cash: Number(open.opening_cash),
-            opened_at: open.opened_at,
-            opened_by: open.opened_by,
-            status: open.status,
-          }
-        : null,
-    )
-  }, [business.id, registerId, requestedRegister, supabase])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error) toast.error(error.message)
+        setSession(
+          data
+            ? {
+                id: data.id,
+                register_id: data.register_id,
+                opening_cash: Number(data.opening_cash),
+                opened_at: data.opened_at,
+                opened_by: data.opened_by,
+                status: data.status,
+              }
+            : null,
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [business.id, registerId, supabase])
 
   useEffect(() => {
     setPendingSales(readQueue(business.id).length)
@@ -1240,6 +1269,7 @@ function Desk({
         taxRate,
         billNumber: "Offline",
         currency: business.currency,
+        timeZone: business.timezone,
         lines: cart.map((line) => ({
           name: line.name,
           code: products.find((product) => product.id === line.productId)?.sku ?? "",
@@ -1324,6 +1354,7 @@ function Desk({
         taxRate,
         billNumber: sale.bill_number,
         currency: business.currency,
+        timeZone: business.timezone,
         lines: (sale.lines ?? []).map((line, index) => ({
           name: line.name,
           code: products.find((product) => product.id === cart[index]?.productId)?.sku ?? "",

@@ -66,6 +66,7 @@ import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
 import { profileUpdatedEvent } from "@/lib/profile"
 import { rememberAccountReturn } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
+import { useShellData } from "@/components/shell/shell-data"
 import { createClient } from "@/lib/supabase/client"
 
 const outlineControl = "border-border transition-none!"
@@ -153,32 +154,42 @@ function sidebarHidden(pathname: string) {
 function HeaderAccount() {
   const router = useRouter()
   const { setTheme } = useTheme()
-  const [user, setUser] = React.useState({ name: "Account", email: "", avatar: "" })
+  const shell = useShellData()
+  const [user, setUser] = React.useState({
+    name: shell.profile?.displayName || shell.profile?.email || "Account",
+    email: shell.profile?.email || "",
+    avatar: "",
+  })
+
+  React.useEffect(() => {
+    setUser({
+      name: shell.profile?.displayName || shell.profile?.email || "Account",
+      email: shell.profile?.email || "",
+      avatar: "",
+    })
+  }, [shell.profile])
 
   React.useEffect(() => {
     const supabase = createClient()
     let active = true
     async function load() {
-      const { data } = await supabase.auth.getUser()
-      const current = data.user
-      if (!current || !active) return
+      if (!shell.profile?.id) return
       const { data: profile } = await supabase
         .from("profiles")
         .select("display_name, email")
-        .eq("id", current.id)
+        .eq("id", shell.profile.id)
         .maybeSingle()
       if (!active) return
-      const email = profile?.email || current.email || ""
+      const email = profile?.email || shell.profile.email || ""
       setUser({ name: profile?.display_name?.trim() || email || "Account", email, avatar: "" })
     }
-    void load()
     const refresh = () => void load()
     window.addEventListener(profileUpdatedEvent, refresh)
     return () => {
       active = false
       window.removeEventListener(profileUpdatedEvent, refresh)
     }
-  }, [])
+  }, [shell.profile])
 
   async function signOut() {
     const supabase = createClient()
@@ -391,24 +402,12 @@ function HeaderBreadcrumb() {
   const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string } | null>(null)
   const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
 
+  const shellData = useShellData()
   React.useEffect(() => {
     if (!homePath || !shell.businessId) return
-    let stopped = false
-    const slug = shell.businessId
-    const supabase = createClient()
-    void supabase
-      .from("businesses")
-      .select("name")
-      .eq("slug", slug)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (stopped || !data) return
-        setHomeCrumb({ slug, business: data.name })
-      })
-    return () => {
-      stopped = true
-    }
-  }, [homePath, shell.businessId])
+    const listed = shellData.businesses.find((item) => item.id === shell.businessId)
+    if (listed) setHomeCrumb({ slug: shell.businessId, business: listed.name })
+  }, [homePath, shell.businessId, shellData.businesses])
 
   if (path === "/app/setup" || path.startsWith("/app/setup/")) {
     return (
@@ -427,8 +426,14 @@ function HeaderBreadcrumb() {
   }
 
   const section = module?.title ?? match?.section
-  const page = moduleItem?.label ?? match?.label
+  let page = moduleItem?.label ?? match?.label
   const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
+  if (shell.businessId && path === `/app/${shell.businessId}/procurement/new`) {
+    page = "New draft order"
+  }
+  if (shell.businessId && path === `/app/${shell.businessId}/help`) {
+    page = "Help"
+  }
   const showPair = Boolean(section && page && section !== page)
 
   if (homePath && shell.businessId) {
@@ -527,7 +532,8 @@ export function AppHeader() {
   const searchRef = React.useRef<HTMLInputElement>(null)
   const hoverRef = React.useRef(false)
   const focusSearch = React.useRef(false)
-  const [businesses, setBusinesses] = React.useState<{ name: string; slug: string }[]>([])
+  const shellData = useShellData()
+  const businesses = shellData.businesses.map((business) => ({ name: business.name, slug: business.id }))
   const links = destinations(pathname)
   const needle = query.trim().toLowerCase()
   const pageHits = needle
@@ -567,11 +573,6 @@ export function AppHeader() {
   React.useEffect(() => {
     rememberAccountReturn(pathname)
   }, [pathname])
-
-  React.useEffect(() => {
-    const supabase = createClient()
-    void supabase.from("businesses").select("name, slug").order("name").limit(8).then(({ data }) => setBusinesses(data ?? []))
-  }, [])
 
   React.useEffect(() => {
     setActive(0)
