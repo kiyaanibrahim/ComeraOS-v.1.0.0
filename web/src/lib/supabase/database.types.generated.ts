@@ -5246,6 +5246,10 @@ export type Database = {
         }
         Returns: Json
       }
+      home_snapshot: {
+        Args: { p_business_id: string; p_location_id?: string }
+        Returns: Json
+      }
       manageable_staff: {
         Args: { p_company_id: string }
         Returns: {
@@ -5299,6 +5303,7 @@ export type Database = {
         }
         Returns: string
       }
+      portfolio_snapshot: { Args: Record<PropertyKey, never>; Returns: Json }
       receive_shipment: {
         Args: { p_lines?: Json; p_shipment_id: string }
         Returns: undefined

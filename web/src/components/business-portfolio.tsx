@@ -48,13 +48,16 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/sonner"
 import { formatMoney, slugFromName } from "@/lib/businesses"
+import { defaultBusinessLocale } from "@/lib/business-locale"
 import { dayLabel, shiftDay, zonedParts } from "@/lib/home-analytics"
 import { ensureRetailIndustry } from "@/lib/industries"
 import { CompanyRegister } from "@/components/company-register"
 import { CompanySettings } from "@/components/company-settings"
 import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { percentChange } from "@/lib/stat-series"
+import { parsePortfolioSnapshot, type PortfolioSnapshot } from "@/lib/portfolio-snapshot"
 import { createClient } from "@/lib/supabase/client"
+import { removeBusinessStorage } from "@/lib/storage"
 
 type BusinessRow = {
   id: string
@@ -62,6 +65,7 @@ type BusinessRow = {
   slug: string
   industryId: string | null
   timezone: string
+  currency: string
 }
 
 type CompanyCard = {
@@ -71,12 +75,6 @@ type CompanyCard = {
   ownerId: string
   plan: string
   businesses: BusinessRow[]
-}
-
-function planName(plan: { name: string } | { name: string }[] | null) {
-  if (!plan) return ""
-  if (Array.isArray(plan)) return plan[0]?.name ?? ""
-  return plan.name
 }
 
 type Place = {
@@ -198,7 +196,7 @@ function dayInZone(createdAt: string, timeZone: string) {
 }
 
 function zoneMap(businesses: BusinessRow[]) {
-  return new Map(businesses.map((business) => [business.id, business.timezone || "UTC"]))
+  return new Map(businesses.map((business) => [business.id, business.timezone || "Indian/Maldives"]))
 }
 
 function rowsInWindow<T extends { business_id: string; created_at: string }>(
@@ -208,7 +206,7 @@ function rowsInWindow<T extends { business_id: string; created_at: string }>(
   which: "current" | "prior",
 ) {
   return rows.filter((row) => {
-    const zone = zones.get(row.business_id) || "UTC"
+    const zone = zones.get(row.business_id) || "Indian/Maldives"
     const window = periodWindow(period, zone)
     const day = dayInZone(row.created_at, zone)
     const start = which === "current" ? window.start : window.priorStart
@@ -222,12 +220,12 @@ function rowsOnDay<T extends { business_id: string; created_at: string }>(
   day: string,
   zones: Map<string, string>,
 ) {
-  return rows.filter((row) => dayInZone(row.created_at, zones.get(row.business_id) || "UTC") === day)
+  return rows.filter((row) => dayInZone(row.created_at, zones.get(row.business_id) || "Indian/Maldives") === day)
 }
 
 function chartDaysFor(businesses: BusinessRow[], period: Period) {
   const span: Period = period === "today" ? "week" : period
-  const zones = businesses.length ? [...new Set(businesses.map((business) => business.timezone || "UTC"))] : ["UTC"]
+  const zones = businesses.length ? [...new Set(businesses.map((business) => business.timezone || "Indian/Maldives"))] : ["Indian/Maldives"]
   const keys = new Set<string>()
   for (const zone of zones) {
     const window = periodWindow(span, zone)
@@ -242,29 +240,6 @@ function netAmount(sales: CompletedSale[], returns: SaleReturn[]) {
   return gross - refunded
 }
 
-async function eachPage<T>(
-  load: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-) {
-  const size = 1000
-  const first = await load(0, size - 1)
-  if (first.error) return { data: [] as T[], error: first.error }
-  const head = first.data ?? []
-  if (head.length < size) return { data: head, error: null }
-  const second = await load(size, size * 2 - 1)
-  if (second.error) return { data: head, error: second.error }
-  const next = second.data ?? []
-  const rows = head.concat(next)
-  if (next.length < size) return { data: rows, error: null }
-  const rest = await Promise.all([3, 4, 5, 6, 7, 8].map((page) => load((page - 1) * size, page * size - 1)))
-  for (const batch of rest) {
-    if (batch.error) return { data: rows, error: batch.error }
-    const data = batch.data ?? []
-    rows.push(...data)
-    if (data.length < size) break
-  }
-  return { data: rows, error: null }
-}
-
 function totalSales(sales: CompletedSale[]) {
   return sales.reduce((sum, sale) => sum + Number(sale.total), 0)
 }
@@ -273,21 +248,30 @@ function customerCount(sales: CompletedSale[]) {
   return new Set(sales.map((sale) => sale.customer_id).filter((id) => id !== null)).size
 }
 
-function localClock(options: Intl.DateTimeFormatOptions) {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone })
+function portfolioZone(businesses: BusinessRow[]) {
+  const zones = [...new Set(businesses.map((business) => business.timezone).filter(Boolean))]
+  return zones[0] || "Indian/Maldives"
 }
 
-function localDateLabel() {
-  const parts = localClock({ weekday: "short", month: "short", day: "numeric" }).formatToParts(new Date())
+function portfolioCurrency(businesses: BusinessRow[]) {
+  const currencies = [...new Set(businesses.map((business) => business.currency).filter(Boolean))]
+  return currencies.length === 1 ? currencies[0] : "MVR"
+}
+
+function zoneClock(timeZone: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("en-US", { ...options, timeZone })
+}
+
+function zoneDateLabel(timeZone: string) {
+  const parts = zoneClock(timeZone, { weekday: "short", month: "short", day: "numeric" }).formatToParts(new Date())
   const weekday = parts.find((part) => part.type === "weekday")?.value ?? ""
   const month = parts.find((part) => part.type === "month")?.value ?? ""
   const day = parts.find((part) => part.type === "day")?.value ?? ""
   return `${weekday}, ${month} ${day}`.toUpperCase()
 }
 
-function greeting(displayName: string) {
-  const hour = Number(localClock({ hour: "numeric", hourCycle: "h23" }).format(new Date()))
+function greeting(displayName: string, timeZone: string) {
+  const hour = Number(zoneClock(timeZone, { hour: "numeric", hourCycle: "h23" }).format(new Date()))
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
   const name = displayName.trim()
   return name ? `${hello}, ${name}` : hello
@@ -301,7 +285,7 @@ function locationSpark(
   period: Period,
   timeZone: string,
 ) {
-  const days = chartDaysFor([{ id: "", name: "", slug: "", industryId: null, timezone: timeZone }], period)
+  const days = chartDaysFor([{ id: "", name: "", slug: "", industryId: null, timezone: timeZone, currency: "MVR" }], period)
   return days.map((day) =>
     netAmount(
       sales.filter((sale) => sale.location_id === locationId && dayInZone(sale.created_at, timeZone) === day.day),
@@ -377,10 +361,10 @@ function LocationTable({
             <span className="flex justify-center">
               <Badge variant={tag.variant}>{tag.label}</Badge>
             </span>
-            <span className="text-sm tabular-nums">{formatMoney(netAmount(placeSales, placeReturns))}</span>
+            <span className="text-sm tabular-nums">{formatMoney(netAmount(placeSales, placeReturns), business.currency)}</span>
             <MetricSpark
               line
-              values={locationSpark(businessSales, businessReturns, orderLocation, place.id, period, business.timezone || "UTC")}
+              values={locationSpark(businessSales, businessReturns, orderLocation, place.id, period, business.timezone || "Indian/Maldives")}
               color={chartInk}
             />
           </div>
@@ -408,7 +392,7 @@ function BusinessSnapshot({
   const locations = sellingPlaces(places, business.id)
   const { windowSales, windowReturns } = businessWindow(business, sales, returns, period)
   const tiles = [
-    { label: "Sales", value: formatMoney(netAmount(windowSales, windowReturns)) },
+    { label: "Sales", value: formatMoney(netAmount(windowSales, windowReturns), business.currency) },
     { label: "Orders", value: String(windowSales.length) },
     { label: "Customers", value: String(customerCount(windowSales)) },
   ]
@@ -512,6 +496,9 @@ function PortfolioSummary({
   const listedBusinesses = listedCompanies.flatMap((company) => company.businesses)
   const listedIds = new Set(listedBusinesses.map((business) => business.id))
   const zones = zoneMap(listedBusinesses)
+  const clockZone = portfolioZone(listedBusinesses)
+  const moneyCode = portfolioCurrency(listedBusinesses)
+  const money = (value: number) => formatMoney(value, moneyCode)
   const listedSales = sales.filter((sale) => listedIds.has(sale.business_id))
   const listedReturns = returns.filter((entry) => listedIds.has(entry.business_id))
   const orderLocation = new Map(listedSales.map((sale) => [sale.id, sale.location_id]))
@@ -548,8 +535,8 @@ function PortfolioSummary({
     companySeries.map((company) => [company.key, { label: company.name, color: company.fill }]),
   ) satisfies ChartConfig
   const chartDaySet = new Set(chartDays.map((day) => day.day))
-  const chartSales = listedSales.filter((sale) => chartDaySet.has(dayInZone(sale.created_at, zones.get(sale.business_id) || "UTC")))
-  const chartReturns = listedReturns.filter((entry) => chartDaySet.has(dayInZone(entry.created_at, zones.get(entry.business_id) || "UTC")))
+  const chartSales = listedSales.filter((sale) => chartDaySet.has(dayInZone(sale.created_at, zones.get(sale.business_id) || "Indian/Maldives")))
+  const chartReturns = listedReturns.filter((entry) => chartDaySet.has(dayInZone(entry.created_at, zones.get(entry.business_id) || "Indian/Maldives")))
   const companyNet = (saleRows: CompletedSale[], returnRows: SaleReturn[], ids: Set<string>) =>
     netAmount(
       saleRows.filter((sale) => ids.has(sale.business_id)),
@@ -581,11 +568,11 @@ function PortfolioSummary({
     for (const company of stacked) row[company.key] = companyNet(daySales, dayReturns, company.ids)
     return row
   })
-  const chartSpan = period === "today" ? "The last 7 days, every company you own." : "Each day in this period, every company you own."
+  const chartSpan = period === "today" ? "Today, with the last 7 days for context." : "Each day in this period."
   const metrics = [
     {
       label: "Sales",
-      value: formatMoney(windowNet),
+      value: money(windowNet),
       delta: percentChange(windowNet, earlierNet),
       spark: chartDays.map((day) => netAmount(salesOnDay(day.day), returnsOnDay(day.day))),
     },
@@ -603,7 +590,7 @@ function PortfolioSummary({
     },
     {
       label: "Average order",
-      value: formatMoney(average(windowSales)),
+      value: money(average(windowSales)),
       delta: percentChange(average(windowSales), average(earlierSales)),
       spark: daily(average),
     },
@@ -616,8 +603,8 @@ function PortfolioSummary({
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-4 py-8 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-1">
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{localDateLabel()}</p>
-          <h1 className="font-heading text-4xl font-medium tracking-tight">{greeting(displayName)}</h1>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{zoneDateLabel(clockZone)}</p>
+          <h1 className="font-heading text-4xl font-medium tracking-tight">{greeting(displayName, clockZone)}</h1>
           <p className="text-sm text-muted-foreground">
             {empty ? "There is nothing to report yet." : "Here's how your companies are doing."}
           </p>
@@ -724,9 +711,9 @@ function PortfolioSummary({
                         tickMargin={4}
                         width={56}
                         allowDecimals={false}
-                        tickFormatter={(value) => formatMoney(Number(value))}
+                        tickFormatter={(value) => money(Number(value))}
                       />
-                      <ChartTooltip content={<ChartTooltipContent formatter={(value) => formatMoney(Number(value))} />} />
+                      <ChartTooltip content={<ChartTooltipContent formatter={(value) => money(Number(value))} />} />
                       <ChartLegend content={<ChartLegendContent />} />
                       {stacked.map((company, index) => (
                         <Bar
@@ -772,7 +759,7 @@ function PortfolioSummary({
                       >
                         <ChartTooltip
                           cursor={false}
-                          content={<ChartTooltipContent hideLabel nameKey="key" formatter={(value) => formatMoney(Number(value))} />}
+                          content={<ChartTooltipContent hideLabel nameKey="key" formatter={(value) => money(Number(value))} />}
                         />
                         <PolarRadiusAxis tick={false} tickLine={false} axisLine={false}>
                           <ChartLabel
@@ -781,7 +768,7 @@ function PortfolioSummary({
                               return (
                                 <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
                                   <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-lg font-medium">
-                                    {formatMoney(radialTotal)}
+                                    {money(radialTotal)}
                                   </tspan>
                                   {radialSlices.length === 1 ? (
                                     <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 18} className="fill-muted-foreground text-xs">
@@ -801,7 +788,7 @@ function PortfolioSummary({
                         {radialSlices.map((slice) => (
                           <li key={slice.key} className="flex items-center justify-between gap-3">
                             <span className="truncate">{slice.name}</span>
-                            <span className="shrink-0 tabular-nums">{formatMoney(slice.sales)}</span>
+                            <span className="shrink-0 tabular-nums">{money(slice.sales)}</span>
                           </li>
                         ))}
                       </ul>
@@ -818,11 +805,42 @@ function PortfolioSummary({
   )
 }
 
-export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: string | null }) {
+function applySnapshot(
+  snapshot: PortfolioSnapshot,
+  setCompanies: (value: CompanyCard[]) => void,
+  setDisplayName: (value: string) => void,
+  setCompletedSales: (value: CompletedSale[]) => void,
+  setSaleReturns: (value: SaleReturn[]) => void,
+  setPlaces: (value: Place[]) => void,
+  setMembers: (value: Member[]) => void,
+  setRegisterIds: (value: string[]) => void,
+  setRegisterOpened: (value: Record<string, string>) => void,
+) {
+  setDisplayName(snapshot.displayName)
+  setCompanies(snapshot.companies)
+  setCompletedSales(snapshot.sales)
+  setSaleReturns(snapshot.returns)
+  setPlaces(snapshot.places)
+  setMembers(snapshot.members)
+  setRegisterIds(snapshot.registerIds)
+  setRegisterOpened(snapshot.registerOpened)
+}
+
+export function BusinessPortfolio({
+  initialSetupId = null,
+  initialUserId = null,
+  initialSnapshot = null,
+  initialError = null,
+}: {
+  initialSetupId?: string | null
+  initialUserId?: string | null
+  initialSnapshot?: PortfolioSnapshot | null
+  initialError?: string | null
+}) {
   const transition = usePortfolioTransition()
   const router = useRouter()
-  const [companies, setCompanies] = useState<CompanyCard[]>([])
-  const [userId, setUserId] = useState<string | null>(null)
+  const [companies, setCompanies] = useState<CompanyCard[]>(initialSnapshot?.companies ?? [])
+  const [userId, setUserId] = useState<string | null>(initialUserId)
   const [adding, setAdding] = useState(false)
   const [addingKind, setAddingKind] = useState<"company" | "personal">("company")
   const [settingsId, setSettingsId] = useState<string | null>(initialSetupId)
@@ -831,33 +849,28 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
   const [businessFor, setBusinessFor] = useState<CompanyCard | null>(null)
   const [name, setName] = useState("")
   const [pending, setPending] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
-  const [displayName, setDisplayName] = useState("")
-  const [completedSales, setCompletedSales] = useState<CompletedSale[]>([])
-  const [saleReturns, setSaleReturns] = useState<SaleReturn[]>([])
-  const [places, setPlaces] = useState<Place[]>([])
-  const [members, setMembers] = useState<Member[]>([])
-  const [registerIds, setRegisterIds] = useState<string[]>([])
-  const [registerOpened, setRegisterOpened] = useState<Record<string, string>>({})
+  const [loadError, setLoadError] = useState<string | null>(initialError)
+  const [ready, setReady] = useState(Boolean(initialSnapshot) || Boolean(initialError))
+  const [displayName, setDisplayName] = useState(initialSnapshot?.displayName ?? "")
+  const [completedSales, setCompletedSales] = useState<CompletedSale[]>(initialSnapshot?.sales ?? [])
+  const [saleReturns, setSaleReturns] = useState<SaleReturn[]>(initialSnapshot?.returns ?? [])
+  const [places, setPlaces] = useState<Place[]>(initialSnapshot?.places ?? [])
+  const [members, setMembers] = useState<Member[]>(initialSnapshot?.members ?? [])
+  const [registerIds, setRegisterIds] = useState<string[]>(initialSnapshot?.registerIds ?? [])
+  const [registerOpened, setRegisterOpened] = useState<Record<string, string>>(initialSnapshot?.registerOpened ?? {})
   const [period, setPeriod] = useState<Period>("today")
   const [companyId, setCompanyId] = useState("all")
   const [businessId, setBusinessId] = useState("all")
 
   const load = useCallback(async () => {
     const supabase = createClient()
-    const { data: auth } = await supabase.auth.getUser()
-    const signedIn = auth.user?.id ?? null
-    setUserId(signedIn)
-    const [companyResult, profileResult] = await Promise.all([
-      supabase.from("companies").select("id, name, kind, owner_id, plans(name)").order("name"),
-      signedIn
-        ? supabase.from("profiles").select("display_name").eq("id", signedIn).maybeSingle()
-        : Promise.resolve({ data: null }),
+    const [{ data: claims }, snapshot] = await Promise.all([
+      supabase.auth.getClaims(),
+      supabase.rpc("portfolio_snapshot"),
     ])
-    setDisplayName(profileResult.data?.display_name?.trim() ?? "")
-    const { data: companyRows, error } = companyResult
-    if (error || !companyRows) {
+    setUserId(typeof claims?.claims?.sub === "string" ? claims.claims.sub : null)
+    const parsed = snapshot.error ? null : parsePortfolioSnapshot(snapshot.data)
+    if (!parsed) {
       setCompanies([])
       setCompletedSales([])
       setSaleReturns([])
@@ -866,129 +879,30 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
       setRegisterIds([])
       setRegisterOpened({})
       setReady(true)
-      const text = error?.message ?? "Couldn't load companies."
+      const text = snapshot.error?.message ?? "Couldn't load companies."
       setLoadError(text)
       toast.error(text)
       return
     }
     setLoadError(null)
-    const companyIds = companyRows.map((row) => row.id)
-    if (companyIds.length === 0) {
-      setCompanies([])
-      setCompletedSales([])
-      setSaleReturns([])
-      setPlaces([])
-      setMembers([])
-      setRegisterIds([])
-      setRegisterOpened({})
-      setReady(true)
-      return
-    }
-    const { data: businessRows, error: businessError } = await supabase
-      .from("businesses")
-      .select("id, name, slug, company_id, industry_id, timezone")
-      .in("company_id", companyIds)
-      .order("name")
-    if (businessError) {
-      setReady(true)
-      setLoadError(businessError.message)
-      toast.error(businessError.message)
-      return
-    }
-    const businesses = businessRows ?? []
-    const businessIds = businesses.map((row) => row.id)
-    const since = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
-    const [salesOrders, returnRows, locationRows, memberRows, registerRows, sessionRows] = await Promise.all([
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as CompletedSale[], error: null })
-        : eachPage<CompletedSale>((from, to) =>
-            supabase
-              .from("orders")
-              .select("id, business_id, location_id, register_id, total, created_at, customer_id")
-              .in("business_id", businessIds)
-              .eq("status", "completed")
-              .gte("created_at", since)
-              .order("created_at", { ascending: true })
-              .order("id", { ascending: true })
-              .range(from, to),
-          ),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as SaleReturn[], error: null })
-        : eachPage<SaleReturn>((from, to) =>
-            supabase
-              .from("sale_returns")
-              .select("business_id, order_id, amount, created_at")
-              .in("business_id", businessIds)
-              .gte("created_at", since)
-              .order("created_at", { ascending: true })
-              .order("id", { ascending: true })
-              .range(from, to),
-          ),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as Place[] })
-        : supabase
-            .from("locations")
-            .select("id, business_id, name, kind, is_active")
-            .in("business_id", businessIds)
-            .order("name"),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as Member[] })
-        : supabase.from("business_members").select("user_id, business_id").in("business_id", businessIds),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as { id: string; business_id: string; location_id: string }[] })
-        : supabase.from("registers").select("id, business_id, location_id").in("business_id", businessIds),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as { register_id: string; opened_at: string }[] })
-        : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
-    ])
-    if (salesOrders.error || returnRows.error) {
-      const text = salesOrders.error?.message ?? returnRows.error?.message ?? "Couldn't load sales."
-      setReady(true)
-      setLoadError(text)
-      toast.error(text)
-      return
-    }
-    const salesRows = salesOrders.data ?? []
-    const locationList = locationRows.data ?? []
-    setCompletedSales(salesRows)
-    setSaleReturns(returnRows.data ?? [])
-    setPlaces(locationList)
-    setMembers(memberRows.data ?? [])
-    const registers = registerRows.data ?? []
-    setRegisterIds([...new Set(registers.map((row) => row.business_id))])
-    const openedByRegister = new Map((sessionRows.data ?? []).map((row) => [row.register_id, row.opened_at]))
-    const openedByLocation: Record<string, string> = {}
-    for (const register of registers) {
-      const openedAt = openedByRegister.get(register.id)
-      if (!openedAt) continue
-      const current = openedByLocation[register.location_id]
-      if (!current || openedAt < current) openedByLocation[register.location_id] = openedAt
-    }
-    setRegisterOpened(openedByLocation)
-    const next = companyRows.map((company) => {
-      const owned = businesses.filter((business) => business.company_id === company.id)
-      return {
-        id: company.id,
-        name: company.name,
-        kind: company.kind,
-        ownerId: company.owner_id,
-        plan: planName(company.plans),
-        businesses: owned.map((business) => ({
-          id: business.id,
-          name: business.name,
-          slug: business.slug,
-          industryId: business.industry_id,
-          timezone: business.timezone || "UTC",
-        })),
-      }
-    })
-    setCompanies(next)
+    applySnapshot(
+      parsed,
+      setCompanies,
+      setDisplayName,
+      setCompletedSales,
+      setSaleReturns,
+      setPlaces,
+      setMembers,
+      setRegisterIds,
+      setRegisterOpened,
+    )
     setReady(true)
   }, [])
 
   useEffect(() => {
+    if (initialSnapshot || initialError) return
     void load()
-  }, [load])
+  }, [initialError, initialSnapshot, load])
 
   function closeDialog() {
     setAdding(false)
@@ -1012,6 +926,19 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
 
   async function removeCompany(id: string, title: string) {
     const supabase = createClient()
+    const businesses = await supabase.from("businesses").select("id").eq("company_id", id)
+    if (businesses.error) {
+      pushIslandToast(businesses.error.message, "error")
+      return
+    }
+    try {
+      for (const business of businesses.data ?? []) {
+        await removeBusinessStorage(supabase, business.id)
+      }
+    } catch (storageError) {
+      pushIslandToast(storageError instanceof Error ? storageError.message : "Could not remove company files.", "error")
+      return
+    }
     const { error } = await supabase.rpc("delete_company", { p_company_id: id })
     if (error) {
       pushIslandToast(error.message, "error")
@@ -1057,12 +984,15 @@ export function BusinessPortfolio({ initialSetupId = null }: { initialSetupId?: 
     const base = slugFromName(businessName)
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
+      const locale = defaultBusinessLocale()
       const { error } = await supabase.from("businesses").insert({
         name: businessName,
         slug,
         owner_id: ownerId,
         company_id: companyId,
         industry_id: retail.id,
+        timezone: locale.timezone,
+        currency: locale.currency,
       })
       if (!error) return null
       if (error.code !== "23505") return error.message

@@ -4,18 +4,17 @@ import Link from "next/link"
 import { HomeDesk } from "@/components/analytics/home-desk"
 import { Button } from "@/components/ui/button"
 import {
-  countStock,
+  clockInZone,
   dayLabel,
   firstName,
   greetingFor,
-  locationFloor,
+  hoursOpen,
   runningTotals,
-  shiftDay,
   sumThrough,
   zonedParts,
   type HomeSnapshot,
 } from "@/lib/home-analytics"
-import { defaultHomeWidgets, parseHomeWidgets, widgetNeeds, type HomeWidgetPlacement } from "@/lib/home-widgets"
+import { defaultHomeWidgets, parseHomeWidgets, type HomeWidgetPlacement } from "@/lib/home-widgets"
 import { loadVisibleBusiness } from "@/lib/load-business"
 import { createClient } from "@/lib/supabase/server"
 import { DashboardSkeleton } from "@/components/ui/skeleton"
@@ -48,38 +47,52 @@ function BusinessMissing() {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-type OrderRow = {
-  id: string
-  total: number
-  created_at: string
-  location_id: string | null
-  customer_id: string | null
-  status: string
+type SnapshotPayload = {
+  currency?: string
+  timezone?: string
+  display_name?: string
+  widgets?: unknown
+  places?: { id: string; name: string }[]
+  enabled_keys?: string[]
+  selected_location?: string | null
+  has_sales?: boolean
+  days?: string[]
+  revenue?: number[]
+  counts?: number[]
+  today_hours?: number[]
+  yesterday_hours?: number[]
+  weekday_hours?: number[]
+  month_customers?: number
+  prior_customers?: number
+  month_units?: number
+  prior_units?: number
+  month_refunds?: number
+  prior_refunds?: number
+  month_voids?: number
+  prior_voids?: number
+  credit?: number
+  top?: { name: string; revenue: number; sold: number; trend: number[] }[]
+  stock?: HomeSnapshot["stock"]
+  floor?: {
+    open: number
+    closed: number
+    locations: {
+      id: string
+      name: string
+      open: boolean
+      register: string | null
+      registerId: string | null
+      openedAt: string | null
+      revenue: number
+      bills: number
+      yesterday: number
+    }[]
+  }
 }
 
-async function pages<T>(
-  load: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-) {
-  const size = 1000
-  const first = await load(0, size - 1)
-  if (first.error) return []
-  const head = first.data ?? []
-  if (head.length < size) return head
-  const second = await load(size, size * 2 - 1)
-  if (second.error) return head
-  const next = second.data ?? []
-  const rows = head.concat(next)
-  if (next.length < size) return rows
-  const rest = await Promise.all(
-    [2, 3, 4, 5, 6, 7].map((page) => load(page * size, page * size + size - 1)),
-  )
-  for (const batch of rest) {
-    if (batch.error) break
-    const data = batch.data ?? []
-    rows.push(...data)
-    if (data.length < size) break
-  }
-  return rows
+function asNumbers(values: unknown, size: number) {
+  const list = Array.isArray(values) ? values.map((value) => Number(value) || 0) : []
+  return Array.from({ length: size }, (_, index) => list[index] ?? 0)
 }
 
 function emptySnapshot(input: {
@@ -158,171 +171,49 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
   const supabase = await createClient()
   const [lookup, user] = await Promise.all([
     supabase.from("businesses").select("id, currency, timezone").eq("slug", slug).maybeSingle(),
-    supabase.auth.getUser(),
+    supabase.auth.getClaims(),
   ])
   const row = lookup.data
   if (!row) return null
-  const layoutRow = user.data.user
-    ? await supabase
-        .from("home_layouts")
-        .select("widgets")
-        .eq("business_id", row.id)
-        .eq("user_id", user.data.user.id)
-        .maybeSingle()
-    : null
-  const saved = parseHomeWidgets(layoutRow?.data?.widgets)
+  const snapshot = await supabase.rpc("home_snapshot", {
+    p_business_id: row.id,
+    ...(locationId ? { p_location_id: locationId } : {}),
+  })
+  if (snapshot.error || !snapshot.data || typeof snapshot.data !== "object" || Array.isArray(snapshot.data)) {
+    return null
+  }
+  const payload = snapshot.data as SnapshotPayload
+  const saved = parseHomeWidgets(payload.widgets)
   const widgets = saved ?? defaultHomeWidgets
   const layoutSaved = Boolean(saved)
-  const needs = widgetNeeds(widgets)
-  const zone = row.timezone || "UTC"
+  const zone = payload.timezone || row.timezone || "Indian/Maldives"
   const now = zonedParts(Date.now(), zone)
   const today = now.day
-  const yesterday = shiftDay(today, -1)
-  const lastWeekday = shiftDay(today, -7)
   const monthStart = `${today.slice(0, 8)}01`
-  const priorMonthEnd = shiftDay(monthStart, -1)
-  const priorMonthStart = `${priorMonthEnd.slice(0, 8)}01`
-  const days = Array.from({ length: 30 }, (_, index) => shiftDay(today, index - 29))
-  const dayIndex = new Map(days.map((day, index) => [day, index]))
-  const since = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000).toISOString()
-  const [profile, places, orders, returns, credit, tracked, balances, shipments, caps, registers, sessions, lines, catalogRows] = await Promise.all([
-    user.data.user
-      ? supabase.from("profiles").select("display_name").eq("id", user.data.user.id).maybeSingle()
-      : Promise.resolve(null),
-    supabase
-      .from("locations")
-      .select("id, name, stock_warehouse_id")
-      .eq("business_id", row.id)
-      .eq("kind", "store")
-      .eq("is_active", true)
-      .order("name"),
-    needs.orders
-      ? pages<OrderRow>((from, to) =>
-          supabase
-            .from("orders")
-            .select("id, total, created_at, location_id, customer_id, status")
-            .eq("business_id", row.id)
-            .in("status", ["completed", "void"])
-            .gte("created_at", since)
-            .order("created_at", { ascending: true })
-            .order("id", { ascending: true })
-            .range(from, to),
-        )
-      : Promise.resolve([] as OrderRow[]),
-    needs.returns
-      ? pages<{ amount: number; created_at: string; order_id: string }>((from, to) =>
-          supabase
-            .from("sale_returns")
-            .select("amount, created_at, order_id")
-            .eq("business_id", row.id)
-            .gte("created_at", since)
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    needs.credit
-      ? pages<{ amount: number; created_at: string; order_id: string | null }>((from, to) =>
-          supabase
-            .from("payments")
-            .select("amount, created_at, order_id")
-            .eq("business_id", row.id)
-            .eq("method", "on_account")
-            .eq("status", "succeeded")
-            .gte("created_at", since)
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    needs.stock
-      ? pages<{ id: string; reorder_level: number; track_inventory: boolean; product_type: string; status: string }>((from, to) =>
-          supabase
-            .from("products")
-            .select("id, reorder_level, track_inventory, product_type, status")
-            .eq("business_id", row.id)
-            .eq("track_inventory", true)
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    needs.stock
-      ? pages<{ product_id: string; location_id: string; quantity: number }>((from, to) =>
-          supabase
-            .from("inventory_balances")
-            .select("product_id, location_id, quantity")
-            .eq("business_id", row.id)
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    needs.stock
-      ? pages<{ status: string; stage: string; location_id: string | null; direction: string }>((from, to) =>
-          supabase
-            .from("shipments")
-            .select("status, stage, location_id, direction")
-            .eq("business_id", row.id)
-            .eq("direction", "inbound")
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    supabase.from("business_capabilities").select("capability_key, enabled").eq("business_id", row.id),
-    needs.registers
-      ? supabase.from("registers").select("id, name, location_id, status").eq("business_id", row.id)
-      : Promise.resolve({ data: [] as { id: string; name: string; location_id: string; status: string }[], error: null }),
-    needs.registers
-      ? supabase.from("register_sessions").select("register_id, opened_at, status").eq("business_id", row.id).eq("status", "open")
-      : Promise.resolve({ data: [] as { register_id: string; opened_at: string; status: string }[], error: null }),
-    needs.lines
-      ? pages<{
-          order_id: string
-          description: string
-          quantity: number
-          line_total: number
-          product_id: string | null
-        }>((from, to) =>
-          supabase
-            .from("order_lines")
-            .select("order_id, description, quantity, line_total, product_id, orders!inner(created_at)")
-            .eq("business_id", row.id)
-            .eq("orders.status", "completed")
-            .gte("orders.created_at", since)
-            .order("id", { ascending: true })
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-    needs.catalog
-      ? pages<{ id: string; name: string; parent_id: string | null }>((from, to) =>
-          supabase
-            .from("products")
-            .select("id, name, parent_id")
-            .eq("business_id", row.id)
-            .order("id", { ascending: true })
-            .range(from, to),
-        )
-      : Promise.resolve([]),
-  ])
-  const enabledKeys = (caps.data ?? []).filter((item) => item.enabled).map((item) => item.capability_key)
-  const floor = needs.registers
-    ? locationFloor({
-        places: places.data ?? [],
-        registers: registers.data ?? [],
-        sessions: sessions.data ?? [],
-        orders,
-        zone,
-        today,
-        yesterday,
-      })
-    : { open: 0, closed: 0, locations: [] }
-  const placeRows = places.data ?? []
-  const selected = locationId && placeRows.some((place) => place.id === locationId) ? locationId : null
-  const selectedPlace = selected ? placeRows.find((place) => place.id === selected) : null
-  const stockPlaces = selected
-    ? [selected, selectedPlace?.stock_warehouse_id].filter((id): id is string => Boolean(id))
+  const days = (payload.days ?? []).map(String)
+  const placeRows = (payload.places ?? []).map((place) => ({ id: place.id, name: place.name }))
+  const selected = payload.selected_location && placeRows.some((place) => place.id === payload.selected_location)
+    ? payload.selected_location
     : null
-  const stock = needs.stock
-    ? countStock({
-        products: tracked,
-        balances,
-        shipments,
-        locationIds: stockPlaces,
-      })
-    : { low: 0, inTransit: 0, ready: 0, drafts: 0 }
-  const greeting = greetingFor(now.hour, firstName(profile?.data?.display_name ?? "", user.data.user?.email ?? ""))
+  const stock = payload.stock ?? { low: 0, inTransit: 0, ready: 0, drafts: 0 }
+  const floor = {
+    open: Number(payload.floor?.open) || 0,
+    closed: Number(payload.floor?.closed) || 0,
+    locations: (payload.floor?.locations ?? []).map((place) => ({
+      id: place.id,
+      name: place.name,
+      open: Boolean(place.open),
+      register: place.register,
+      registerId: place.registerId,
+      since: place.openedAt ? clockInZone(place.openedAt, zone) : null,
+      openHours: place.openedAt ? hoursOpen(place.openedAt) : null,
+      revenue: Number(place.revenue) || 0,
+      bills: Number(place.bills) || 0,
+      yesterday: Number(place.yesterday) || 0,
+    })),
+  }
+  const email = typeof user.data?.claims?.email === "string" ? user.data.claims.email : ""
+  const greeting = greetingFor(now.hour, firstName(payload.display_name ?? "", email))
   let dateLine = today
   let monthLabel = monthStart
   try {
@@ -336,10 +227,11 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
   } catch {
     dateLine = today
   }
+  const enabledKeys = payload.enabled_keys ?? []
   const base = {
     greeting,
     dateLine,
-    currency: row.currency || "USD",
+    currency: payload.currency || row.currency || "MVR",
     base: `/app/${slug}`,
     businessId: row.id,
     widgets,
@@ -355,104 +247,18 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
     enabledKeys,
   }
 
-  const sales = selected ? orders.filter((order) => order.location_id === selected) : orders
-  if (sales.length === 0) return emptySnapshot(base)
+  if (!payload.has_sales) return emptySnapshot(base)
 
-  const scoped = new Set(sales.map((order) => order.id))
-
-  const gross = new Map(days.map((day) => [day, 0]))
-  const counts = new Map(days.map((day) => [day, 0]))
-  const refundByDay = new Map(days.map((day) => [day, 0]))
-  const hours = (day: string) => {
-    const buckets = Array.from({ length: 24 }, () => 0)
-    for (const order of sales) {
-      if (order.status !== "completed") continue
-      const when = zonedParts(order.created_at, zone)
-      if (when.day !== day) continue
-      buckets[when.hour] += Number(order.total)
-    }
-    return buckets
-  }
-  const todayHours = hours(today)
-  const yesterdayHours = hours(yesterday)
-  const weekdayHours = hours(lastWeekday)
-
-  const monthCustomers = new Set<string>()
-  const priorCustomers = new Set<string>()
-  let monthVoids = 0
-  let priorVoids = 0
-  let monthRefunds = 0
-  let priorRefunds = 0
-  for (const order of sales) {
-    const when = zonedParts(order.created_at, zone)
-    if (order.status === "void") {
-      if (when.day >= monthStart) monthVoids += 1
-      else if (when.day >= priorMonthStart && when.day <= priorMonthEnd) priorVoids += 1
-      continue
-    }
-    const total = Number(order.total)
-    if (gross.has(when.day)) {
-      gross.set(when.day, (gross.get(when.day) ?? 0) + total)
-      counts.set(when.day, (counts.get(when.day) ?? 0) + 1)
-    }
-    if (when.day >= monthStart && order.customer_id) monthCustomers.add(order.customer_id)
-    if (when.day >= priorMonthStart && when.day <= priorMonthEnd && order.customer_id) priorCustomers.add(order.customer_id)
-  }
-
-  for (const entry of returns) {
-    if (selected && !scoped.has(entry.order_id)) continue
-    const when = zonedParts(entry.created_at, zone)
-    if (refundByDay.has(when.day)) refundByDay.set(when.day, (refundByDay.get(when.day) ?? 0) + Number(entry.amount))
-    if (when.day >= monthStart) monthRefunds += 1
-    else if (when.day >= priorMonthStart && when.day <= priorMonthEnd) priorRefunds += 1
-  }
-
-  let creditSales = 0
-  for (const payment of credit) {
-    if (selected && (!payment.order_id || !scoped.has(payment.order_id))) continue
-    const when = zonedParts(payment.created_at, zone)
-    if (when.day === today) creditSales += Number(payment.amount)
-  }
-
-  const revenue = days.map((day) => (gross.get(day) ?? 0) - (refundByDay.get(day) ?? 0))
-  const billCounts = days.map((day) => counts.get(day) ?? 0)
-
-  const catalogById = new Map(catalogRows.map((product) => [product.id, product]))
-  const parentName = new Map(catalogRows.map((product) => [product.id, product.name]))
-  const orderDay = new Map(sales.map((order) => [order.id, zonedParts(order.created_at, zone).day]))
-
-  let monthUnits = 0
-  let priorUnits = 0
-  const products = new Map<string, { revenue: number; sold: number; trend: number[] }>()
-  for (const line of lines) {
-    const day = orderDay.get(line.order_id)
-    if (!day) continue
-    const quantity = Number(line.quantity)
-    const lineTotal = Number(line.line_total)
-    if (day >= monthStart) monthUnits += quantity
-    else if (day >= priorMonthStart && day <= priorMonthEnd) priorUnits += quantity
-    const slot = dayIndex.get(day)
-    if (slot == null) continue
-    const product = line.product_id ? catalogById.get(line.product_id) : null
-    const name = product?.parent_id
-      ? parentName.get(product.parent_id) || product.name
-      : product?.name || line.description || "Product"
-    const current = products.get(name) ?? { revenue: 0, sold: 0, trend: days.map(() => 0) }
-    current.revenue += lineTotal
-    current.sold += quantity
-    current.trend[slot] += lineTotal
-    products.set(name, current)
-  }
-
-  const top = [...products.entries()]
-    .sort((a, b) => b[1].revenue - a[1].revenue)
-    .slice(0, 8)
-    .map(([name, figures]) => ({ name, ...figures }))
+  const revenue = asNumbers(payload.revenue, days.length || 30)
+  const billCounts = asNumbers(payload.counts, days.length || 30)
+  const todayHours = asNumbers(payload.today_hours, 24)
+  const yesterdayHours = asNumbers(payload.yesterday_hours, 24)
+  const weekdayHours = asNumbers(payload.weekday_hours, 24)
 
   return {
     greeting,
     dateLine,
-    currency: row.currency || "USD",
+    currency: payload.currency || row.currency || "MVR",
     base: `/app/${slug}`,
     businessId: row.id,
     widgets,
@@ -476,8 +282,8 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
       yesterdayNow: sumThrough(yesterdayHours, now.hour),
       weekdayNow: sumThrough(weekdayHours, now.hour),
       yesterdayFull: yesterdayHours.reduce((sum, value) => sum + value, 0),
-      credit: creditSales,
-      bills: counts.get(today) ?? 0,
+      credit: Number(payload.credit) || 0,
+      bills: billCounts[billCounts.length - 1] ?? 0,
       nowHour: now.hour,
       weekdayName: now.weekday,
       todayRunning: runningTotals(todayHours, now.hour),
@@ -486,16 +292,21 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
     },
     month: {
       label: monthLabel,
-      customers: monthCustomers.size,
-      customersPrior: priorCustomers.size,
-      units: monthUnits,
-      unitsPrior: priorUnits,
-      refunds: monthRefunds,
-      refundsPrior: priorRefunds,
-      voids: monthVoids,
-      voidsPrior: priorVoids,
+      customers: Number(payload.month_customers) || 0,
+      customersPrior: Number(payload.prior_customers) || 0,
+      units: Number(payload.month_units) || 0,
+      unitsPrior: Number(payload.prior_units) || 0,
+      refunds: Number(payload.month_refunds) || 0,
+      refundsPrior: Number(payload.prior_refunds) || 0,
+      voids: Number(payload.month_voids) || 0,
+      voidsPrior: Number(payload.prior_voids) || 0,
     },
-    top,
+    top: (payload.top ?? []).map((item) => ({
+      name: item.name,
+      revenue: Number(item.revenue) || 0,
+      sold: Number(item.sold) || 0,
+      trend: asNumbers(item.trend, days.length || 30),
+    })),
     stock,
     floor,
     enabledKeys,
