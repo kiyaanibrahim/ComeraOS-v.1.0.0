@@ -6,6 +6,7 @@ import { useTheme } from "next-themes"
 import { BadgeCheckIcon, BellIcon, LogOutIcon, SunIcon } from "lucide-react"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +37,7 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
   const toggleTheme = useThemeTransition()
   const themeButtonRef = React.useRef<HTMLButtonElement>(null)
   const [user, setUser] = React.useState({ name: "Account", email: "" })
+  const [ready, setReady] = React.useState(false)
 
   function changeTheme(theme: "light" | "dark") {
     if (theme === resolvedTheme) return
@@ -54,7 +56,10 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
     async function load() {
       const { data } = await supabase.auth.getUser()
       const current = data.user
-      if (!current || !active) return
+      if (!current || !active) {
+        if (active) setReady(true)
+        return
+      }
       const { data: profile } = await supabase
         .from("profiles")
         .select("display_name, email")
@@ -63,6 +68,7 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
       if (!active) return
       const email = profile?.email || current.email || ""
       setUser({ name: profile?.display_name?.trim() || email || "Account", email })
+      setReady(true)
     }
     void load()
     const refresh = () => void load()
@@ -80,6 +86,10 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
   }
 
   const fallback = initials(user.name) || "A"
+
+  if (!ready) {
+    return <Skeleton className="size-8 rounded-full" />
+  }
 
   return (
     <DropdownMenu>

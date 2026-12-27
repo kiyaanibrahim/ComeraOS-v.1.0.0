@@ -83,10 +83,10 @@ export function SiteHeader({ deskHref = null }: { deskHref?: string | null }) {
       <div className="float-bar">
         <Link href="/" className="grid size-10 shrink-0 place-items-center" aria-label="ComeraOS">
           <img
-            src="/brand/mark.png"
+            src="/brand/mark-sm.png"
             alt=""
-            width={980}
-            height={1024}
+            width={64}
+            height={64}
             className="size-7 invert"
           />
         </Link>

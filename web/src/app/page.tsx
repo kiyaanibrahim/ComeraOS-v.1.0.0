@@ -13,9 +13,17 @@ export const metadata: Metadata = {
 
 export default function Home() {
   return (
-    <Suspense fallback={<LandingPage skipIntro />}>
-      <PersonalizedLanding />
-    </Suspense>
+    <>
+      <link rel="preconnect" href="https://fonts.googleapis.com" />
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+      <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thaana:wght@500&display=swap"
+        rel="stylesheet"
+      />
+      <Suspense fallback={<LandingPage skipIntro />}>
+        <PersonalizedLanding />
+      </Suspense>
+    </>
   )
 }
 

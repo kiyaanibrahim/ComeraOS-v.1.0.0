@@ -71,7 +71,7 @@ export function RegisterPromo({
       )}
       {preview ? null : (
       <div className="relative flex items-center gap-2 px-8 pt-7">
-        <img src="/brand/mark.png" alt="" width={980} height={1024} className="size-7 invert" />
+        <img src="/brand/mark-sm.png" alt="" width={64} height={64} className="size-7 invert" />
         <span className="text-sm font-medium tracking-tight">ComeraOS</span>
       </div>
       )}

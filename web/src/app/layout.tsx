@@ -41,14 +41,6 @@ export default function RootLayout({
       suppressHydrationWarning
       className={cn("min-h-dvh overflow-x-clip antialiased", geist.variable, geistMono.variable)}
     >
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thaana:wght@500&display=swap"
-          rel="stylesheet"
-        />
-      </head>
       <body className="min-h-dvh overflow-x-clip bg-background font-sans text-foreground">
         <ThemeProvider
           attribute="class"
