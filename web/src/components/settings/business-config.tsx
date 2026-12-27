@@ -27,11 +27,13 @@ import { toast } from "@/components/ui/sonner"
 import { useCanManage } from "@/lib/access"
 import { ensureRetailIndustry } from "@/lib/industries"
 import { slugFromName } from "@/lib/businesses"
+import { defaultBusinessCurrency, defaultBusinessTimezone } from "@/lib/business-locale"
 import { useBusiness } from "@/lib/flow/use-business"
 
-const currencies = { USD: "USD", PKR: "PKR", AED: "AED", EUR: "EUR" }
+const currencies = { MVR: "MVR", USD: "USD", PKR: "PKR", AED: "AED", EUR: "EUR" }
 const locales = { "en-US": "English (US)", "en-PK": "English (Pakistan)" }
 const timezones = {
+  "Indian/Maldives": "Indian/Maldives",
   "Asia/Karachi": "Asia/Karachi",
   UTC: "UTC",
   "Asia/Dubai": "Asia/Dubai",
@@ -125,9 +127,9 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     const nextKind = company && !Array.isArray(company) && company.kind === "personal" ? "personal" : "company"
     const next = {
       name: businessRow.data?.name ?? "",
-      currency: businessRow.data?.currency || "USD",
+      currency: businessRow.data?.currency || defaultBusinessCurrency,
       locale: businessRow.data?.locale || "en-US",
-      timezone: businessRow.data?.timezone || "Asia/Karachi",
+      timezone: businessRow.data?.timezone || defaultBusinessTimezone,
       legalName: companyName || settingsRow.data?.legal_name || "",
       industryId: retail.id ?? businessRow.data?.industry_id ?? "",
     }
@@ -217,7 +219,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="currency">Currency</FieldLabel>
-              <Select value={currency} items={currencyItems} onValueChange={(value) => setCurrency(value ?? "USD")}>
+              <Select value={currency} items={currencyItems} onValueChange={(value) => setCurrency(value ?? defaultBusinessCurrency)}>
                 <SelectTrigger id="currency" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -247,7 +249,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="timezone">Timezone</FieldLabel>
-              <Select value={timezone} items={timezoneItems} onValueChange={(value) => setTimezone(value ?? "UTC")}>
+              <Select value={timezone} items={timezoneItems} onValueChange={(value) => setTimezone(value ?? defaultBusinessTimezone)}>
                 <SelectTrigger id="timezone" className="w-full">
                   <SelectValue />
                 </SelectTrigger>

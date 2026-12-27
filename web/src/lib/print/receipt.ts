@@ -1,5 +1,6 @@
 import { quantity } from "@/lib/flow/format"
 import type { Json } from "@/lib/supabase/database.types"
+import { receiptStampInZone } from "@/lib/zoned-time"
 
 export const thermalPrinterName = "Comera OS Thermal Printer"
 
@@ -51,6 +52,7 @@ export type ReceiptDocument = {
   customerAddress?: string
   billNumber: string
   soldAt: string
+  timeZone?: string
   currency: string
   lines: ReceiptLine[]
   subtotal: number
@@ -175,19 +177,13 @@ function slipColumns(item: string, tails: string[]) {
   return `${name}\n${"".padEnd(itemWidth)}${tail}`
 }
 
-export function receiptStamp(soldAt: string) {
-  const sold = new Date(soldAt)
-  if (Number.isNaN(sold.getTime())) return { date: "", time: "" }
-  const day = String(sold.getDate()).padStart(2, "0")
-  const month = String(sold.getMonth() + 1).padStart(2, "0")
-  const year = String(sold.getFullYear()).slice(-2)
-  const time = sold.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false })
-  return { date: `${day}-${month}-${year}`, time }
+export function receiptStamp(soldAt: string, timeZone?: string) {
+  return receiptStampInZone(soldAt, timeZone)
 }
 
 export function receiptPlainText(receipt: ReceiptDocument) {
   const options = receipt.options
-  const stamp = receiptStamp(receipt.soldAt)
+  const stamp = receiptStamp(receipt.soldAt, receipt.timeZone)
   const rows: string[] = [slipCenter(receipt.businessName), slipCenter("Sales Receipt")]
   if (options.showAddress && receipt.address) rows.push(...wrapSlip(receipt.address).map(slipCenter))
   rows.push("-".repeat(slipWidth), "")
@@ -357,7 +353,7 @@ export function sampleReceipt(input: {
     customerAddress: "Front counter",
     taxRate: 8,
     billNumber: "1001",
-    currency: input.currency || "USD",
+    currency: input.currency || "MVR",
     lines: [
       { name: "Espresso", code: "ESP", quantity: 2, unitPrice: 3.5, amount: 7 },
       { name: "Croissant", code: "CRS", quantity: 1, unitPrice: 4, amount: 4 },

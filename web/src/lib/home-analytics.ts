@@ -135,19 +135,19 @@ export function locationFloor(input: {
   return { open, closed, locations }
 }
 
-function hoursOpen(openedAt: string) {
+export function hoursOpen(openedAt: string) {
   const elapsed = Date.now() - Date.parse(openedAt)
   if (!Number.isFinite(elapsed) || elapsed < 0) return 0
   return Math.floor(elapsed / 3600000)
 }
 
-function clockInZone(value: string, timeZone: string) {
+export function clockInZone(value: string, timeZone: string) {
   const date = new Date(value)
   const options: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" }
   try {
     return new Intl.DateTimeFormat("en-US", { ...options, timeZone }).format(date)
   } catch {
-    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(date)
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "Indian/Maldives" }).format(date)
   }
 }
 
@@ -193,11 +193,11 @@ export function countStock(input: {
 
 export function zonedParts(value: string | number, timeZone: string) {
   const date = new Date(value)
-  let zone = timeZone || "UTC"
+  let zone = timeZone || "Indian/Maldives"
   try {
     Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(date)
   } catch {
-    zone = "UTC"
+    zone = "Indian/Maldives"
   }
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -279,14 +279,14 @@ export function formatMoney(value: number, currency: string) {
   try {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
-      currency: currency || "USD",
+      currency: currency || "MVR",
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(amount)
   } catch {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
-      currency: "USD",
+      currency: "MVR",
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(amount)

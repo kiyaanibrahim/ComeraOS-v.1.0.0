@@ -121,6 +121,7 @@ export function CustomerPanel({
           <Profile
             businessId={flow.business.id}
             currency={flow.business.currency}
+            timeZone={flow.business.timezone}
             customerId={customerId}
             supabase={flow.supabase}
             onUpdated={onUpdated}
@@ -134,12 +135,14 @@ export function CustomerPanel({
 function Profile({
   businessId,
   currency,
+  timeZone,
   customerId,
   supabase,
   onUpdated,
 }: {
   businessId: string
   currency: string
+  timeZone: string
   customerId: string
   supabase: ReturnType<typeof useBusiness>["supabase"]
   onUpdated?: () => void
@@ -494,7 +497,7 @@ function Profile({
           <span className={statement < 0 ? "text-destructive" : ""}>
             Outstanding {money(statement, currency)}
           </span>
-          <span>Joined {stamp(customer.created_at)}</span>
+          <span>Joined {stamp(customer.created_at, timeZone)}</span>
         </SheetDescription>
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={customer.status} />
@@ -543,7 +546,7 @@ function Profile({
               <Metric label="Credit limit" value={money(ceiling, currency)} />
               <Metric label="Available" value={creditEnabled ? money(room, currency) : "Credit off"} />
               <Metric label="Orders" value={String(orders.length)} />
-              <Metric label="Last order" value={latest ? latest.number : "—"} detail={latest ? stamp(latest.created_at) : undefined} />
+              <Metric label="Last order" value={latest ? latest.number : "—"} detail={latest ? stamp(latest.created_at, timeZone) : undefined} />
               <Metric label="Open deals" value={money(openDealValue(deals), currency)} />
             </section>
             <section className="flex flex-col gap-2 border-t pt-4">
@@ -566,7 +569,7 @@ function Profile({
                 <div key={deal.id} className="flex items-center justify-between gap-3 text-sm">
                   <div className="flex flex-col">
                     <span className="font-medium">{deal.title}</span>
-                    <span className="text-muted-foreground">{stamp(deal.created_at)}</span>
+                    <span className="text-muted-foreground">{stamp(deal.created_at, timeZone)}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={deal.stage} />
@@ -616,7 +619,7 @@ function Profile({
                 detail: lineSummary(billLines.filter((line) => line.bill_id === bill.id)),
                 status: bill.status,
                 total: money(Number(bill.total), currency),
-                when: stamp(bill.created_at),
+                when: stamp(bill.created_at, timeZone),
               }))}
             />
             <RecordList
@@ -629,7 +632,7 @@ function Profile({
                 detail: lineSummary(linesByOrder.get(order.id) ?? []),
                 status: orderStatusLabel(order, paymentsByOrder.get(order.id) ?? []),
                 total: money(Number(order.total), currency),
-                when: stamp(order.created_at),
+                when: stamp(order.created_at, timeZone),
                 extra: paymentMethods(paymentsByOrder.get(order.id) ?? []).join(", "),
               }))}
             />
@@ -643,7 +646,7 @@ function Profile({
                 detail: lineSummary(quoteLines.filter((line) => line.quotation_id === quote.id)),
                 status: quote.status,
                 total: money(Number(quote.total), currency),
-                when: stamp(quote.created_at),
+                when: stamp(quote.created_at, timeZone),
               }))}
             />
           </TabsContent>
@@ -668,7 +671,7 @@ function Profile({
                           <span className="font-medium">{row.kind === "sale" ? "Sale" : "Payment"}{row.note ? ` ${row.note}` : ""}</span>
                         </div>
                       </TableCell>
-                      <TableCell>{stamp(row.created_at)}</TableCell>
+                      <TableCell>{stamp(row.created_at, timeZone)}</TableCell>
                       <TableCell className="text-right tabular-nums">{money(row.previous === 0 ? 0 : -row.previous, currency)}</TableCell>
                       <TableCell className="text-right tabular-nums">{money(-Number(row.amount), currency)}</TableCell>
                       <TableCell className="text-right tabular-nums">{money(row.next === 0 ? 0 : -row.next, currency)}</TableCell>
@@ -707,7 +710,7 @@ function Profile({
                   <span className="font-medium">{item.title}</span>
                 </div>
                 {item.detail ? <p className="text-sm text-muted-foreground">{item.detail}</p> : null}
-                <p className="text-xs text-muted-foreground">{stamp(item.at)}</p>
+                <p className="text-xs text-muted-foreground">{stamp(item.at, timeZone)}</p>
               </div>
             ))}
           </TabsContent>

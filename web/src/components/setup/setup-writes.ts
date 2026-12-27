@@ -1,4 +1,5 @@
 import { slugFromName } from "@/lib/businesses"
+import { readCompanyLocale } from "@/lib/business-locale"
 import { createClient } from "@/lib/supabase/client"
 import type { SalesChannel, SetupData } from "@/components/setup/model"
 
@@ -21,6 +22,7 @@ export async function createSetupBusiness(
     const siblings = data.businesses.filter((business) => business.industryId === industryId)
     const positions = siblings.map((business) => business.mapPosition)
     const mapPosition = positions.length === 0 ? 0 : Math.max(...positions) + 1
+    const locale = readCompanyLocale(data.company.id)
     const result = await supabase.from("businesses").insert({
       name,
       slug,
@@ -28,6 +30,8 @@ export async function createSetupBusiness(
       company_id: data.company.id,
       industry_id: industryId,
       map_position: mapPosition,
+      timezone: locale.timezone,
+      currency: locale.currency,
     })
     if (!result.error) return null
     error = result.error

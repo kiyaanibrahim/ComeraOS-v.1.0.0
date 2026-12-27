@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/sonner"
 import { money } from "@/lib/flow/format"
+import { dayInZone, formatInZone } from "@/lib/zoned-time"
 import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, printDocument, printReceiptNow, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
@@ -65,22 +66,14 @@ type LineRow = { bill_id: string; description: string }
 type PaymentRow = { id: string; bill_id: string | null; method: string; status: string; amount: number; tendered: number | null; created_at: string }
 type Customer = { id: string; name: string; phone: string | null; credit_limit: number }
 
-function localDay(value: string | Date) {
-  const date = typeof value === "string" ? new Date(value) : value
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  const day = String(date.getDate()).padStart(2, "0")
-  return `${date.getFullYear()}-${month}-${day}`
-}
-
-function stamp(value: string | null) {
-  if (!value) return "—"
-  return new Date(value).toLocaleString("en-US", {
+function stamp(value: string | null, timeZone: string) {
+  return formatInZone(value, timeZone, {
     month: "numeric",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  })
+  }, "en-US")
 }
 
 export function PosBills({ businessKey }: { businessKey: string }) {
@@ -217,7 +210,7 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
 
   const visible = bills.filter((bill) => {
     if (applied.customerId !== "all" && bill.customer_id !== applied.customerId) return false
-    if (applied.day && localDay(bill.issued_at ?? bill.created_at) !== applied.day) return false
+    if (applied.day && dayInZone(bill.issued_at ?? bill.created_at, business.timezone) !== applied.day) return false
     const needle = applied.query.trim().toLowerCase()
     if (!needle) return true
     const customer = bill.customer_id ? customerMap.get(bill.customer_id) ?? "" : ""
@@ -435,6 +428,7 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
       customerPhone: customer?.phone ?? "",
       billNumber: bill.number,
       currency: business.currency,
+      timeZone: business.timezone,
       lines: loaded.lines.map((line) => ({
         name: line.description,
         code: "",
@@ -497,7 +491,7 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
       {
         id: "when",
         header: "Timestamp",
-        accessorFn: (row) => stamp(row.issued_at ?? row.created_at),
+        accessorFn: (row) => stamp(row.issued_at ?? row.created_at, business.timezone),
         meta: { className: "hidden whitespace-nowrap sm:table-cell" },
       },
       { accessorKey: "status", meta: { className: "px-1 sm:px-2" }, header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
@@ -581,7 +575,7 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
             setApplied({
               query,
               customerId,
-              day: date ? localDay(date) : "",
+              day: date ? dayInZone(date, business.timezone) : "",
             })
           }
         >

@@ -169,7 +169,7 @@ function resolveTarget(metric: MetricSpec, businessId: string, scale: number, ow
 }
 
 export function formatMetric(kind: MetricKind, value: number) {
-  if (kind === "money") return formatMoney(Math.round(value))
+  if (kind === "money") return formatMoney(Math.round(value), "MVR")
   if (kind === "percent") return `${value.toFixed(1)}%`
   return new Intl.NumberFormat("en-US").format(Math.round(value))
 }
@@ -1277,7 +1277,7 @@ export function buildInsights(title: string, businessId: string, owned: Business
       .map((business) => ({
         label: business.name,
         value: business.sales,
-        display: formatMoney(business.sales),
+        display: formatMoney(business.sales, "MVR"),
       }))
     insights.bars.description = "Sales by business."
   }

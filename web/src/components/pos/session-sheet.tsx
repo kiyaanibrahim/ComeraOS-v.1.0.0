@@ -8,6 +8,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { money } from "@/lib/flow/format"
 import { paymentLabel } from "@/lib/print/receipt"
+import { formatInZone } from "@/lib/zoned-time"
 
 export type SessionSheetSession = {
   id: string
@@ -63,8 +64,7 @@ function openedAgo(duration: string, open: boolean) {
 }
 
 function when(value: string, timeZone: string) {
-  return new Date(value).toLocaleString("en-GB", {
-    timeZone,
+  return formatInZone(value, timeZone, {
     day: "numeric",
     month: "short",
     year: "numeric",

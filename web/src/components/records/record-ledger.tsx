@@ -45,7 +45,7 @@ const statuses = {
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: currency || "USD",
+    currency: currency || "MVR",
   }).format(value)
 }
 
@@ -686,7 +686,7 @@ export function RecordLedger({ title }: { title: string }) {
       return
     }
     let cancelled = false
-    void loadLedger(title, flow.supabase, businessId, flow.business?.currency || "USD")
+    void loadLedger(title, flow.supabase, businessId, flow.business?.currency || "MVR")
       .then((result) => {
         if (cancelled) return
         setRows(result.rows)

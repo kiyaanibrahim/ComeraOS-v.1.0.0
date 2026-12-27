@@ -31,10 +31,10 @@ export function slugFromName(name: string) {
   return base && base !== "demo" ? base : "business"
 }
 
-export function formatMoney(value: number) {
+export function formatMoney(value: number, currency = "MVR") {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "USD",
+    currency: currency || "MVR",
     maximumFractionDigits: 0,
   }).format(value)
 }

@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { TableSkeleton } from "@/components/ui/skeleton"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { money } from "@/lib/flow/format"
+import { formatInZone } from "@/lib/zoned-time"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 
 type OrderRow = {
@@ -84,7 +85,7 @@ function List({ business, supabase }: { business: BusinessRecord; supabase: Flow
             <div key={row.id} className="flex items-center justify-between gap-3 text-sm">
               <div>
                 <p className="font-medium">{row.number}</p>
-                <p className="text-muted-foreground">{new Date(row.created_at).toLocaleString()}</p>
+                <p className="text-muted-foreground">{formatInZone(row.created_at, business.timezone)}</p>
               </div>
               <div className="flex items-center gap-3">
                 <StatusBadge status={row.status} />

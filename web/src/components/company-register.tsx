@@ -29,6 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { rememberCompanyLocale } from "@/lib/business-locale"
 import { defaultCountry } from "@/lib/countries"
 import { ensureRetailIndustry, industryOptions } from "@/lib/industries"
 import type { RegistryMatch } from "@/lib/business-registry"
@@ -456,6 +457,7 @@ export function CompanyRegister({
       return
     }
     const companyId = created.data.id
+    rememberCompanyLocale(companyId, { timezone, currency })
     const industry = await ensureRetailIndustry(supabase, companyId)
     setPending(false)
     if (industry.error || !industry.id) {

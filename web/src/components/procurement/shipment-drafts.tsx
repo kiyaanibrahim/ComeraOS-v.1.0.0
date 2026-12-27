@@ -22,6 +22,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/sonner"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { formatInZone } from "@/lib/zoned-time"
 
 type Row = {
   id: string
@@ -79,7 +80,7 @@ function DraftList({
         ...row,
         label: row.name || row.reference || "Draft",
         destination: row.location_id ? locations[row.location_id] : "—",
-        updated: new Date(row.updated_at).toLocaleString(),
+        updated: formatInZone(row.updated_at, business.timezone),
       })),
     )
   }, [business.id, supabase])

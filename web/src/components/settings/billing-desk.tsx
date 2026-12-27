@@ -48,7 +48,7 @@ type Contact = {
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: currency || "USD",
+    currency: currency || "MVR",
   }).format(value)
 }
 

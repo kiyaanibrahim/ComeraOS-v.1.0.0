@@ -57,6 +57,7 @@ import {
 } from "@/lib/flow/procurement"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { formatInZone } from "@/lib/zoned-time"
 
 type Shipment = {
   id: string
@@ -686,7 +687,7 @@ function Detail({
                     </TimelineHeader>
                     <TimelineIndicator />
                     <TimelineSeparator />
-                    <TimelineContent>{when ? new Date(when).toLocaleDateString() : "Pending"}</TimelineContent>
+                    <TimelineContent>{when ? formatInZone(when, business.timezone, { day: "numeric", month: "short", year: "numeric" }) : "Pending"}</TimelineContent>
                   </TimelineItem>
                 )
               })}
@@ -710,7 +711,7 @@ function Detail({
                       <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase">{row.label}</p>
                       <p className="text-sm">
                         {row.stage && recorded.has(row.stage)
-                          ? new Date(recorded.get(row.stage)!).toLocaleString()
+                          ? formatInZone(recorded.get(row.stage)!, business.timezone)
                           : "Pending"}
                       </p>
                     </div>

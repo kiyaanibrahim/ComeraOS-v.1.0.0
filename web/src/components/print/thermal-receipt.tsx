@@ -32,7 +32,7 @@ export function ThermalReceipt({
   annotate?: boolean
 }) {
   const options = receipt.options
-  const stamp = receiptStamp(receipt.soldAt)
+  const stamp = receiptStamp(receipt.soldAt, receipt.timeZone)
   const rate = receipt.taxRate && receipt.taxRate > 0 ? ` @ ${Number.isInteger(receipt.taxRate) ? receipt.taxRate : receipt.taxRate}%` : ""
   const payments = receiptPayments(receipt)
   const visiblePayments = options.showPayment ? payments : []

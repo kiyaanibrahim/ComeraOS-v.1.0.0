@@ -26,8 +26,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/sonner"
 import { pushIslandConfirm } from "@/lib/island-toast"
 import { slugFromName } from "@/lib/businesses"
+import { readCompanyLocale } from "@/lib/business-locale"
 import { cafeIndustry } from "@/lib/industries"
 import { createClient } from "@/lib/supabase/client"
+import { removeBusinessStorage } from "@/lib/storage"
 import { ensureSetupInventory } from "@/components/setup/setup-writes"
 import {
   type Employee,
@@ -219,7 +221,16 @@ function DialogBody({
               `${title} and its records will be deleted for good.`,
               () => {
                 setSaving(true)
-                void supabase.rpc("delete_business", { p_business_id: current.id }).then((result) => finish(result.error, "Business deleted."))
+                void (async () => {
+                  try {
+                    await removeBusinessStorage(supabase, current.id)
+                  } catch (storageError) {
+                    finish(storageError instanceof Error ? storageError : { message: "Could not remove business files." }, "Business deleted.")
+                    return
+                  }
+                  const result = await supabase.rpc("delete_business", { p_business_id: current.id })
+                  finish(result.error, "Business deleted.")
+                })()
               },
               { label: "Delete forever", destructive: true },
             )
@@ -242,6 +253,7 @@ function DialogBody({
               const positions = siblings.map((business) => business.mapPosition)
               const side = action.type === "add-business" ? action.side : "right"
               const mapPosition = positions.length === 0 ? 0 : side === "left" ? Math.min(...positions) - 1 : Math.max(...positions) + 1
+              const locale = readCompanyLocale(data.company.id)
               const result = await supabase.from("businesses").insert({
                 name,
                 slug,
@@ -249,6 +261,8 @@ function DialogBody({
                 company_id: data.company.id,
                 industry_id: nextIndustry,
                 map_position: mapPosition,
+                timezone: locale.timezone,
+                currency: locale.currency,
               })
               if (!result.error) {
                 error = null

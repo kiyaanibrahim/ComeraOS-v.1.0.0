@@ -34,14 +34,14 @@ export async function loadAnalyticsContext(
     .eq("kind", "store")
     .eq("is_active", true)
     .order("name")
-  const timezone = lookup.data.timezone || "UTC"
+  const timezone = lookup.data.timezone || "Indian/Maldives"
   const range = parseAnalyticsRange(search, timezone)
   const known = new Set((places.data ?? []).map((place) => place.id))
   return {
     businessId: lookup.data.id,
     slug: business.id,
     name: business.name,
-    currency: lookup.data.currency || "USD",
+    currency: lookup.data.currency || "MVR",
     timezone,
     places: places.data ?? [],
     range: {
