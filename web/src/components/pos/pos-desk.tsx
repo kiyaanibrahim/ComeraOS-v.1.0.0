@@ -33,6 +33,8 @@ import { availableCredit, roundMoney } from "@/lib/credit"
 import { money, quantity } from "@/lib/flow/format"
 import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
+import { parseImeis } from "@/lib/imei"
+import { findByCode, overlayOpen, useScanner } from "@/lib/scan"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import type { PosCatalog } from "@/lib/desk-load"
 import { cn, randomUUID } from "@/lib/utils"
@@ -49,6 +51,7 @@ type ProductRow = {
   parent_id: string | null
   tax_mode: string
   tax_rate: number | null
+  track_imei: boolean
 }
 type BundleComponent = { bundle_id: string; component_id: string; quantity: number }
 type Balance = { product_id: string; location_id: string; quantity: number }
@@ -78,7 +81,8 @@ type CustomerRow = {
   credit_limit: number
   status: string
 }
-type CartLine = { productId: string; name: string; price: number; quantity: number; onHand: number }
+type CartLine = { productId: string; name: string; price: number; quantity: number; onHand: number; imeis?: string[] }
+type ImeiRow = { product_id: string; location_id: string | null; imei: string | null; status: string }
 type PayMethod = "cash" | "card" | "bank_transfer" | "on_account"
 type DiscountMode = "amount" | "percent"
 type DraftTicket = {
@@ -196,6 +200,12 @@ function Desk({
   initial: PosCatalog | null
 }) {
   const [products, setProducts] = useState<ProductRow[]>(initial?.products ?? [])
+  const [imeis, setImeis] = useState<ImeiRow[]>(initial?.imeis ?? [])
+  const [imeiProduct, setImeiProduct] = useState<ProductRow | null>(null)
+  const [imeiScan, setImeiScan] = useState("")
+  const [scanError, setScanError] = useState("")
+  const searchRef = useRef<HTMLInputElement>(null)
+  const imeiScanRef = useRef<HTMLInputElement>(null)
   const [bundleComponents, setBundleComponents] = useState<BundleComponent[]>(initial?.bundles ?? [])
   const [blockedSales, setBlockedSales] = useState<Set<string>>(
     new Set((initial?.blocked ?? []).map((row) => `${row.product_id}:${row.location_id}`)),
@@ -269,11 +279,11 @@ function Desk({
   draftsRef.current = drafts
 
   const load = useCallback(async () => {
-    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes] =
+    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes] =
       await Promise.all([
       supabase
         .from("products")
-        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate")
+        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei")
         .eq("business_id", business.id)
         .eq("status", "active")
         .order("name"),
@@ -305,6 +315,7 @@ function Desk({
         .select("product_id, location_id, applicable")
         .eq("business_id", business.id)
         .eq("applicable", false),
+      supabase.from("product_imeis").select("product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
     ])
     const error =
       productRes.error ||
@@ -315,7 +326,8 @@ function Desk({
       customerRes.error ||
       settingsRes.error ||
       bundleRes.error ||
-      saleRes.error
+      saleRes.error ||
+      imeiRes.error
     if (error) {
       const cached = readCatalog(business.id)
       if (cached) {
@@ -345,6 +357,7 @@ function Desk({
       (row): row is RegisterRow => Boolean(row.location_id && row.warehouse_id),
     )
     setProducts((productRes.data as ProductRow[] | null) ?? [])
+    setImeis((imeiRes.data as ImeiRow[] | null) ?? [])
     setBundleComponents((bundleRes.data as BundleComponent[] | null) ?? [])
     setCategories(categoryRes.data ?? [])
     setBalances(balanceRes.data ?? [])
@@ -548,8 +561,15 @@ function Desk({
     for (const row of balances) {
       if (row.location_id === selected?.warehouse_id) map.set(row.product_id, Number(row.quantity))
     }
+    for (const product of products) {
+      if (!product.track_imei) continue
+      map.set(
+        product.id,
+        imeis.filter((unit) => unit.product_id === product.id && unit.location_id === selected?.warehouse_id && unit.imei).length,
+      )
+    }
     return map
-  }, [balances, selected?.warehouse_id])
+  }, [balances, imeis, products, selected?.warehouse_id])
 
   useEffect(() => {
     if (!quoteId || loadedQuote.current === quoteId || products.length === 0) return
@@ -720,6 +740,11 @@ function Desk({
       setVariantParent(product)
       return
     }
+    if (product.track_imei) {
+      setScanError("")
+      setImeiProduct(product)
+      return
+    }
     const onHand = availableQty(product)
     const quantity = sellBelowZero ? Math.max(0, next) : Math.min(onHand, Math.max(0, next))
     setCart((current) => {
@@ -759,6 +784,35 @@ function Desk({
       return
     }
     setQty(product, next)
+  }
+
+  function addImeiToCart(product: ProductRow, imei: string) {
+    if (!registerOpen) return false
+    const unit = imeis.find(
+      (row) => row.imei === imei && row.product_id === product.id && row.location_id === selected?.warehouse_id,
+    )
+    if (!unit) {
+      const elsewhere = imeis.find((row) => row.imei === imei && row.location_id && row.location_id !== selected?.warehouse_id)
+      setScanError(
+        elsewhere?.location_id
+          ? `That IMEI is in stock at ${placeName(elsewhere.location_id)}.`
+          : "That IMEI is not in stock at this register.",
+      )
+      return false
+    }
+    setCart((current) => {
+      const existing = current.find((line) => line.productId === product.id)
+      if (existing?.imeis?.includes(imei)) return current
+      if (!existing) {
+        return [...current, { productId: product.id, name: product.name, price: Number(product.price), quantity: 1, onHand: availableQty(product), imeis: [imei] }]
+      }
+      const nextImeis = [...(existing.imeis ?? []), imei]
+      return current.map((line) => (line.productId === product.id ? { ...line, imeis: nextImeis, quantity: nextImeis.length } : line))
+    })
+    setImeiProduct(null)
+    setImeiScan("")
+    setScanError("")
+    return true
   }
 
   function openNewCustomer() {
@@ -803,24 +857,64 @@ function Desk({
     setCreating(false)
   }
 
-  function onProductKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || !registerOpen) return
-    const code = search.trim().toLowerCase()
-    if (!code) return
-    const product = products.find(
-      (item) => item.sku.toLowerCase() === code || (item.barcode ?? "").toLowerCase() === code,
-    )
-    if (!product) return
-    event.preventDefault()
+  function focusSearch(select = false) {
+    requestAnimationFrame(() => {
+      const input = searchRef.current
+      if (!input || overlayOpen('[role="dialog"], [role="alertdialog"]')) return
+      input.focus()
+      if (select) input.select()
+    })
+  }
+
+  function scanProduct(raw: string) {
+    const code = raw.trim().toLowerCase()
+    if (!code || !registerOpen) return
+    setScanError("")
+    const reject = (message: string) => {
+      setScanError(message)
+      setSearch(raw.trim())
+      focusSearch(true)
+    }
+    const scannedImei = imeis.find((unit) => (unit.imei ?? "").toLowerCase() === code)
+    if (scannedImei?.imei) {
+      if (scannedImei.location_id !== selected?.warehouse_id) {
+        reject(`That IMEI is in stock at ${scannedImei.location_id ? placeName(scannedImei.location_id) : "another store"}.`)
+        return
+      }
+      const product = products.find((item) => item.id === scannedImei.product_id)
+      if (product) {
+        addImeiToCart(product, scannedImei.imei)
+        setSearch("")
+        focusSearch()
+        return
+      }
+    }
+    const product = findByCode(products, code)
+    if (!product) {
+      reject(`No product matches ${raw.trim()}.`)
+      return
+    }
+    setSearch("")
     if (product.product_type === "variable") {
       setVariantParent(product)
-      setSearch("")
       return
     }
     const current = cart.find((line) => line.productId === product.id)
     addSellable(product, (current?.quantity ?? 0) + 1)
-    setSearch("")
+    if (!product.track_imei) focusSearch()
   }
+
+  function onProductKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" || !registerOpen || !search.trim()) return
+    event.preventDefault()
+    scanProduct(search)
+  }
+
+  useScanner(registerOpen, scanProduct)
+
+  useEffect(() => {
+    if (registerOpen && !imeiProduct) searchRef.current?.focus()
+  }, [registerOpen, imeiProduct])
 
   function clearSaveTimer() {
     if (saveTimer.current) {
@@ -970,9 +1064,10 @@ function Desk({
     setDiscountMode("amount")
     setDiscountInput(Number(orderRes.data.discount) > 0 ? String(orderRes.data.discount) : "")
     setTendered("")
-    setCart(
+    setCart((current) =>
       (lineRes.data ?? []).flatMap((line) => {
         if (!line.product_id) return []
+        const prior = current.find((item) => item.productId === line.product_id)
         return [
           {
             productId: line.product_id,
@@ -980,6 +1075,7 @@ function Desk({
             price: Number(line.unit_price),
             quantity: Number(line.quantity),
             onHand: stock.get(line.product_id) ?? Number(line.quantity),
+            imeis: prior?.imeis,
           },
         ]
       }),
@@ -1238,8 +1334,16 @@ function Desk({
       return
     }
     const clientSaleId = randomUUID()
-    const lines = cart.map((line) => ({ product_id: line.productId, quantity: line.quantity }))
+    if (cart.some((line) => products.find((product) => product.id === line.productId)?.track_imei && (line.imeis?.length ?? 0) !== line.quantity)) {
+      toast.error("Scan or choose one IMEI for each phone.")
+      return
+    }
+    const lines = cart.map((line) => ({ product_id: line.productId, quantity: line.quantity, ...(line.imeis?.length ? { imeis: line.imeis } : {}) }))
     const disconnected = typeof navigator !== "undefined" && !navigator.onLine
+    if (disconnected && cart.some((line) => (line.imeis?.length ?? 0) > 0 || products.find((product) => product.id === line.productId)?.track_imei)) {
+      toast.error("IMEI sales need a connection.")
+      return
+    }
     if (disconnected) {
       if (tenders.some((row) => row.method === "on_account")) {
         toast.error("On-account sales need a connection.")
@@ -1456,12 +1560,23 @@ function Desk({
         </div>
 
         <Input
-          placeholder="Search products or scan a SKU/barcode and press Enter…"
+          ref={searchRef}
+          aria-label="Search or scan products"
+          placeholder="Search products or scan a SKU, barcode, or IMEI and press Enter…"
           value={search}
           disabled={!registerOpen}
-          onChange={(event) => setSearch(event.target.value)}
+          aria-invalid={scanError && !imeiProduct ? true : undefined}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            setScanError("")
+          }}
           onKeyDown={onProductKeyDown}
         />
+        {scanError && !imeiProduct ? (
+          <p role="alert" className="text-sm text-destructive">
+            {scanError}
+          </p>
+        ) : null}
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-5">
         {!selected ? (
@@ -1914,8 +2029,64 @@ function Desk({
         </div>
       </Card>
 
+      <Dialog
+        open={imeiProduct !== null}
+        onOpenChange={(next) => {
+          if (next) return
+          setImeiProduct(null)
+          setImeiScan("")
+          setScanError("")
+        }}
+      >
+        <DialogContent className="sm:max-w-md" initialFocus={imeiScanRef} finalFocus={searchRef}>
+          <DialogHeader>
+            <DialogTitle>{imeiProduct?.name ?? "Choose IMEI"}</DialogTitle>
+            <DialogDescription>Scan or choose the IMEI of the phone being sold.</DialogDescription>
+          </DialogHeader>
+          <Input
+            ref={imeiScanRef}
+            aria-label="Scan IMEI"
+            value={imeiScan}
+            aria-invalid={scanError ? true : undefined}
+            onValueChange={(value) => {
+              setImeiScan(value)
+              setScanError("")
+            }}
+            placeholder="Scan or type an IMEI"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || !imeiProduct) return
+              event.preventDefault()
+              const [imei] = parseImeis(imeiScan)
+              if (imei && addImeiToCart(imeiProduct, imei)) return
+              event.currentTarget.select()
+            }}
+          />
+          {scanError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {scanError}
+            </p>
+          ) : null}
+          <div className="grid max-h-64 gap-2 overflow-y-auto">
+            {imeis
+              .filter((unit) => unit.product_id === imeiProduct?.id && unit.location_id === selected?.warehouse_id && unit.imei)
+              .map((unit) => (
+                <button
+                  key={unit.imei}
+                  type="button"
+                  className="rounded-md border px-3 py-2 text-left text-sm hover:bg-muted"
+                  onClick={() => {
+                    if (imeiProduct && unit.imei) addImeiToCart(imeiProduct, unit.imei)
+                  }}
+                >
+                  {unit.imei}
+                </button>
+              ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={variantParent !== null} onOpenChange={(next) => { if (!next) setVariantParent(null) }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md" finalFocus={() => imeiScanRef.current ?? searchRef.current}>
           <DialogHeader>
             <DialogTitle>{variantParent?.name ?? "Choose variant"}</DialogTitle>
             <DialogDescription>Select an active variant with stock at this register.</DialogDescription>

@@ -20,6 +20,7 @@ import { removeBusinessStorage } from "@/lib/storage"
 const descriptions: Record<string, string> = {
   "Business config": "Name, currency, locale, and timezone.",
   Taxes: "Tax ID, the register rate, and rates products can apply.",
+  "Duty rates": "Import duty tariffs by HS code and the customs revenue fee.",
   Credit: "Customer credit limits, and what each customer still owes.",
   Locations: "Stores, warehouses, and the business address.",
   Registers: "Tills, accepted payments, and sales when stock is short.",

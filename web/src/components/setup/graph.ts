@@ -181,10 +181,12 @@ function businessNode(data: SetupData, business: SetupData["businesses"][number]
 
 function industryNode(data: SetupData, industry: SetupData["industries"][number]): FlowItem {
   const retail = isRetailIndustry(industry.name)
+  const electronics = data.electronics.some((row) => row.industryId === industry.id)
   return item({
     id: `industry-${industry.id}`,
     title: industry.name,
     subtitle: retail ? "Industry" : "Placeholder",
+    detail: electronics ? "Electronics" : undefined,
     tone: "industry",
     action: { type: "industry", id: industry.id },
     children: retail

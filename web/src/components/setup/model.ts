@@ -87,6 +87,7 @@ export type SetupData = {
   companyAssignments: CompanyAssignment[]
   businessAssignments: BusinessAssignment[]
   registerAssignments: RegisterAssignment[]
+  electronics: { businessId: string; name: string; slug: string; industryId: string | null }[]
 }
 
 export type SetupAction =

@@ -32,9 +32,11 @@ import {
 import { Skeleton, TableSkeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/sonner"
 import { margin } from "@/lib/flow/cost"
+import { includesCode, scanCode } from "@/lib/scan"
 import { money, quantity } from "@/lib/flow/format"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import type { ProductCatalog } from "@/lib/desk-load"
+import { stockLocations } from "@/lib/locations"
 import { removeUnreferencedProductImages, signProductImageUrls } from "@/lib/storage"
 
 type ProductRow = {
@@ -63,7 +65,7 @@ type ProductRow = {
 }
 
 type BrandRow = { id: string; name: string }
-type CategoryRow = { id: string; name: string }
+type CategoryRow = { id: string; name: string; tracks_imei?: boolean }
 
 const TYPE_LABEL: Record<string, string> = {
   standard: "Standard",
@@ -171,7 +173,7 @@ function ProductEditor({
         .order("sort_order")
         .order("name"),
       supabase.from("brands").select("id, name").eq("business_id", business.id).order("name"),
-      supabase.from("categories").select("id, name").eq("business_id", business.id).order("name"),
+      supabase.from("categories").select("id, name, tracks_imei").eq("business_id", business.id).order("name"),
       supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
       supabase
         .from("locations")
@@ -257,7 +259,13 @@ function ProductEditor({
         meta: { cellClassName: "whitespace-normal" },
         header: ({ column }) => <DataTableColumnHeader column={column} title="Name" />,
         cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
-        filterFn: "includesString",
+        filterFn: (row, _columnId, value) => {
+          const needle = scanCode(String(value ?? ""))
+          const product = row.original
+          return [product, ...(variantsByParent.get(product.id) ?? [])].some(
+            (item) => item.name.toLowerCase().includes(needle) || includesCode(item, needle),
+          )
+        },
       },
       {
         accessorKey: "product_type",
@@ -413,7 +421,7 @@ function ProductEditor({
             columns={columns}
             data={filteredParents}
             filterColumn="name"
-            filterPlaceholder="Search products…"
+            filterPlaceholder="Search name, SKU, or barcode…"
             empty="Add a product to start procurement."
             getRowId={(row) => row.id}
             emptySubRows="No variants yet."
@@ -497,17 +505,11 @@ type LocationChoice = {
 type StockPlace = { id: string; name: string; warehouseIds: string[] }
 
 function stockPlaces(rows: LocationChoice[]): StockPlace[] {
-  return rows
-    .filter(
-      (row) =>
-        row.is_active &&
-        (row.kind === "store" || row.kind === "site" || (row.kind === "warehouse" && !row.parent_store_id)),
-    )
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      warehouseIds: row.kind === "warehouse" ? [row.id] : row.fulfillment_warehouse_id ? [row.fulfillment_warehouse_id] : [],
-    }))
+  return stockLocations(rows.filter((row) => row.is_active)).map((row) => ({
+    id: row.id,
+    name: row.name,
+    warehouseIds: row.kind === "warehouse" ? [row.id] : row.fulfillment_warehouse_id ? [row.fulfillment_warehouse_id] : [row.id],
+  }))
 }
 
 function stockQuantity(row: ProductRow, totals: Map<string, number>, variantsByParent: Map<string, ProductRow[]>) {

@@ -56,6 +56,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
+import { parseImeis } from "@/lib/imei"
+import { findByCode, includesCode, stopScanSubmit } from "@/lib/scan"
+import { stockLocations } from "@/lib/locations"
 import { autoSku } from "@/lib/flow/codes"
 import { money } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
@@ -76,6 +79,7 @@ import {
 type CatalogRow = {
   id: string
   sku: string
+  barcode?: string | null
   name: string
   price: number
   cost: number
@@ -104,7 +108,7 @@ export function ProductCreateView({
   business: BusinessRecord
   supabase: FlowClient
   brands: { id: string; name: string }[]
-  categories: { id: string; name: string }[]
+  categories: { id: string; name: string; tracks_imei?: boolean }[]
   stockable: CatalogRow[]
   onCancel: () => void
   onCreated: () => Promise<void>
@@ -128,6 +132,7 @@ export function ProductCreateView({
   const [track, setTrack] = useState(true)
   const [openingQty, setOpeningQty] = useState("")
   const [openingLocation, setOpeningLocation] = useState("")
+  const [openingImeis, setOpeningImeis] = useState("")
   const [reorder, setReorder] = useState("0")
   const [companyReorder, setCompanyReorder] = useState("0")
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([])
@@ -140,6 +145,7 @@ export function ProductCreateView({
   const [variants, setVariants] = useState<VariantDraft[]>([])
   const [components, setComponents] = useState<ComponentDraft[]>([])
   const [componentSearch, setComponentSearch] = useState("")
+  const [componentError, setComponentError] = useState("")
   const [selectedVariantIds, setSelectedVariantIds] = useState<string[]>([])
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkPrice, setBulkPrice] = useState("")
@@ -174,7 +180,7 @@ export function ProductCreateView({
     setLoading(true)
     void Promise.all([
       supabase.from("suppliers").select("id, name").eq("business_id", business.id).order("name"),
-      supabase.from("locations").select("id, name, kind").eq("business_id", business.id).order("name"),
+      supabase.from("locations").select("id, name, kind, parent_store_id").eq("business_id", business.id).order("name"),
       supabase.from("business_taxes").select("id, name, rate, rate_kind, default_for_new, position").eq("business_id", business.id).order("position").order("name"),
     ]).then(([supplierRes, locationRes, taxRes]) => {
       if (cancelled) return
@@ -186,8 +192,9 @@ export function ProductCreateView({
       }
       const locationRows = locationRes.data ?? []
       setSuppliers(supplierRes.data ?? [])
-      setLocations(locationRows.map((location) => ({ id: location.id, name: location.name })))
-      setOpeningLocation((current) => current || locationRows[0]?.id || "")
+      const openingLocations = stockLocations(locationRows)
+      setLocations(openingLocations.map((location) => ({ id: location.id, name: location.name })))
+      setOpeningLocation((current) => current || openingLocations[0]?.id || "")
       setStores(
         locationRows
           .filter((location) => location.kind === "store" || location.kind === "site")
@@ -228,8 +235,24 @@ export function ProductCreateView({
   const searchableComponents = stockable.filter((product) => {
     const query = componentSearch.trim().toLowerCase()
     if (!query) return false
-    return product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query)
+    return product.name.toLowerCase().includes(query) || includesCode(product, query)
   })
+
+  function addComponent(product: CatalogRow) {
+    if (components.some((item) => item.component_id === product.id)) return false
+    setComponents((current) => [
+      ...current,
+      {
+        component_id: product.id,
+        quantity: "1",
+        label: `${product.name} (${product.sku})`,
+        cost: Number(product.cost),
+        price: Number(product.price),
+      },
+    ])
+    setComponentSearch("")
+    return true
+  }
 
   const bundleCost = useMemo(
     () => components.reduce((sum, component) => sum + component.cost * (Number(component.quantity) || 0), 0),
@@ -525,13 +548,19 @@ export function ProductCreateView({
       })
       await persistCatalogue(namedUnits, base)
       const opening = Number(openingQty) || 0
+      const imeiCategory = Boolean(categoryOptions.find((category) => category.id === categoryId)?.tracks_imei)
+      const imeis = parseImeis(openingImeis)
       if (productType === "standard" && track && opening > 0 && openingLocation) {
+        if (imeiCategory && imeis.length !== opening) {
+          throw new Error("Enter one IMEI for each opening unit.")
+        }
         await callRpc(supabase, "adjust_inventory", {
           p_business_id: business.id,
           p_product_id: productId,
           p_location_id: openingLocation,
           p_quantity: opening,
           p_reason: "opening",
+          ...(imeiCategory ? { p_imeis: imeis } : {}),
         })
       }
       toast.success("Product saved.")
@@ -781,7 +810,7 @@ export function ProductCreateView({
                                         aria-label="Select all variants"
                                       />
                                     </TableHead>
-                                    <TableHead>Variant / SKU</TableHead>
+                                    <TableHead>Variant / SKU / Barcode</TableHead>
                                     <TableHead className="w-28">Price</TableHead>
                                     <TableHead className="w-28">Cost</TableHead>
                                     <TableHead className="w-28">Status</TableHead>
@@ -828,30 +857,40 @@ export function ProductCreateView({
                       <Field label="Add from catalogue" htmlFor="component-search">
                         <Input
                           id="component-search"
-                          placeholder="Search by name or SKU"
+                          placeholder="Search by name, SKU, or barcode"
                           value={componentSearch}
-                          onValueChange={setComponentSearch}
+                          onValueChange={(value) => {
+                            setComponentSearch(value)
+                            setComponentError("")
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter") return
+                            event.preventDefault()
+                            if (!componentSearch.trim()) return
+                            const product = findByCode(stockable, componentSearch) ?? (searchableComponents.length === 1 ? searchableComponents[0] : undefined)
+                            if (!product) {
+                              setComponentError(`No product matches ${componentSearch.trim()}.`)
+                              event.currentTarget.select()
+                              return
+                            }
+                            if (!addComponent(product)) {
+                              setComponentError(`${product.name} is already in this bundle.`)
+                              event.currentTarget.select()
+                            }
+                          }}
                         />
+                        {componentError ? (
+                          <p role="alert" className="text-xs text-destructive">
+                            {componentError}
+                          </p>
+                        ) : null}
                       </Field>
                       {searchableComponents.slice(0, 8).map((product) => (
                         <button
                           key={product.id}
                           type="button"
                           className="rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted"
-                          onClick={() => {
-                            if (components.some((item) => item.component_id === product.id)) return
-                            setComponents((current) => [
-                              ...current,
-                              {
-                                component_id: product.id,
-                                quantity: "1",
-                                label: `${product.name} (${product.sku})`,
-                                cost: Number(product.cost),
-                                price: Number(product.price),
-                              },
-                            ])
-                            setComponentSearch("")
-                          }}
+                          onClick={() => addComponent(product)}
                         >
                           {product.name} · {product.sku} · {money(Number(product.price), business.currency)}
                         </button>
@@ -916,6 +955,17 @@ export function ProductCreateView({
                             </SelectContent>
                           </Select>
                         </Field>
+                        {categoryOptions.find((category) => category.id === categoryId)?.tracks_imei ? (
+                          <Field label="Opening IMEI numbers" htmlFor="create-opening-imei">
+                            <textarea
+                              id="create-opening-imei"
+                              className="min-h-20 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm"
+                              value={openingImeis}
+                              onChange={(event) => setOpeningImeis(event.target.value)}
+                              placeholder="One IMEI per opening unit"
+                            />
+                          </Field>
+                        ) : null}
                       </div>
                     ) : null}
                   </Section>
@@ -924,10 +974,10 @@ export function ProductCreateView({
                   <Section title="Identifiers">
                     <div className="grid items-start gap-x-4 gap-y-4 sm:grid-cols-2">
                       <Field label="SKU" htmlFor="create-sku">
-                        <Input id="create-sku" value={sku} onValueChange={setSku} />
+                        <Input id="create-sku" value={sku} onValueChange={setSku} onKeyDown={stopScanSubmit} />
                       </Field>
                       <Field label="Barcode" htmlFor="create-barcode">
-                        <Input id="create-barcode" value={barcode} onValueChange={setBarcode} />
+                        <Input id="create-barcode" value={barcode} onValueChange={setBarcode} onKeyDown={stopScanSubmit} placeholder="Scan or type a barcode" />
                       </Field>
                       <p className="-mt-2 text-sm text-muted-foreground sm:col-span-2">If left blank a code will be auto generated.</p>
                       <Field label={`Outlet reorder limit (${baseName})`} htmlFor="create-reorder">
@@ -1099,13 +1149,34 @@ function VariantGroup({
                 />
               </TableCell>
               <TableCell>
+                <div className="flex min-w-36 flex-col gap-1">
                 <div className="font-medium">{variantLabel(variant, optionsCount > 1)}</div>
                 <Input
-                  className="mt-1"
                   aria-label={`SKU for ${variantLabel(variant)}`}
                   value={variant.sku}
                   onValueChange={(value) => onChange({ ...variant, sku: value })}
+                  onKeyDown={stopScanSubmit}
                 />
+                <Input
+                  data-variant-barcode=""
+                  aria-label={`Barcode for ${variantLabel(variant)}`}
+                  placeholder="Barcode"
+                  value={variant.barcode}
+                  onValueChange={(value) => onChange({ ...variant, barcode: value })}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return
+                    event.preventDefault()
+                    const fields = [...document.querySelectorAll<HTMLInputElement>("input[data-variant-barcode]")]
+                    const next = fields[fields.indexOf(event.currentTarget) + 1]
+                    if (next) {
+                      next.focus()
+                      next.select()
+                    } else {
+                      event.currentTarget.select()
+                    }
+                  }}
+                />
+                </div>
               </TableCell>
               <TableCell>
                 <Input

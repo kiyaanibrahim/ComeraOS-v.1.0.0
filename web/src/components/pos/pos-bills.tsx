@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import {
   Select,
   SelectContent,
@@ -44,6 +45,7 @@ import { money } from "@/lib/flow/format"
 import { dayInZone, formatInZone } from "@/lib/zoned-time"
 import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, printDocument, printReceiptNow, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
+import { parseImeis } from "@/lib/imei"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 
 type BillRow = {
@@ -113,7 +115,7 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
     cashier: "",
   })
   const [returning, setReturning] = useState<BillRow | null>(null)
-  const [returnLines, setReturnLines] = useState<{ id: string; description: string; quantity: number; unitPrice: number; qty: string }[]>([])
+  const [returnLines, setReturnLines] = useState<{ id: string; description: string; quantity: number; unitPrice: number; qty: string; imeis: string[]; imeiText: string }[]>([])
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -347,6 +349,14 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
       toast.error(lineRes.error.message)
       return
     }
+    const lineIds = (lineRes.data ?? []).map((line) => line.id)
+    const imeiRes = lineIds.length
+      ? await supabase.from("product_imeis").select("order_line_id, imei").eq("business_id", business.id).eq("status", "sold").in("order_line_id", lineIds)
+      : { data: [], error: null }
+    if (imeiRes.error) {
+      toast.error(imeiRes.error.message)
+      return
+    }
     setReturning(bill)
     setReturnLines(
       ((lineRes.data ?? []) as OrderLine[]).map((line) => ({
@@ -355,6 +365,8 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
         quantity: Number(line.quantity),
         unitPrice: Number(line.unit_price),
         qty: "",
+        imeis: (imeiRes.data ?? []).filter((unit) => unit.order_line_id === line.id && unit.imei).map((unit) => unit.imei as string),
+        imeiText: "",
       })),
     )
   }
@@ -366,10 +378,21 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
       return
     }
     const lines = returnLines
-      .map((line) => ({ order_line_id: line.id, quantity: Number(line.qty) }))
+      .map((line) => {
+        const imeis = line.imeis.length ? parseImeis(line.imeiText) : []
+        return {
+          order_line_id: line.id,
+          quantity: line.imeis.length ? imeis.length : Number(line.qty),
+          ...(imeis.length ? { imeis } : {}),
+        }
+      })
       .filter((line) => line.quantity > 0)
     if (lines.length === 0) {
       toast.error("Enter a quantity to return.")
+      return
+    }
+    if (returnLines.some((line) => line.imeis.length > 0 && parseImeis(line.imeiText).some((imei) => !line.imeis.includes(imei)))) {
+      toast.error("Return the IMEI that was sold on this bill.")
       return
     }
     setBusy(true)
@@ -654,22 +677,37 @@ function Bills({ business, supabase }: { business: BusinessRecord; supabase: Flo
           </DialogHeader>
           <div className="flex flex-col gap-3">
             {returnLines.map((line) => (
-              <label key={line.id} className="flex items-center justify-between gap-3 text-sm">
-                <span>
-                  {line.description}
-                  <span className="block text-muted-foreground">Sold {line.quantity}</span>
+              <label key={line.id} className="grid gap-2 text-sm">
+                <span className="flex items-center justify-between gap-3">
+                  <span>
+                    {line.description}
+                    <span className="block text-muted-foreground">Sold {line.quantity}</span>
+                  </span>
+                  {line.imeis.length === 0 ? (
+                    <Input
+                      className="w-24"
+                      type="number"
+                      min={0}
+                      max={line.quantity}
+                      step="1"
+                      value={line.qty}
+                      onChange={(event) =>
+                        setReturnLines((current) => current.map((item) => (item.id === line.id ? { ...item, qty: event.target.value } : item)))
+                      }
+                    />
+                  ) : null}
                 </span>
-                <Input
-                  className="w-24"
-                  type="number"
-                  min={0}
-                  max={line.quantity}
-                  step="1"
-                  value={line.qty}
-                  onChange={(event) =>
-                    setReturnLines((current) => current.map((item) => (item.id === line.id ? { ...item, qty: event.target.value } : item)))
-                  }
-                />
+                {line.imeis.length > 0 ? (
+                  <Textarea
+                    aria-label={`IMEIs to return for ${line.description}`}
+                    value={line.imeiText}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      setReturnLines((current) => current.map((item) => (item.id === line.id ? { ...item, imeiText: value } : item)))
+                    }}
+                    placeholder={`Scan or type one IMEI per line: ${line.imeis.join(", ")}`}
+                  />
+                ) : null}
               </label>
             ))}
           </div>

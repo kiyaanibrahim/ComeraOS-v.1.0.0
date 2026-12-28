@@ -62,9 +62,10 @@ function Tracker({
   const [rows, setRows] = useState<Row[]>([])
   const [lines, setLines] = useState<Line[]>([])
   const [locations, setLocations] = useState<Record<string, string>>({})
+  const [imeiPending, setImeiPending] = useState<Record<string, string>>({})
 
   const load = useCallback(async () => {
-    const [shipmentRes, locationRes] = await Promise.all([
+    const [shipmentRes, locationRes, holdRes] = await Promise.all([
       supabase
         .from("shipments")
         .select("id, reference, name, direction, status, stage, location_id, merchandise_total, updated_at")
@@ -72,10 +73,17 @@ function Tracker({
         .eq("direction", "inbound")
         .order("updated_at", { ascending: false }),
       supabase.from("locations").select("id, name").eq("business_id", business.id),
+      supabase.from("stock_holds").select("shipment_id, status").eq("business_id", business.id).neq("status", "received"),
     ])
-    if (shipmentRes.error || locationRes.error) {
-      toast.error(shipmentRes.error?.message || locationRes.error?.message || "Could not load shipments")
+    if (shipmentRes.error || locationRes.error || holdRes.error) {
+      toast.error(shipmentRes.error?.message || locationRes.error?.message || holdRes.error?.message || "Could not load shipments")
     }
+    const pendingImeis: Record<string, string> = {}
+    for (const hold of holdRes.data ?? []) {
+      if (hold.status === "holding") pendingImeis[hold.shipment_id] = "Needs IMEI"
+      else pendingImeis[hold.shipment_id] ??= "Ready for inventory"
+    }
+    setImeiPending(pendingImeis)
     const data = shipmentRes.data ?? []
     setRows(data)
     setLocations(Object.fromEntries((locationRes.data ?? []).map((location) => [location.id, location.name])))
@@ -173,6 +181,9 @@ function Tracker({
           <div>
             <StatusBadge status={row.original.status} />
             <div className="text-muted-foreground">{stageLabel(row.original.stage)}</div>
+            {imeiPending[row.original.id] ? (
+              <StatusBadge className="mt-1" status="pending" label={imeiPending[row.original.id]} capitalize={false} />
+            ) : null}
           </div>
         ),
       },
@@ -196,7 +207,7 @@ function Tracker({
         ),
       },
     ],
-    [business.currency, businessKey],
+    [business.currency, businessKey, imeiPending],
   )
 
   return (

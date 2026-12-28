@@ -135,7 +135,7 @@ function Composer({
       supabase
         .from("products")
         .select(
-          "id, sku, name, description, price, cost, track_inventory, category_id, weight_grams, supplier_sku, pack_size, product_type",
+          "id, sku, barcode, name, description, price, cost, track_inventory, category_id, weight_grams, supplier_sku, pack_size, product_type",
         )
         .eq("business_id", business.id)
         .eq("status", "active")

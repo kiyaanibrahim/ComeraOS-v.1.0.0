@@ -278,7 +278,7 @@ export function CompanySetup({
     const businessIds = businesses.map((business) => business.id)
     const employees = employeeResult.data ?? []
     const employeeIds = employees.map((employee) => employee.id)
-    const [placeResult, locationResult, registerResult, assignmentResult, companyAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult] = await Promise.all([
+    const [placeResult, locationResult, registerResult, assignmentResult, companyAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult, categoryResult] = await Promise.all([
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("places").select("id, business_id, name, address").in("business_id", businessIds).order("name"),
@@ -301,8 +301,11 @@ export function CompanySetup({
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
+      businessIds.length === 0
+        ? Promise.resolve({ data: [], error: null })
+        : supabase.from("categories").select("business_id, tracks_imei").in("business_id", businessIds).eq("tracks_imei", true),
     ])
-    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? companyAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error
+    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? companyAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error ?? categoryResult.error
     if (childError) {
       setError(childError.message)
       return
@@ -372,6 +375,11 @@ export function CompanySetup({
         employeeId: row.employee_id,
         registerId: row.register_id,
       })),
+      electronics: businesses.flatMap((business) =>
+        (categoryResult.data ?? []).some((row) => row.business_id === business.id)
+          ? [{ businessId: business.id, name: business.name, slug: business.slug, industryId: business.industry_id }]
+          : [],
+      ),
     })
   }, [companyId, supabase])
 

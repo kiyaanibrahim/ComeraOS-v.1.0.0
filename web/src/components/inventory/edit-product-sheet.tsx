@@ -19,6 +19,7 @@ import {
   type UnitRow,
 } from "@/components/products/product-form"
 import { autoSku } from "@/lib/flow/codes"
+import { stopScanSubmit } from "@/lib/scan"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
@@ -645,10 +646,10 @@ export function EditProductSheet({
             <Section title="Identifiers">
               <div className="grid items-start gap-x-4 gap-y-4 sm:grid-cols-2">
                 <Field label="SKU" htmlFor="edit-sku">
-                  <Input id="edit-sku" value={sku} onValueChange={setSku} />
+                  <Input id="edit-sku" value={sku} onValueChange={setSku} onKeyDown={stopScanSubmit} />
                 </Field>
                 <Field label="Barcode" htmlFor="edit-barcode">
-                  <Input id="edit-barcode" value={barcode} onValueChange={setBarcode} />
+                  <Input id="edit-barcode" value={barcode} onValueChange={setBarcode} onKeyDown={stopScanSubmit} placeholder="Scan or type a barcode" />
                 </Field>
                 <p className="-mt-2 text-sm text-muted-foreground sm:col-span-2">If left blank a code will be auto generated.</p>
                 <Field label={`Outlet reorder limit (${baseName})`} htmlFor="edit-reorder">

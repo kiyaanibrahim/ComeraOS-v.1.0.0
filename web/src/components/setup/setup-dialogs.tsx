@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -167,6 +168,23 @@ function DialogBody({
           <FieldLabel htmlFor="setup-industry-name">Industry</FieldLabel>
           <Input id="setup-industry-name" value={industry?.name ?? ""} readOnly />
         </Field>
+        {industry && data.electronics.some((row) => row.industryId === industry.id) ? (
+          <div className="grid gap-2">
+            <p className="text-sm text-muted-foreground">Electronics uses IMEI tracking. Assign IMEIs on each shipment in Procurement before the phones enter inventory.</p>
+            {data.electronics
+              .filter((row) => row.industryId === industry.id)
+              .map((row) => (
+                <div key={row.businessId} className="grid gap-1 rounded-lg border px-3 py-2 text-sm">
+                  <div className="font-medium">{row.name}</div>
+                  <div className="flex flex-wrap gap-3">
+                    <Link className="underline-offset-4 hover:underline" href={`/app/${row.slug}/products`}>Products</Link>
+                    <Link className="underline-offset-4 hover:underline" href={`/app/${row.slug}/inventory`}>Inventory</Link>
+                    <Link className="underline-offset-4 hover:underline" href={`/app/${row.slug}/procurement`}>Procurement</Link>
+                  </div>
+                </div>
+              ))}
+          </div>
+        ) : null}
         <DialogFooter>
           {data.isOwner && industry ? (
             <Button

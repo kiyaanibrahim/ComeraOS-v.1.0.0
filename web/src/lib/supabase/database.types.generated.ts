@@ -846,6 +846,7 @@ export type Database = {
           name: string
           parent_id: string | null
           slug: string
+          tracks_imei: boolean
           updated_at: string
         }
         ComputedFields: never
@@ -856,6 +857,7 @@ export type Database = {
           name: string
           parent_id?: string | null
           slug: string
+          tracks_imei?: boolean
           updated_at?: string
         }
         Update: {
@@ -865,6 +867,7 @@ export type Database = {
           name?: string
           parent_id?: string | null
           slug?: string
+          tracks_imei?: boolean
           updated_at?: string
         }
         Relationships: [
@@ -1364,6 +1367,124 @@ export type Database = {
           },
           {
             foreignKeyName: "depreciation_entries_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      duty_preferential_rates: {
+        Row: {
+          agreement: string
+          business_id: string
+          country_of_origin: string
+          created_at: string
+          duty_rate: number
+          id: string
+          tariff_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          agreement: string
+          business_id: string
+          country_of_origin: string
+          created_at?: string
+          duty_rate?: number
+          id?: string
+          tariff_id: string
+          updated_at?: string
+        }
+        Update: {
+          agreement?: string
+          business_id?: string
+          country_of_origin?: string
+          created_at?: string
+          duty_rate?: number
+          id?: string
+          tariff_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "duty_preferential_rates_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "duty_preferential_rates_tariff_id_business_id_fkey"
+            columns: ["tariff_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "duty_tariffs"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      duty_settings: {
+        Row: {
+          business_id: string
+          created_at: string
+          revenue_fee_rate: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          revenue_fee_rate?: number
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          revenue_fee_rate?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "duty_settings_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: true
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      duty_tariffs: {
+        Row: {
+          business_id: string
+          created_at: string
+          description: string
+          duty_rate: number
+          hs_code: string
+          id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          description?: string
+          duty_rate?: number
+          hs_code: string
+          id?: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          description?: string
+          duty_rate?: number
+          hs_code?: string
+          id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "duty_tariffs_business_id_fkey"
             columns: ["business_id"]
             isOneToOne: false
             referencedRelation: "businesses"
@@ -3140,6 +3261,102 @@ export type Database = {
           },
         ]
       }
+      product_imeis: {
+        Row: {
+          business_id: string
+          created_at: string
+          hold_id: string | null
+          id: string
+          imei: string | null
+          location_id: string | null
+          movement_id: string | null
+          order_line_id: string | null
+          product_id: string
+          shipment_line_id: string | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          hold_id?: string | null
+          id?: string
+          imei?: string | null
+          location_id?: string | null
+          movement_id?: string | null
+          order_line_id?: string | null
+          product_id: string
+          shipment_line_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          hold_id?: string | null
+          id?: string
+          imei?: string | null
+          location_id?: string | null
+          movement_id?: string | null
+          order_line_id?: string | null
+          product_id?: string
+          shipment_line_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_imeis_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_imeis_hold_id_business_id_fkey"
+            columns: ["hold_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "stock_holds"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "product_imeis_location_id_business_id_fkey"
+            columns: ["location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "product_imeis_movement_id_fkey"
+            columns: ["movement_id"]
+            isOneToOne: false
+            referencedRelation: "inventory_movements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_imeis_order_line_id_fkey"
+            columns: ["order_line_id"]
+            isOneToOne: false
+            referencedRelation: "order_lines"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_imeis_product_id_business_id_fkey"
+            columns: ["product_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "product_imeis_shipment_line_id_business_id_fkey"
+            columns: ["shipment_line_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipment_lines"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       product_locations: {
         Row: {
           applicable: boolean
@@ -3472,6 +3689,7 @@ export type Database = {
           supplier_sku: string | null
           tax_mode: string
           tax_rate: number | null
+          track_imei: boolean
           track_inventory: boolean
           unit: string
           updated_at: string
@@ -3503,6 +3721,7 @@ export type Database = {
           supplier_sku?: string | null
           tax_mode?: string
           tax_rate?: number | null
+          track_imei?: boolean
           track_inventory?: boolean
           unit?: string
           updated_at?: string
@@ -3533,6 +3752,7 @@ export type Database = {
           supplier_sku?: string | null
           tax_mode?: string
           tax_rate?: number | null
+          track_imei?: boolean
           track_inventory?: boolean
           unit?: string
           updated_at?: string
@@ -4287,6 +4507,195 @@ export type Database = {
           },
         ]
       }
+      shipment_duties: {
+        Row: {
+          business_id: string
+          charges_total: number
+          cif_value: number
+          clearance_date: string | null
+          confirmed_at: string | null
+          confirmed_by: string | null
+          country_of_origin: string | null
+          created_at: string
+          customs_reference: string | null
+          customs_value: number
+          duty_total: number
+          exchange_rate: number
+          freight: number
+          id: string
+          insurance: number
+          invoice_currency: string
+          invoice_value: number
+          landed_total: number
+          revenue_fee_rate: number
+          revenue_fee_total: number
+          shipment_id: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          charges_total?: number
+          cif_value?: number
+          clearance_date?: string | null
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          country_of_origin?: string | null
+          created_at?: string
+          customs_reference?: string | null
+          customs_value?: number
+          duty_total?: number
+          exchange_rate: number
+          freight?: number
+          id?: string
+          insurance?: number
+          invoice_currency: string
+          invoice_value?: number
+          landed_total?: number
+          revenue_fee_rate?: number
+          revenue_fee_total?: number
+          shipment_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          charges_total?: number
+          cif_value?: number
+          clearance_date?: string | null
+          confirmed_at?: string | null
+          confirmed_by?: string | null
+          country_of_origin?: string | null
+          created_at?: string
+          customs_reference?: string | null
+          customs_value?: number
+          duty_total?: number
+          exchange_rate?: number
+          freight?: number
+          id?: string
+          insurance?: number
+          invoice_currency?: string
+          invoice_value?: number
+          landed_total?: number
+          revenue_fee_rate?: number
+          revenue_fee_total?: number
+          shipment_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shipment_duties_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shipment_duties_shipment_id_business_id_fkey"
+            columns: ["shipment_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipments"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      shipment_duty_lines: {
+        Row: {
+          allocated_freight: number
+          allocated_insurance: number
+          business_id: string
+          cif_value: number
+          created_at: string
+          customs_override: number | null
+          customs_value: number
+          duty_amount: number
+          duty_id: string
+          duty_rate: number
+          hs_code: string | null
+          id: string
+          invoice_value: number
+          landed_unit_cost: number
+          preferential_agreement: string | null
+          quantity: number
+          revenue_fee: number
+          shipment_line_id: string
+          total_charges: number
+          unit_cost: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          allocated_freight?: number
+          allocated_insurance?: number
+          business_id: string
+          cif_value?: number
+          created_at?: string
+          customs_override?: number | null
+          customs_value?: number
+          duty_amount?: number
+          duty_id: string
+          duty_rate?: number
+          hs_code?: string | null
+          id?: string
+          invoice_value?: number
+          landed_unit_cost?: number
+          preferential_agreement?: string | null
+          quantity: number
+          revenue_fee?: number
+          shipment_line_id: string
+          total_charges?: number
+          unit_cost: number
+          updated_at?: string
+        }
+        Update: {
+          allocated_freight?: number
+          allocated_insurance?: number
+          business_id?: string
+          cif_value?: number
+          created_at?: string
+          customs_override?: number | null
+          customs_value?: number
+          duty_amount?: number
+          duty_id?: string
+          duty_rate?: number
+          hs_code?: string | null
+          id?: string
+          invoice_value?: number
+          landed_unit_cost?: number
+          preferential_agreement?: string | null
+          quantity?: number
+          revenue_fee?: number
+          shipment_line_id?: string
+          total_charges?: number
+          unit_cost?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shipment_duty_lines_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shipment_duty_lines_duty_id_business_id_fkey"
+            columns: ["duty_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipment_duties"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "shipment_duty_lines_shipment_line_id_business_id_fkey"
+            columns: ["shipment_line_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipment_lines"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       shipment_events: {
         Row: {
           actor_id: string | null
@@ -4673,6 +5082,450 @@ export type Database = {
           },
         ]
       }
+      stock_adjustment_lines: {
+        Row: {
+          adjustment_id: string
+          business_id: string
+          created_at: string
+          id: string
+          imeis: string[]
+          product_id: string
+          quantity: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          adjustment_id: string
+          business_id: string
+          created_at?: string
+          id?: string
+          imeis?: string[]
+          product_id: string
+          quantity: number
+          updated_at?: string
+        }
+        Update: {
+          adjustment_id?: string
+          business_id?: string
+          created_at?: string
+          id?: string
+          imeis?: string[]
+          product_id?: string
+          quantity?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_adjustment_lines_adjustment_id_business_id_fkey"
+            columns: ["adjustment_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "stock_adjustments"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_adjustment_lines_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_adjustment_lines_product_id_business_id_fkey"
+            columns: ["product_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_adjustments: {
+        Row: {
+          adj_type: string
+          business_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          item_count: number
+          location_id: string
+          number: string
+          reason: string | null
+          status: string
+          updated_at: string
+          value: number
+        }
+        ComputedFields: never
+        Insert: {
+          adj_type?: string
+          business_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          item_count?: number
+          location_id: string
+          number: string
+          reason?: string | null
+          status?: string
+          updated_at?: string
+          value?: number
+        }
+        Update: {
+          adj_type?: string
+          business_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          item_count?: number
+          location_id?: string
+          number?: string
+          reason?: string | null
+          status?: string
+          updated_at?: string
+          value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_adjustments_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_adjustments_location_id_business_id_fkey"
+            columns: ["location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_count_lines: {
+        Row: {
+          business_id: string
+          count_id: string
+          counted_qty: number | null
+          created_at: string
+          expected_qty: number
+          id: string
+          imeis: string[]
+          product_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          count_id: string
+          counted_qty?: number | null
+          created_at?: string
+          expected_qty?: number
+          id?: string
+          imeis?: string[]
+          product_id: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          count_id?: string
+          counted_qty?: number | null
+          created_at?: string
+          expected_qty?: number
+          id?: string
+          imeis?: string[]
+          product_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_count_lines_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_count_lines_count_id_business_id_fkey"
+            columns: ["count_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "stock_counts"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_count_lines_product_id_business_id_fkey"
+            columns: ["product_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_counts: {
+        Row: {
+          business_id: string
+          counted_on: string
+          created_at: string
+          created_by: string | null
+          id: string
+          location_id: string
+          number: string
+          status: string
+          updated_at: string
+          variance_value: number
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          counted_on?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          location_id: string
+          number: string
+          status?: string
+          updated_at?: string
+          variance_value?: number
+        }
+        Update: {
+          business_id?: string
+          counted_on?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          location_id?: string
+          number?: string
+          status?: string
+          updated_at?: string
+          variance_value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_counts_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_counts_location_id_business_id_fkey"
+            columns: ["location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_holds: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          location_id: string
+          product_id: string
+          quantity: number
+          shipment_id: string
+          shipment_line_id: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          location_id: string
+          product_id: string
+          quantity: number
+          shipment_id: string
+          shipment_line_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          location_id?: string
+          product_id?: string
+          quantity?: number
+          shipment_id?: string
+          shipment_line_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_holds_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_holds_location_id_business_id_fkey"
+            columns: ["location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_holds_product_id_business_id_fkey"
+            columns: ["product_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_holds_shipment_id_business_id_fkey"
+            columns: ["shipment_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipments"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_holds_shipment_line_id_business_id_fkey"
+            columns: ["shipment_line_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipment_lines"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_transfer_lines: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          imeis: string[]
+          product_id: string
+          received_qty: number
+          requested_qty: number
+          transfer_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          imeis?: string[]
+          product_id: string
+          received_qty?: number
+          requested_qty: number
+          transfer_id: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          imeis?: string[]
+          product_id?: string
+          received_qty?: number
+          requested_qty?: number
+          transfer_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_transfer_lines_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_transfer_lines_product_id_business_id_fkey"
+            columns: ["product_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_transfer_lines_transfer_id_business_id_fkey"
+            columns: ["transfer_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "stock_transfers"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      stock_transfers: {
+        Row: {
+          business_id: string
+          created_at: string
+          created_by: string | null
+          from_location_id: string
+          id: string
+          number: string
+          received_at: string | null
+          requested_at: string
+          requested_cost: number
+          shipment_id: string | null
+          status: string
+          to_location_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          created_by?: string | null
+          from_location_id: string
+          id?: string
+          number: string
+          received_at?: string | null
+          requested_at?: string
+          requested_cost?: number
+          shipment_id?: string | null
+          status?: string
+          to_location_id: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          created_by?: string | null
+          from_location_id?: string
+          id?: string
+          number?: string
+          received_at?: string | null
+          requested_at?: string
+          requested_cost?: number
+          shipment_id?: string | null
+          status?: string
+          to_location_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_transfers_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_transfers_from_location_id_business_id_fkey"
+            columns: ["from_location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_transfers_shipment_fkey"
+            columns: ["shipment_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "shipments"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "stock_transfers_to_location_id_business_id_fkey"
+            columns: ["to_location_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       subscriptions: {
         Row: {
           business_id: string
@@ -4874,6 +5727,7 @@ export type Database = {
       adjust_inventory: {
         Args: {
           p_business_id: string
+          p_imeis?: string[]
           p_location_id: string
           p_product_id: string
           p_quantity: number
@@ -5048,9 +5902,21 @@ export type Database = {
           void_bills: number
         }[]
       }
+      assign_hold_imei: {
+        Args: { p_imei: string; p_unit_id: string }
+        Returns: undefined
+      }
+      assign_hold_imeis: {
+        Args: { p_hold_id: string; p_imeis: Json }
+        Returns: undefined
+      }
       can_manage_staff_credentials: {
         Args: { p_employee_id: string }
         Returns: boolean
+      }
+      cancel_stock_transfer: {
+        Args: { p_transfer_id: string }
+        Returns: undefined
       }
       close_register_session: {
         Args: {
@@ -5199,6 +6065,29 @@ export type Database = {
         }
         Returns: string
       }
+      create_stock_adjustment: {
+        Args: {
+          p_adj_type: string
+          p_business_id: string
+          p_lines: Json
+          p_location_id: string
+          p_reason: string
+        }
+        Returns: string
+      }
+      create_stock_count: {
+        Args: { p_business_id: string; p_location_id: string }
+        Returns: string
+      }
+      create_stock_transfer: {
+        Args: {
+          p_business_id: string
+          p_from_location_id: string
+          p_lines: Json
+          p_to_location_id: string
+        }
+        Returns: string
+      }
       custom_report_snapshot: {
         Args: { p_business_id: string; p_period?: string }
         Returns: {
@@ -5225,11 +6114,16 @@ export type Database = {
         Args: { p_business_id: string; p_order_id: string }
         Returns: undefined
       }
+      distribute_shipment_stock: {
+        Args: { p_allocations: Json; p_shipment_id: string }
+        Returns: number
+      }
       duplicate_shipment: { Args: { p_shipment_id: string }; Returns: string }
       ensure_staff_membership: {
         Args: { p_business_id: string; p_employee_id: string }
         Returns: undefined
       }
+      finish_stock_count: { Args: { p_count_id: string }; Returns: undefined }
       force_close_register_session: {
         Args: { p_business_id: string; p_session_id: string }
         Returns: Json
@@ -5304,8 +6198,21 @@ export type Database = {
         Returns: string
       }
       portfolio_snapshot: { Args: Record<PropertyKey, never>; Returns: Json }
+      post_stock_adjustment: {
+        Args: { p_adjustment_id: string }
+        Returns: undefined
+      }
       receive_shipment: {
         Args: { p_lines?: Json; p_shipment_id: string }
+        Returns: undefined
+      }
+      receive_shipment_imeis: {
+        Args: { p_shipment_id: string }
+        Returns: undefined
+      }
+      receive_stock_hold: { Args: { p_hold_id: string }; Returns: undefined }
+      receive_stock_transfer: {
+        Args: { p_lines: Json; p_transfer_id: string }
         Returns: undefined
       }
       recognize_other_income: {
@@ -5319,6 +6226,16 @@ export type Database = {
         }
         Returns: string
       }
+      reconcile_imei_stock: {
+        Args: {
+          p_business_id: string
+          p_imeis?: string[]
+          p_location_id: string
+          p_product_id: string
+          p_trim?: boolean
+        }
+        Returns: undefined
+      }
       reconcile_register_session: {
         Args: { p_business_id: string; p_session_id: string }
         Returns: string
@@ -5331,6 +6248,10 @@ export type Database = {
           p_method: string
         }
         Returns: string
+      }
+      reopen_shipment_duty: {
+        Args: { p_shipment_id: string }
+        Returns: undefined
       }
       return_inbound_shipment: {
         Args: {
@@ -5396,6 +6317,14 @@ export type Database = {
         }
         Returns: string
       }
+      save_shipment_duty: {
+        Args: { p_confirm?: boolean; p_duty: Json; p_shipment_id: string }
+        Returns: number
+      }
+      save_stock_count_lines: {
+        Args: { p_count_id: string; p_lines: Json }
+        Returns: undefined
+      }
       set_expense_schedule_status: {
         Args: { p_business_id: string; p_schedule_id: string; p_status: string }
         Returns: undefined
@@ -5420,6 +6349,7 @@ export type Database = {
         Args: {
           p_business_id: string
           p_from_location_id: string
+          p_imeis?: string[]
           p_product_id: string
           p_quantity: number
           p_to_location_id: string
