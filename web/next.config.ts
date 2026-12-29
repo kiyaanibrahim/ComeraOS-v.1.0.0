@@ -4,11 +4,13 @@ import type { NextConfig } from "next";
 const demo = "/app/demo"
 
 function lanDevOrigins() {
-  const origins = new Set(["localhost", "127.0.0.1", "192.168.100.204"])
+  const origins = new Set(["localhost", "127.0.0.1", "0.0.0.0", "192.168.100.204"])
   for (const addrs of Object.values(os.networkInterfaces())) {
     for (const addr of addrs ?? []) {
       if (addr.internal) continue
-      if (addr.family === "IPv4") origins.add(addr.address)
+      if (addr.family === "IPv4" || addr.family === "IPv6") {
+        origins.add(addr.address.replace(/%.*/, ""))
+      }
     }
   }
   return [...origins]
@@ -16,7 +18,6 @@ function lanDevOrigins() {
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: lanDevOrigins(),
-  /* config options here */
   async redirects() {
     const corePaths = [
       "pos",
