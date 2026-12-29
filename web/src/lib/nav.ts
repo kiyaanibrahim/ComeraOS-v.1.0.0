@@ -243,7 +243,7 @@ export function extensionModules(businessId: string): ExtensionModule[] {
       title: "Reports",
       detail: "Saved reports for this business.",
       keys: ["reporting"],
-      keywords: ["reporting", "reports"],
+      keywords: ["reporting", "reports", "sales", "tax", "mira", "inventory", "transfers", "purchasing", "product", "payments", "employees"],
       drill: false,
       backHref: base,
       roots: [`${base}/reporting`],
