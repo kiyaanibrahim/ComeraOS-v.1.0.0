@@ -2,12 +2,11 @@
 
 import * as React from "react"
 import { Suspense } from "react"
+import { createPortal } from "react-dom"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { ArrowLeftIcon, BadgeCheckIcon, BellIcon, CheckCheckIcon, LogOutIcon, SearchIcon, SunIcon } from "lucide-react"
-import { motion, useReducedMotion } from "motion/react"
-
-import { DynamicIsland, DynamicIslandView, SHELL_SPRING } from "@/components/motion/dynamic-island"
+import { DynamicIsland, DynamicIslandView } from "@/components/motion/dynamic-island"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -44,27 +43,100 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
-import { dismissIsland, holdIsland, useIslandToast, type IslandToast } from "@/lib/island-toast"
+import { dismissIslandCard, useIslandCard, useIslandToast, type IslandReceipt, type IslandToast } from "@/lib/island-toast"
 
 function toastClass(notice: IslandToast | null) {
   const message = notice?.message ?? ""
   const short = message.trim().split(/\s+/).filter(Boolean).length <= 2
-  const red = notice?.tone === "error" || message.toLowerCase().includes("deleted")
-  return [
-    "text-center text-sm",
-    short ? "whitespace-nowrap" : "",
-    red ? "text-red-400" : "text-foreground",
-  ].join(" ")
+  return ["text-center text-sm text-inherit", short ? "whitespace-nowrap" : ""].join(" ")
+}
+
+function islandTone(notice: IslandToast | null, showing: boolean) {
+  if (!showing || !notice) return ""
+  if (notice.tone === "error") return "bg-destructive text-white ring-destructive dark:text-neutral-950"
+  if (notice.tone === "success") return "bg-positive text-white ring-positive dark:text-neutral-950"
+  return "bg-foreground text-background ring-foreground"
 }
 import { useTheme } from "next-themes"
 
+import { ThermalReceipt } from "@/components/print/thermal-receipt"
 import { money } from "@/lib/flow/format"
+import { printReceiptNow } from "@/lib/print/receipt"
 import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { profileUpdatedEvent } from "@/lib/profile"
+import { rememberAccountReturn } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
+import { useShellData } from "@/components/shell/shell-data"
 import { createClient } from "@/lib/supabase/client"
 
 const outlineControl = "border-border transition-none!"
+
+function IslandLayer({ children }: { children: React.ReactNode }) {
+  const [mounted, setMounted] = React.useState(false)
+  React.useEffect(() => setMounted(true), [])
+  if (!mounted) return null
+  return createPortal(
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-[80] flex h-12 items-center justify-center">
+      {children}
+    </div>,
+    document.body,
+  )
+}
+
+function ReceiptBody({ receipt }: { receipt: IslandReceipt }) {
+  return (
+    <div id="island-receipt" className="flex flex-col gap-2 text-sm">
+      {receipt.lines.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          {receipt.lines.map((line, index) => (
+            <div key={`${line.name}-${index}`} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate">
+                {line.name}
+                <span className="text-muted-foreground"> × {line.quantity}</span>
+              </span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">{money(line.amount, receipt.currency)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-1 border-t pt-2">
+        <div className="flex justify-between gap-3 text-muted-foreground">
+          <span>Subtotal</span>
+          <span className="tabular-nums">{money(receipt.subtotal, receipt.currency)}</span>
+        </div>
+        {receipt.discount > 0 ? (
+          <div className="flex justify-between gap-3 text-muted-foreground">
+            <span>Discount</span>
+            <span className="tabular-nums">{money(receipt.discount, receipt.currency)}</span>
+          </div>
+        ) : null}
+        {receipt.tax > 0 ? (
+          <div className="flex justify-between gap-3 text-muted-foreground">
+            <span>Tax</span>
+            <span className="tabular-nums">{money(receipt.tax, receipt.currency)}</span>
+          </div>
+        ) : null}
+        <div className="flex justify-between gap-3 font-medium">
+          <span>Total</span>
+          <span className="tabular-nums">{money(receipt.total, receipt.currency)}</span>
+        </div>
+        {receipt.tendered !== null ? (
+          <div className="flex justify-between gap-3 text-muted-foreground">
+            <span>Tendered</span>
+            <span className="tabular-nums">{money(receipt.tendered, receipt.currency)}</span>
+          </div>
+        ) : null}
+        {receipt.change !== null ? (
+          <div className="flex justify-between gap-3 text-muted-foreground">
+            <span>Change</span>
+            <span className="tabular-nums">{money(receipt.change, receipt.currency)}</span>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
 
 function initials(name: string) {
   return name
@@ -83,32 +155,42 @@ function sidebarHidden(pathname: string) {
 function HeaderAccount() {
   const router = useRouter()
   const { setTheme } = useTheme()
-  const [user, setUser] = React.useState({ name: "Account", email: "", avatar: "" })
+  const shell = useShellData()
+  const [user, setUser] = React.useState({
+    name: shell.profile?.displayName || shell.profile?.email || "Account",
+    email: shell.profile?.email || "",
+    avatar: "",
+  })
+
+  React.useEffect(() => {
+    setUser({
+      name: shell.profile?.displayName || shell.profile?.email || "Account",
+      email: shell.profile?.email || "",
+      avatar: "",
+    })
+  }, [shell.profile])
 
   React.useEffect(() => {
     const supabase = createClient()
     let active = true
     async function load() {
-      const { data } = await supabase.auth.getUser()
-      const current = data.user
-      if (!current || !active) return
+      if (!shell.profile?.id) return
       const { data: profile } = await supabase
         .from("profiles")
         .select("display_name, email")
-        .eq("id", current.id)
+        .eq("id", shell.profile.id)
         .maybeSingle()
       if (!active) return
-      const email = profile?.email || current.email || ""
+      const email = profile?.email || shell.profile.email || ""
       setUser({ name: profile?.display_name?.trim() || email || "Account", email, avatar: "" })
     }
-    void load()
     const refresh = () => void load()
     window.addEventListener(profileUpdatedEvent, refresh)
     return () => {
       active = false
       window.removeEventListener(profileUpdatedEvent, refresh)
     }
-  }, [])
+  }, [shell.profile])
 
   async function signOut() {
     const supabase = createClient()
@@ -258,7 +340,7 @@ function HeaderNotifications() {
           <div className="my-2 overflow-hidden rounded-lg bg-muted/40 px-4 pt-5 pb-4 text-center">
             <p className="text-sm font-medium">{unread ? "That's everything new" : "You're all caught up"}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {earlier.length ? "Earlier notifications are below." : "Sales, staff changes, and organization updates show up here."}
+              {earlier.length ? "Earlier notifications are below." : "Sales, staff changes, and company updates show up here."}
             </p>
           </div>
           {earlier.length > 0 ? (
@@ -309,17 +391,73 @@ function NoticeRow({ item, onRead }: { item: HeaderNotice; onRead: () => void })
 function HeaderBreadcrumb() {
   const pathname = usePathname()
   const shell = resolveShell(pathname)
-  const module = matchModule(pathname, shell.businessId)
+  const shellData = useShellData()
+  const category = categoryForBusiness(shell.businessId, shellData.businesses, shellData.business?.record)
+  const module = matchModule(pathname, shell.businessId, category)
   const moduleHref = module?.items.map((item) => item.href) ?? []
   const moduleItem = module?.items
     .filter((item) => isNavActive(pathname, item.href, moduleHref))
     .sort((a, b) => b.href.length - a.href.length)[0]
-  const match = module ? null : matchNav(pathname, navForShell(shell))
+  const match = module ? null : matchNav(pathname, navForShell({ ...shell, retailCategory: category }))
+
+  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  const homePath = Boolean(shell.businessId && path === `/app/${shell.businessId}`)
+  const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string } | null>(null)
+  const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
+  React.useEffect(() => {
+    if (!homePath || !shell.businessId) return
+    const listed = shellData.businesses.find((item) => item.id === shell.businessId)
+    if (listed) setHomeCrumb({ slug: shell.businessId, business: listed.name })
+  }, [homePath, shell.businessId, shellData.businesses])
+
+  if (path === "/app/setup" || path.startsWith("/app/setup/")) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink render={<Link href="/app" />}>Business portfolio</BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>
+            <BreadcrumbPage>Operations map</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    )
+  }
 
   const section = module?.title ?? match?.section
-  const page = moduleItem?.label ?? match?.label
+  let page = moduleItem?.label ?? match?.label
   const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
+  if (shell.businessId && path === `/app/${shell.businessId}/procurement/new`) {
+    page = "New draft order"
+  }
+  if (shell.businessId && path === `/app/${shell.businessId}/help`) {
+    page = "Help"
+  }
   const showPair = Boolean(section && page && section !== page)
+
+  if (homePath && shell.businessId) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList className="flex-nowrap">
+          {crumb ? (
+            <>
+              <BreadcrumbItem>
+                <BreadcrumbLink render={<Link href={`/app/${shell.businessId}`} />} className="max-w-40 truncate">
+                  {crumb.business}
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+            </>
+          ) : null}
+          <BreadcrumbItem>
+            <BreadcrumbPage>Overview</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    )
+  }
 
   return (
     <Breadcrumb>
@@ -363,9 +501,9 @@ function backHref(pathname: string) {
   return null
 }
 
-function destinations(pathname: string) {
+function destinations(pathname: string, retailCategory?: string | null) {
   const shell = resolveShell(pathname)
-  const items = navForShell(shell).flatMap((section) =>
+  const items = navForShell({ ...shell, retailCategory }).flatMap((section) =>
     section.items.map((item) => ({
       label: item.label,
       href: item.href,
@@ -395,8 +533,12 @@ export function AppHeader() {
   const searchRef = React.useRef<HTMLInputElement>(null)
   const hoverRef = React.useRef(false)
   const focusSearch = React.useRef(false)
-  const [businesses, setBusinesses] = React.useState<{ name: string; slug: string }[]>([])
-  const links = destinations(pathname)
+  const shellData = useShellData()
+  const businesses = shellData.businesses.map((business) => ({ name: business.name, slug: business.id }))
+  const links = destinations(
+    pathname,
+    categoryForBusiness(resolveShell(pathname).businessId, shellData.businesses, shellData.business?.record),
+  )
   const needle = query.trim().toLowerCase()
   const pageHits = needle
     ? links
@@ -415,30 +557,26 @@ export function AppHeader() {
     ...businessHits.map((business) => ({ key: business.slug, label: business.name, href: `/app/${business.slug}`, group: "Business" })),
   ]
   const [active, setActive] = React.useState(0)
-  const receipt = notice?.receipt
-  const confirm = notice?.confirm
+  const card = useIslandCard()
   const islandRef = React.useRef<HTMLDivElement>(null)
-  const view = confirm ? "confirm" : receipt ? "receipt" : notice ? "toast" : hover || open ? "search" : null
+  const view = notice ? "toast" : hover || open ? "search" : null
 
   React.useEffect(() => {
-    if (!confirm) return
+    if (!open) return
     function onPointerDown(event: PointerEvent) {
       const target = event.target
       if (!(target instanceof Node) || islandRef.current?.contains(target)) return
-      dismissIsland()
+      setOpen(false)
+      setHover(false)
+      hoverRef.current = false
     }
     document.addEventListener("pointerdown", onPointerDown)
     return () => document.removeEventListener("pointerdown", onPointerDown)
-  }, [confirm, notice?.id])
+  }, [open])
 
   React.useEffect(() => {
-    if (receipt && hover) holdIsland(true)
-  }, [receipt, hover])
-
-  React.useEffect(() => {
-    const supabase = createClient()
-    void supabase.from("businesses").select("name, slug").order("name").limit(8).then(({ data }) => setBusinesses(data ?? []))
-  }, [])
+    rememberAccountReturn(pathname)
+  }, [pathname])
 
   React.useEffect(() => {
     setActive(0)
@@ -469,6 +607,17 @@ export function AppHeader() {
     input.focus()
     input.select()
   }, [view])
+
+  function pinSearch() {
+    const input = searchRef.current
+    if (input) {
+      setOpen(true)
+      input.focus()
+      return
+    }
+    focusSearch.current = true
+    setOpen(true)
+  }
 
   function onSearchKey(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape" && query === "") {
@@ -502,69 +651,33 @@ export function AppHeader() {
     router.push(href)
   }
 
-  const reduceMotion = useReducedMotion()
-  const headerRef = React.useRef<HTMLElement>(null)
-  const [floating, setFloating] = React.useState(false)
-  const [barHeight, setBarHeight] = React.useState(48)
-
-  React.useEffect(() => {
-    const update = () => {
-      const scrolling = document.scrollingElement
-      const header = headerRef.current
-      if (!scrolling || !header) return
-      setBarHeight(header.clientHeight)
-      const canScroll = scrolling.scrollHeight > scrolling.clientHeight + 1
-      setFloating(canScroll && scrolling.scrollTop > 8)
-    }
-    update()
-    window.addEventListener("scroll", update, { passive: true })
-    window.addEventListener("resize", update)
-    const observer = new ResizeObserver(update)
-    observer.observe(document.body)
-    if (headerRef.current) observer.observe(headerRef.current)
-    return () => {
-      window.removeEventListener("scroll", update)
-      window.removeEventListener("resize", update)
-      observer.disconnect()
-    }
-  }, [])
-
   return (
-    <header ref={headerRef} className="pointer-events-none sticky top-0 z-30 h-12 overflow-visible">
-      <motion.div
-        initial={false}
-        animate={
-          floating
-            ? { left: 12, right: 12, top: 8, height: barHeight, borderRadius: 16 }
-            : { left: 0, right: 0, top: 0, height: barHeight, borderRadius: 0 }
-        }
-        transition={
-          reduceMotion
-            ? { duration: 0 }
-            : floating
-              ? SHELL_SPRING
-              : { type: "spring", duration: 0.22, bounce: 0 }
-        }
-        className="pointer-events-auto absolute bg-background/60 ring-1 ring-foreground/10 backdrop-blur-xl"
-      >
-      <div className="absolute inset-y-0 left-0 z-10 flex items-center gap-2 px-4">
+    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center border-b bg-background">
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-4">
         {sidebarHidden(pathname) ? (
           back ? (
-            <Button variant="outline" size="icon" className={outlineControl} aria-label="Back" render={<Link href={back} />}>
-              <ArrowLeftIcon />
-            </Button>
+            <>
+              <Button variant="outline" size="icon" className={outlineControl} aria-label="Back" render={<Link href={back} />}>
+                <ArrowLeftIcon />
+              </Button>
+              <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
+            </>
           ) : null
         ) : (
-          <SidebarTrigger className="-ml-1 transition-none!" />
+          <>
+            <SidebarTrigger className="-ml-1 shrink-0 transition-none!" />
+            <Separator orientation="vertical" className="mr-2 hidden shrink-0 data-vertical:h-4 data-vertical:self-auto sm:block" />
+          </>
         )}
-        <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
-        <Suspense fallback={<div className="h-4 w-28 rounded bg-muted" />}>
-          <HeaderBreadcrumb />
+        <Suspense fallback={<div className="hidden h-4 w-28 rounded bg-muted sm:block" />}>
+          <div className="hidden min-w-0 max-w-[calc(50%-5rem)] overflow-hidden sm:block">
+            <HeaderBreadcrumb />
+          </div>
         </Suspense>
       </div>
-      <div className="absolute inset-y-0 right-0 z-10 flex items-center gap-1 px-4">
+      <div className="flex shrink-0 items-center gap-1 px-3 sm:px-4">
         {shell.businessId ? (
-          <Button variant="outline" size="sm" className={`h-8 ${outlineControl}`} render={<Link href={`/app/${shell.businessId}/help`} />}>
+          <Button variant="outline" size="sm" className={`hidden h-8 md:inline-flex ${outlineControl}`} render={<Link href={`/app/${shell.businessId}/help`} />}>
             Help
           </Button>
         ) : null}
@@ -572,7 +685,7 @@ export function AppHeader() {
           type="button"
           variant="outline"
           size="sm"
-          className={`h-8 ${outlineControl}`}
+          className={`hidden h-8 md:inline-flex ${outlineControl}`}
           onClick={() => setFeedbackOpen(true)}
         >
           Feedback
@@ -580,32 +693,40 @@ export function AppHeader() {
         <HeaderNotifications />
         <HeaderAccount />
       </div>
-      <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+      <IslandLayer>
         <div
           ref={islandRef}
           className="pointer-events-auto relative"
           onMouseEnter={() => {
             hoverRef.current = true
             setHover(true)
-            if (notice?.receipt) holdIsland(true)
           }}
           onMouseLeave={() => {
             hoverRef.current = false
             setHover(false)
-            holdIsland(false)
-            if (document.activeElement !== searchRef.current) setOpen(false)
+          }}
+          onClickCapture={(event) => {
+            if (notice) return
+            const target = event.target
+            if (!(target instanceof Element)) return
+            if (target.closest("button")) return
+            const anchor = target.closest("a")
+            if (anchor && (hover || open)) return
+            if (anchor) event.preventDefault()
+            pinSearch()
           }}
         >
           <DynamicIsland
             view={view}
+            className={islandTone(notice, view === "toast")}
             compact={
               <Link href={home} className="flex size-8 items-center justify-center text-foreground" aria-label="Comera">
                 <Mark className="size-5" />
               </Link>
             }
           >
-            <DynamicIslandView id="search" className="relative h-9 w-60 items-center">
-              <Link href={home} className="absolute left-3 z-10 flex h-9 items-center justify-center text-foreground" aria-label="Comera">
+            <DynamicIslandView id="search" stable className="relative h-9 w-[min(11rem,calc(100vw-8rem))] items-center sm:w-60">
+              <Link href={home} className="absolute inset-y-0 left-3 z-10 flex items-center justify-center text-foreground" aria-label="Comera">
                 <Mark className="size-5" />
               </Link>
               <input
@@ -613,8 +734,11 @@ export function AppHeader() {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
-                onBlur={() => {
-                  if (!hoverRef.current) setOpen(false)
+                onBlur={(event) => {
+                  const next = event.relatedTarget
+                  if (next instanceof Node && islandRef.current?.contains(next)) return
+                  if (hoverRef.current) return
+                  setOpen(false)
                 }}
                 placeholder="Search"
                 aria-label="Search"
@@ -622,94 +746,16 @@ export function AppHeader() {
                 aria-expanded={hits.length > 0}
                 aria-controls="island-search-results"
                 aria-activedescendant={hits[active] ? `island-hit-${active}` : undefined}
-                className="h-full w-full bg-transparent px-10 text-left text-sm text-foreground outline-none placeholder:text-center placeholder:text-muted-foreground"
+                className="h-full w-full appearance-none bg-transparent px-10 py-0 text-left text-sm leading-9 text-foreground outline-none placeholder:text-center placeholder:text-muted-foreground"
               />
-              <SearchIcon className="pointer-events-none absolute right-3.5 size-4 text-muted-foreground" />
-            </DynamicIslandView>
-            <DynamicIslandView id="confirm" className="w-72 flex-col items-stretch gap-3 px-3.5 py-3">
-              <p className="text-center text-sm">{notice?.message}</p>
-              <Button
-                type="button"
-                variant={notice?.confirm?.destructive ? "destructive" : "default"}
-                onClick={() => {
-                  const run = notice?.confirm?.run
-                  dismissIsland()
-                  run?.()
-                }}
-              >
-                {notice?.confirm?.label ?? "Confirm"}
-              </Button>
+              <SearchIcon className="pointer-events-none absolute top-1/2 right-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
             </DynamicIslandView>
             <DynamicIslandView id="toast" className="px-4 py-2">
               <span className={toastClass(notice)}>{notice?.message}</span>
             </DynamicIslandView>
-            <DynamicIslandView id="receipt" className="w-72 flex-col items-stretch p-0">
-              {receipt ? (
-                <>
-                  <div id="island-receipt" className="flex w-full flex-col px-3.5 pt-3 pb-2 text-left">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <p className="text-[15px] font-medium text-positive">Completed</p>
-                      <p className="text-xs text-muted-foreground tabular-nums">{receipt.billNumber}</p>
-                    </div>
-                    {receipt.lines.length > 0 ? (
-                      <div className="mt-2.5 flex flex-col gap-1.5">
-                        {receipt.lines.map((line, index) => (
-                          <div key={`${line.name}-${index}`} className="flex items-baseline justify-between gap-3 text-[13px] leading-5">
-                            <span className="min-w-0 truncate">
-                              {line.name}
-                              <span className="text-muted-foreground"> × {line.quantity}</span>
-                            </span>
-                            <span className="shrink-0 text-muted-foreground tabular-nums">{money(line.amount, receipt.currency)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                    <div className="mt-2.5 flex flex-col gap-1 border-t border-foreground/10 pt-2 text-[13px] leading-5">
-                      <div className="flex justify-between gap-3 text-muted-foreground">
-                        <span>Subtotal</span>
-                        <span className="tabular-nums">{money(receipt.subtotal, receipt.currency)}</span>
-                      </div>
-                      {receipt.discount > 0 ? (
-                        <div className="flex justify-between gap-3 text-muted-foreground">
-                          <span>Discount</span>
-                          <span className="tabular-nums">{money(receipt.discount, receipt.currency)}</span>
-                        </div>
-                      ) : null}
-                      {receipt.tax > 0 ? (
-                        <div className="flex justify-between gap-3 text-muted-foreground">
-                          <span>Tax</span>
-                          <span className="tabular-nums">{money(receipt.tax, receipt.currency)}</span>
-                        </div>
-                      ) : null}
-                      <div className="flex justify-between gap-3 pt-0.5 font-medium">
-                        <span>Total</span>
-                        <span className="tabular-nums">{money(receipt.total, receipt.currency)}</span>
-                      </div>
-                      {receipt.tendered !== null ? (
-                        <div className="flex justify-between gap-3 text-muted-foreground">
-                          <span>Tendered</span>
-                          <span className="tabular-nums">{money(receipt.tendered, receipt.currency)}</span>
-                        </div>
-                      ) : null}
-                      {receipt.change !== null ? (
-                        <div className="flex justify-between gap-3 text-muted-foreground">
-                          <span>Change</span>
-                          <span className="tabular-nums">{money(receipt.change, receipt.currency)}</span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="px-2.5 pb-2.5 print:hidden">
-                    <Button type="button" variant="secondary" className="w-full" onClick={() => window.print()}>
-                      Print
-                    </Button>
-                  </div>
-                </>
-              ) : null}
-            </DynamicIslandView>
           </DynamicIsland>
           {!notice && view === "search" && hits.length > 0 ? (
-            <div id="island-search-results" role="listbox" className="absolute top-full left-1/2 z-50 mt-2 w-72 -translate-x-1/2 rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
+            <div id="island-search-results" role="listbox" className="absolute top-full left-1/2 z-50 mt-2 max-h-[90dvh] w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
               {hits.map((hit, index) => (
                 <button
                   key={hit.key}
@@ -728,8 +774,72 @@ export function AppHeader() {
             </div>
           ) : null}
         </div>
-      </div>
-      </motion.div>
+      </IslandLayer>
+      <Dialog
+        open={card?.kind === "receipt"}
+        onOpenChange={(open) => {
+          if (!open) dismissIslandCard()
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Receipt</DialogTitle>
+            <DialogDescription>
+              {card?.kind === "receipt" ? card.receipt.billNumber : "Sale complete"}
+            </DialogDescription>
+          </DialogHeader>
+          {card?.kind === "receipt" && card.receipt.document ? (
+            <ThermalReceipt receipt={card.receipt.document} printable />
+          ) : card?.kind === "receipt" ? (
+            <ReceiptBody receipt={card.receipt} />
+          ) : null}
+          <DialogFooter className="print:hidden">
+            <Button type="button" variant="outline" onClick={() => dismissIslandCard()}>
+              Close
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                if (card?.kind !== "receipt" || !card.receipt.document) return
+                void printReceiptNow(card.receipt.document).catch((error) => {
+                  toast.error(error instanceof Error ? error.message : "Couldn't reach the printer.")
+                })
+              }}
+            >
+              Print
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={card?.kind === "confirm"}
+        onOpenChange={(open) => {
+          if (!open) dismissIslandCard()
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{card?.kind === "confirm" ? card.message : "Confirm"}</DialogTitle>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => dismissIslandCard()}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant={card?.kind === "confirm" && card.confirm.destructive ? "destructive" : "default"}
+              onClick={() => {
+                if (card?.kind !== "confirm") return
+                const run = card.confirm.run
+                dismissIslandCard()
+                run()
+              }}
+            >
+              {card?.kind === "confirm" ? card.confirm.label : "Confirm"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
         <DialogContent>
           <DialogHeader>

@@ -1,11 +1,17 @@
-import { ModulePage } from "@/components/shell/ModulePage"
+import { Suspense } from "react"
 
-export default function Page() {
+import { ReportsDesk } from "@/components/reports/reports-desk"
+import { PageSkeleton } from "@/components/ui/skeleton"
+
+export default function Page({ params }: { params: Promise<{ businessId: string }> }) {
   return (
-    <ModulePage
-      section="Reporting"
-      title="Reporting"
-      description="Financial statements and management reports."
-    />
+    <Suspense fallback={<PageSkeleton />}>
+      <Screen params={params} />
+    </Suspense>
   )
+}
+
+async function Screen({ params }: { params: Promise<{ businessId: string }> }) {
+  const { businessId } = await params
+  return <ReportsDesk businessKey={businessId} />
 }

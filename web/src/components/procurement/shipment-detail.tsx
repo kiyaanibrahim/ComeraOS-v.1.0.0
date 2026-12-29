@@ -1,12 +1,25 @@
 "use client"
 
 import Link from "next/link"
+import { ChevronRight } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { chargesToDrafts, type ChargeDraft } from "@/components/procurement/charge-drafts"
-import { FieldCard, FieldGrid, FormSection, ValueCard } from "@/components/procurement/form-row"
+import { FieldCard, FieldGrid, ValueCard } from "@/components/procurement/form-row"
+import { ShipmentDuty } from "@/components/procurement/shipment-duty"
+import {
+  emptyShipmentImeis,
+  imeiProgress,
+  imeisByLine,
+  LineImeiRows,
+  loadShipmentImeis,
+  PasteImeis,
+  ShipmentImeiFooter,
+  type ShipmentImeiData,
+} from "@/components/procurement/shipment-imei"
+import { StatusBadge } from "@/components/status-badge"
 import { UnsavedChangesDialog, useUnsavedChanges } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,6 +28,7 @@ import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -32,6 +46,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Timeline,
   TimelineContent,
@@ -41,8 +57,10 @@ import {
   TimelineSeparator,
   TimelineTitle,
 } from "@/components/reui/timeline"
+import { useCanManage } from "@/lib/access"
 import { autoBatchReference } from "@/lib/flow/codes"
 import { margin, suggestedPackages } from "@/lib/flow/cost"
+import { loadConfirmedDuty, type ConfirmedDuty } from "@/lib/flow/duty-load"
 import { money, quantity } from "@/lib/flow/format"
 import {
   advanceLabel,
@@ -55,6 +73,8 @@ import {
 } from "@/lib/flow/procurement"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { capabilitiesFor } from "@/lib/retail-category"
+import { formatInZone } from "@/lib/zoned-time"
 
 type Shipment = {
   id: string
@@ -97,6 +117,7 @@ type Line = {
   line_landing_total: number
   unit_weight_grams: number
   batch_reference: string | null
+  expires_on: string | null
   position: number
 }
 
@@ -176,6 +197,10 @@ function figureStatus(source: string) {
   return source === "actual" ? "Actual" : "Projected"
 }
 
+function figureBadge(status: string, missing: boolean) {
+  return <StatusBadge status={status} variant={missing ? "destructive" : undefined} />
+}
+
 function roundMoney(value: number) {
   return Math.round(value * 100) / 100
 }
@@ -195,14 +220,6 @@ function packageStatus(value: string) {
   return "Actual"
 }
 
-function StatusBadge({ status }: { status: string }) {
-  if (status === "Actual") return <Badge variant="positive">{status}</Badge>
-  return (
-    <Badge variant="outline" className="text-muted-foreground">
-      {status}
-    </Badge>
-  )
-}
 
 export function ShipmentDetail({
   businessKey,
@@ -241,8 +258,22 @@ function Detail({
   const [events, setEvents] = useState<EventRow[]>([])
   const [locationName, setLocationName] = useState("")
   const [supplierName, setSupplierName] = useState("")
+  const [imeiProducts, setImeiProducts] = useState<string[]>([])
+  const [expiryProducts, setExpiryProducts] = useState<string[]>([])
+  const [packSizes, setPackSizes] = useState<Record<string, string>>({})
+  const capabilities = capabilitiesFor(business.retail_category)
+  const electronics = capabilities.imei
+  const foodBeverage = capabilities.expiry
+  const imeiHold = electronics && imeiProducts.length > 0
+  const showUnitWeight = capabilities.weight
+  const showFlavor = capabilities.packSize
+  const showBatches = capabilities.batches
+  const showExpiry = capabilities.expiry && expiryProducts.length > 0
+  const [imeiRows, setImeiRows] = useState<string[] | null>(null)
+  const [imeiData, setImeiData] = useState<ShipmentImeiData>(emptyShipmentImeis)
   const [receiveQty, setReceiveQty] = useState<Record<string, string>>({})
   const [batchRefs, setBatchRefs] = useState<Record<string, string>>({})
+  const [expiries, setExpiries] = useState<Record<string, string>>({})
   const [packageCount, setPackageCount] = useState("")
   const [chargeable, setChargeable] = useState("")
   const [freightRate, setFreightRate] = useState("")
@@ -251,6 +282,11 @@ function Detail({
   const [projectionCount, setProjectionCount] = useState(0)
   const [draftCharges, setDraftCharges] = useState<ChargeDraft[]>(() => chargesToDrafts([]))
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [costsOpen, setCostsOpen] = useState(false)
+  const [costsTab, setCostsTab] = useState("freight")
+  const [dutyOpened, setDutyOpened] = useState(false)
+  const [confirmedDuty, setConfirmedDuty] = useState<ConfirmedDuty | null>(null)
+  const canManage = useCanManage(supabase, business.id)
   const [lifecycleOpen, setLifecycleOpen] = useState(false)
   const [compositionOpen, setCompositionOpen] = useState(true)
   const [pending, setPending] = useState(false)
@@ -274,11 +310,11 @@ function Detail({
       return
     }
     const row = shipmentRes.data
-    const [lineRes, chargeRes, eventRes, locationRes, supplierRes] = await Promise.all([
+    const [lineRes, chargeRes, eventRes, locationRes, supplierRes, imeiRes, dutyRes] = await Promise.all([
       supabase
         .from("shipment_lines")
         .select(
-          "id, product_id, sku, name, quantity, unit_cost, sell_price, quantity_received, allocated_charge, unit_landing_cost, line_landing_total, unit_weight_grams, batch_reference, position",
+          "id, product_id, sku, name, quantity, unit_cost, sell_price, quantity_received, allocated_charge, unit_landing_cost, line_landing_total, unit_weight_grams, batch_reference, expires_on, position",
         )
         .eq("shipment_id", shipmentId)
         .order("position"),
@@ -297,12 +333,42 @@ function Detail({
       row.supplier_id
         ? supabase.from("suppliers").select("name").eq("id", row.supplier_id).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      electronics
+        ? loadShipmentImeis(supabase, business.id, shipmentId).catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : "Could not load IMEI numbers")
+            return emptyShipmentImeis
+          })
+        : Promise.resolve(emptyShipmentImeis),
+      loadConfirmedDuty(supabase, shipmentId).catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : "Could not load the duty calculation")
+        return null
+      }),
     ])
+    const productIds = [...new Set((lineRes.data ?? []).map((line) => line.product_id))]
+    if (productIds.length > 0) {
+      const productRes = await supabase.from("products").select("id, track_imei, track_expiry, pack_size").in("id", productIds)
+      const rows = productRes.data ?? []
+      setImeiProducts(electronics ? rows.filter((product) => product.track_imei).map((product) => product.id) : [])
+      setExpiryProducts(foodBeverage ? rows.filter((product) => product.track_expiry).map((product) => product.id) : [])
+      setPackSizes(
+        Object.fromEntries(
+          rows
+            .filter((product) => product.pack_size)
+            .map((product) => [product.id, product.pack_size as string]),
+        ),
+      )
+    } else {
+      setImeiProducts([])
+      setExpiryProducts([])
+      setPackSizes({})
+    }
     setShipment(row)
+    setConfirmedDuty(dutyRes)
     setLines(lineRes.data ?? [])
     setEvents(eventRes.data ?? [])
     setLocationName(locationRes.data?.name ?? "")
     setSupplierName(supplierRes.data?.name ?? "")
+    setImeiData(imeiRes)
     const previousRes = await supabase
       .from("shipments")
       .select("id, freight_per_kg, created_at")
@@ -358,6 +424,9 @@ function Detail({
     const nextBatches = Object.fromEntries(
       (lineRes.data ?? []).map((line) => [line.id, line.batch_reference?.trim() || autoBatchReference(line.id)]),
     )
+    const nextExpiries = Object.fromEntries(
+      (lineRes.data ?? []).map((line) => [line.id, line.expires_on ?? ""]),
+    )
     setPackageCount(nextPackages)
     setChargeable(nextChargeable)
     setAssumedFreight(assumedRate)
@@ -365,12 +434,14 @@ function Detail({
     setFreightSource(nextFreightSource)
     setDraftCharges(drafts)
     setBatchRefs(nextBatches)
+    setExpiries(nextExpiries)
     savedSnapshot.current = JSON.stringify({
       packageCount: nextPackages,
       chargeable: nextChargeable,
       freightRate: nextFreight,
       charges: drafts,
       batches: nextBatches,
+      expiries: nextExpiries,
     })
     setReceiveQty((current) => {
       const next = { ...current }
@@ -380,11 +451,56 @@ function Detail({
       }
       return next
     })
-  }, [business.id, shipmentId, supabase])
+  }, [business.id, electronics, foodBeverage, shipmentId, supabase])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const lineImeis = useMemo(() => imeisByLine(imeiData), [imeiData])
+
+  const reloadImeis = useCallback(async () => {
+    if (!electronics) {
+      setImeiData(emptyShipmentImeis)
+      return
+    }
+    const [next, shipmentRes, eventRes] = await Promise.all([
+      loadShipmentImeis(supabase, business.id, shipmentId),
+      supabase.from("shipments").select("stage").eq("id", shipmentId).maybeSingle(),
+      supabase.from("shipment_events").select("id, status, stage, note, occurred_at").eq("shipment_id", shipmentId).order("occurred_at"),
+    ])
+    setImeiData(next)
+    const stage = shipmentRes.data?.stage
+    if (stage) setShipment((current) => (current ? { ...current, stage } : current))
+    if (eventRes.data) setEvents(eventRes.data)
+  }, [business.id, electronics, shipmentId, supabase])
+
+  const applyDuty = useCallback(
+    async (charges?: number) => {
+      if (charges !== undefined) {
+        const patch = (rows: ChargeDraft[]) =>
+          rows.map((charge) =>
+            charge.key === "clearance:Duty" ? { ...charge, amount: String(charges), source: "actual", recoverable: false } : charge,
+          )
+        if (savedSnapshot.current) {
+          const snapshot = JSON.parse(savedSnapshot.current) as { charges: ChargeDraft[] }
+          savedSnapshot.current = JSON.stringify({ ...snapshot, charges: patch(snapshot.charges) })
+        }
+        setDraftCharges(patch)
+      }
+      const [shipmentRes, lineRes, dutyRes] = await Promise.all([
+        supabase.from("shipments").select("merchandise_total, charge_total, landing_total").eq("id", shipmentId).maybeSingle(),
+        supabase.from("shipment_lines").select("id, allocated_charge, unit_landing_cost, line_landing_total").eq("shipment_id", shipmentId),
+        loadConfirmedDuty(supabase, shipmentId).catch(() => null),
+      ])
+      setConfirmedDuty(dutyRes)
+      const totals = shipmentRes.data
+      if (totals) setShipment((current) => (current ? { ...current, ...totals } : current))
+      const byId = new Map((lineRes.data ?? []).map((line) => [line.id, line]))
+      setLines((current) => current.map((line) => ({ ...line, ...byId.get(line.id) })))
+    },
+    [shipmentId, supabase],
+  )
 
   const detailDirty =
     savedSnapshot.current !== "" &&
@@ -395,7 +511,13 @@ function Detail({
         freightRate,
         charges: draftCharges,
         batches: batchRefs,
+        expiries,
       })
+  const batchesDirty =
+    lines.some(
+      (line) => (batchRefs[line.id] ?? "") !== (line.batch_reference?.trim() || autoBatchReference(line.id)),
+    ) ||
+    lines.some((line) => (expiries[line.id] ?? "") !== (line.expires_on ?? ""))
   const unsaved = useUnsavedChanges(detailDirty)
   const weightGrams = lines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.unit_weight_grams), 0)
   const units = lines.reduce((sum, line) => sum + Number(line.quantity), 0)
@@ -410,12 +532,16 @@ function Detail({
     const next: string[] = []
     const missing: string[] = []
     if (packageStatus(packageCount) !== "Actual") missing.push("package count")
+    const freightActual =
+      freightSource === "actual" ||
+      draftCharges.some((charge) => charge.group === "freight" && charge.source === "actual")
     const shippingActual = draftCharges.some(
       (charge) => charge.group === "shipping_company" && charge.source === "actual",
     )
     const clearanceActual = draftCharges.some(
       (charge) => charge.group === "clearance" && charge.source === "actual",
     )
+    if (!freightActual) missing.push("freight actuals")
     if (!shippingActual) missing.push("shipping company charges")
     if (!clearanceActual) missing.push("clearance actuals")
     if (missing.length) next.push(`Missing: ${missing.join(", ")}`)
@@ -424,11 +550,14 @@ function Detail({
         next.push(`${charge.description} needs a number. Zero is allowed.`)
       }
     }
-    if (shipment.allocation_method === "weight" && lines.some((line) => Number(line.unit_weight_grams) <= 0)) {
+    if (shipment.allocation_method === "weight" && lines.some((line) => !imeiProducts.includes(line.product_id) && Number(line.unit_weight_grams) <= 0)) {
       next.push("A line is missing unit weight.")
     }
+    if (foodBeverage && lines.some((line) => expiryProducts.includes(line.product_id) && !expiries[line.id])) {
+      next.push("Enter an expiry date for each tracked lot.")
+    }
     return next
-  }, [draftCharges, lines, packageCount, shipment])
+  }, [draftCharges, expiryProducts, expiries, foodBeverage, freightSource, imeiProducts, lines, packageCount, shipment])
 
   async function run(action: () => Promise<void>, success = "Shipment updated.") {
     setPending(true)
@@ -452,6 +581,7 @@ function Detail({
       p_batch_references: lines.map((line) => ({
         line_id: line.id,
         batch_reference: (batchRefs[line.id] || "").trim() || autoBatchReference(line.id),
+        expires_on: expiries[line.id] || null,
       })),
       p_charges: draftCharges
         .filter((charge) => charge.amount.trim() !== "")
@@ -506,9 +636,38 @@ function Detail({
       break
     }
   }
+  const showImei = electronics && (imeiHold || imeiData.holds.length > 0) && !draft && shipment.status !== "cancelled"
+  const lineColumns =
+    (showImei ? 3 : 1) +
+    (showFlavor ? 1 : 0) +
+    1 +
+    (showUnitWeight ? 2 : 0) +
+    1 +
+    (showBatches ? 1 : 0) +
+    (showExpiry ? 1 : 0)
+  const openHolds = imeiData.holds.filter((hold) => hold.status !== "received").length
+  const imeiTotals = imeiProgress(imeiData)
+  const defaultImeiRow = lines.find((line) => {
+    const entry = lineImeis.get(line.id)
+    return entry?.open && entry.assigned < entry.units.length
+  })?.id ?? null
+  const expandedImeiRows = imeiRows ?? (defaultImeiRow ? [defaultImeiRow] : [])
+  const toggleImeiRow = (id: string) =>
+    setImeiRows(expandedImeiRows.includes(id) ? expandedImeiRows.filter((row) => row !== id) : [...expandedImeiRows, id])
+  const keepImeiRow = async (id: string) => {
+    setImeiRows((current) => {
+      const rows = current ?? expandedImeiRows
+      return rows.includes(id) ? rows : [...rows, id]
+    })
+    await reloadImeis()
+  }
+  const imeiDone = imeiData.holds.length > 0 && openHolds === 0 && lines.every((line) => Number(line.quantity_received) >= Number(line.quantity))
+  const imeiAt = imeiDone ? imeiData.holds.map((hold) => hold.updated_at).sort().at(-1) : undefined
+  const milestones: (readonly [string, string])[] = [...lifecycleMilestones]
+  if (showImei) milestones.splice(milestones.length - 1, 0, ["IMEI", "imei"])
   let completedMilestones = 0
-  for (const [, stage] of lifecycleMilestones) {
-    const done = recorded.has(stage) || currentStageIndex > stageIndex(stage)
+  for (const [, stage] of milestones) {
+    const done = stage === "imei" ? imeiDone || recorded.has("stock_added") : recorded.has(stage) || currentStageIndex > stageIndex(stage)
     if (!done) break
     completedMilestones += 1
   }
@@ -525,6 +684,38 @@ function Detail({
   const freightFromCharge = draftCharges.some((charge) => charge.group === "freight" && charge.source === "actual")
   const freightFigure = freightFromCharge ? entered("freight") : calculatedFreight
   const previewLanding = freightFigure + entered("shipping_company") + entered("clearance")
+  const dutyCharge = draftCharges.find((charge) => charge.key === "clearance:Duty")
+  const dutyFigure = dutyCharge && !dutyCharge.recoverable ? Number(dutyCharge.amount) || 0 : 0
+  const dutyBadge = dutyCharge?.source === "actual" ? "Actual" : "Projected"
+  const clearanceBadge = draftCharges.some(
+    (charge) => charge.group === "clearance" && charge.key !== "clearance:Duty" && charge.source === "actual",
+  )
+    ? "Actual"
+    : "Projected"
+  const lineDuty =
+    confirmedDuty &&
+    Math.round(confirmedDuty.total * 100) === Math.round(dutyFigure * 100) &&
+    Math.round(lines.reduce((sum, line) => sum + (confirmedDuty.lines[line.id] ?? 0), 0) * 100) === Math.round(confirmedDuty.total * 100)
+      ? confirmedDuty
+      : null
+  const sharedLanding = previewLanding - (lineDuty?.total ?? 0)
+  const flagMissing = open && !draft && !locked
+  const groupMissing = (group: string) => flagMissing && groupBadge(group) !== "Actual"
+  const packageMissing = flagMissing && packageStatus(packageCount) !== "Actual"
+  const totalCost = Number(shipment.merchandise_total) + previewLanding
+  const awaitingActuals = open && !draft && shipment.stage === "received"
+  const canSave = open && !receivedAny
+  const saveDetails = () => void run(() => callRpc(supabase, "save_shipment_actuals", actualPayload()), "Shipment details saved.")
+  const costGroups = chargeGroups
+    .map(([group]) => group)
+    .filter((group) => group !== "other" || draftCharges.some((charge) => charge.group === group))
+  const groupNeedsActuals = (group: string) =>
+    group !== "other" && (groupMissing(group) || (group === "freight" && packageMissing))
+  const firstCostTab = costGroups.find(groupNeedsActuals) ?? "freight"
+  const openCosts = (tab: string) => {
+    setCostsTab(tab)
+    setCostsOpen(true)
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -536,40 +727,43 @@ function Detail({
               Back to Shipment Tracker
             </Link>
           </CardDescription>
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div className="flex min-w-0 flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-xl">{shipment.name || shipment.reference || "Shipment"}</CardTitle>
-                <Badge variant="secondary">{draft ? "Draft order" : stageLabel(shipment.stage)}</Badge>
-              </div>
-              {shipment.reference ? <p className="text-sm text-muted-foreground">{shipment.reference}</p> : null}
-              <p className="text-sm">
-                <span className="text-muted-foreground">Supplier</span> {supplierName || "Pending"}
-              </p>
-              {draft ? (
-                <Link
-                  className="w-fit text-sm underline-offset-4 hover:underline"
-                  href={`/app/${businessKey}/procurement/${shipment.id}/edit`}
-                >
-                  Edit draft order
-                </Link>
-              ) : null}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="text-xl">{shipment.name || shipment.reference || "Shipment"}</CardTitle>
+              <Badge variant="secondary">{draft ? "Draft order" : stageLabel(shipment.stage)}</Badge>
+              {shipment.name && shipment.reference ? <span className="text-sm text-muted-foreground">{shipment.reference}</span> : null}
             </div>
-            <dl className="grid grid-cols-2 gap-3">
-              <div className="rounded-lg border px-3 py-2">
-                <dt className="text-xs text-muted-foreground">Total units</dt>
-                <dd className="font-medium">{quantity(units)}</dd>
-              </div>
-              <div className="rounded-lg border px-3 py-2">
-                <dt className="text-xs text-muted-foreground">Pipeline cost</dt>
-                <dd className="font-medium">{money(Number(shipment.merchandise_total), business.currency)}</dd>
-              </div>
+            <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+              {[
+                ["Supplier", supplierName || "Pending"],
+                ["Destination", locationName || "Not set"],
+                ["Origin", shipment.origin_country || "Not set"],
+                ["ETA", shipment.expected_on || "Pending"],
+              ].map(([label, value]) => (
+                <div key={label} className="flex gap-1.5">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
             </dl>
           </div>
         </CardHeader>
-        {canAdvance || draft ? (
-          <CardContent>
-            <div className="flex flex-wrap gap-2">
+        <CardContent>
+          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["Total units", quantity(units)],
+              ["Purchase cost", money(Number(shipment.merchandise_total), business.currency)],
+              ["Landing cost", money(previewLanding, business.currency)],
+              ["Total shipment cost", money(totalCost, business.currency)],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0 rounded-lg border px-3 py-2">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="truncate font-medium tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+        <CardFooter className="flex-wrap gap-2">
               {canAdvance ? (
                 <Button
                   type="button"
@@ -589,49 +783,16 @@ function Detail({
                   Advance to {advanceLabel(draft ? "order_placed" : upcoming)}
                 </Button>
               ) : null}
-              {draft ? (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={pending}
-                  onClick={() =>
-                    void run(async () => {
-                      await callRpc(supabase, "delete_shipment_draft", { p_shipment_id: shipment.id })
-                      router.push(`/app/${businessKey}/procurement/drafts`)
-                    })
-                  }
-                >
-                  Delete
-                </Button>
-              ) : null}
-            </div>
-          </CardContent>
-        ) : null}
-      </Card>
-
-      <Collapsible open={lifecycleOpen} onOpenChange={setLifecycleOpen}>
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Shipment progress</p>
-              <CardTitle>Shipment Lifecycle</CardTitle>
-              <CardDescription>
-                {dated} / 10 · {checkpoint}
-                {" · "}
-                Origin {shipment.origin_country || "Not set"}
-                {" · "}
-                ETA {shipment.expected_on || "Pending"}
-              </CardDescription>
-            </div>
-            <CollapsibleTrigger className="inline-flex shrink-0 items-center rounded-md border px-3 py-1.5 text-xs font-medium">
-              {lifecycleOpen ? "Collapse" : "Expand"}
-            </CollapsibleTrigger>
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {showTransit || showCancel ? (
-            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant={awaitingActuals ? "default" : "outline"}
+                onClick={() => openCosts(locked ? "summary" : firstCostTab)}
+              >
+                Shipment costs
+                {flagMissing && issues.length > 0 ? (
+                  <Badge variant="destructive">Actuals needed</Badge>
+                ) : null}
+              </Button>
               {showTransit ? (
                 <Button
                   type="button"
@@ -653,7 +814,8 @@ function Detail({
               {showCancel ? (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
+                  className="sm:ml-auto"
                   disabled={pending}
                   onClick={() =>
                     void run(() =>
@@ -665,15 +827,53 @@ function Detail({
                     )
                   }
                 >
-                  Cancel
+                  Cancel shipment
                 </Button>
               ) : null}
+              {draft ? (
+                <Button variant="outline" render={<Link href={`/app/${businessKey}/procurement/${shipment.id}/edit`} />} nativeButton={false}>
+                  Edit draft order
+                </Button>
+              ) : null}
+              {draft ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={pending}
+                  onClick={() =>
+                    void run(async () => {
+                      await callRpc(supabase, "delete_shipment_draft", { p_shipment_id: shipment.id })
+                      router.push(`/app/${businessKey}/procurement/drafts`)
+                    })
+                  }
+                >
+                  Delete
+                </Button>
+              ) : null}
+        </CardFooter>
+      </Card>
+
+      <Collapsible open={lifecycleOpen} onOpenChange={setLifecycleOpen}>
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Shipment progress</p>
+              <CardTitle>Shipment Lifecycle</CardTitle>
+              <CardDescription>
+                {dated} / 10 · {checkpoint}
+              </CardDescription>
             </div>
-          ) : null}
+            <CollapsibleTrigger className="inline-flex shrink-0 items-center rounded-md border px-3 py-1.5 text-xs font-medium">
+              {lifecycleOpen ? "Collapse" : "Expand"}
+            </CollapsibleTrigger>
+          </div>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
           {lifecycleOpen ? null : (
             <Timeline orientation="horizontal" value={completedMilestones} className="w-full">
-              {lifecycleMilestones.map(([label, stage], index) => {
-                const when = recorded.get(stage)
+              {milestones.map(([label, stage], index) => {
+                const when = stage === "imei" ? imeiAt : recorded.get(stage)
                 return (
                   <TimelineItem key={stage} step={index + 1}>
                     <TimelineHeader>
@@ -681,7 +881,7 @@ function Detail({
                     </TimelineHeader>
                     <TimelineIndicator />
                     <TimelineSeparator />
-                    <TimelineContent>{when ? new Date(when).toLocaleDateString() : "Pending"}</TimelineContent>
+                    <TimelineContent>{when ? formatInZone(when, business.timezone, { day: "numeric", month: "short", year: "numeric" }) : "Pending"}</TimelineContent>
                   </TimelineItem>
                 )
               })}
@@ -700,16 +900,18 @@ function Detail({
                   </Badge>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {phase.rows.map((row) => (
-                    <div key={row.label}>
-                      <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase">{row.label}</p>
-                      <p className="text-sm">
-                        {row.stage && recorded.has(row.stage)
-                          ? new Date(recorded.get(row.stage)!).toLocaleString()
-                          : "Pending"}
-                      </p>
-                    </div>
-                  ))}
+                  {(showImei && phase.to === "stock_added"
+                    ? phase.rows.flatMap((row) => (row.stage === "stock_added" ? [{ label: "Date IMEI Numbers Assigned", stage: "imei" }, row] : [row]))
+                    : [...phase.rows]
+                  ).map((row) => {
+                    const when = row.stage === "imei" ? imeiAt : row.stage ? recorded.get(row.stage) : undefined
+                    return (
+                      <div key={row.label}>
+                        <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase">{row.label}</p>
+                        <p className="text-sm">{when ? formatInZone(when, business.timezone) : "Pending"}</p>
+                      </div>
+                    )
+                  })}
                   <div>
                     <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase">{phase.duration}</p>
                     <p className="text-sm">{spanLabel(recorded.get(phase.from), recorded.get(phase.to))}</p>
@@ -723,14 +925,17 @@ function Detail({
       </Collapsible>
 
       <Collapsible open={compositionOpen} onOpenChange={setCompositionOpen}>
-      <Card>
+      <Card id="shipment-imei" className="scroll-mt-4">
         <CardHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
               <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Shipment composition</p>
               <CardTitle>Shipment Lines</CardTitle>
               <CardDescription>
-                {quantity(units)} units · {lines.length} SKUs · {quantity(weightGrams / 1000)} kg
+                {quantity(units)} units · {lines.length} SKUs
+                {showUnitWeight ? ` · ${quantity(weightGrams / 1000)} kg` : chargeable.trim() !== "" ? ` · ${quantity(Number(chargeable) || 0)} kg` : ""}
+                {showImei && imeiTotals.open ? ` · ${imeiTotals.assigned} of ${imeiTotals.total} IMEIs assigned` : null}
+                {showImei && !imeiTotals.open && imeiData.holds.length > 0 ? " · IMEIs in inventory" : null}
               </CardDescription>
             </div>
             <CollapsibleTrigger className="inline-flex shrink-0 items-center rounded-md border px-3 py-1.5 text-xs font-medium">
@@ -740,38 +945,80 @@ function Detail({
         </CardHeader>
         <CollapsibleContent>
         <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-left text-muted-foreground">
-                  <tr>
-                    <th className="py-2 pr-3 font-medium">SKU / Product</th>
-                    <th className="py-2 pr-3 font-medium">Flavor</th>
-                    <th className="py-2 pr-3 font-medium">Qty</th>
-                    <th className="py-2 pr-3 font-medium">Unit Weight</th>
-                    <th className="py-2 pr-3 font-medium">Line Weight</th>
-                    <th className="py-2 pr-3 font-medium">Landed Cost / Unit</th>
-                    <th className="py-2 font-medium">Batch Reference</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((line) => (
-                    <tr key={line.id} className="border-t">
-                      <td className="py-2 pr-3">
+            <div className="overflow-hidden rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {showImei ? <TableHead className="w-px px-1" /> : null}
+                    <TableHead>SKU / Product</TableHead>
+                    {showImei ? <TableHead>IMEI</TableHead> : null}
+                    {showFlavor ? <TableHead>Pack size</TableHead> : null}
+                    <TableHead>Qty</TableHead>
+                    {showUnitWeight ? <TableHead>Unit Weight</TableHead> : null}
+                    {showUnitWeight ? <TableHead>Line Weight</TableHead> : null}
+                    <TableHead>Landed Cost / Unit</TableHead>
+                    {showBatches ? <TableHead>Lot</TableHead> : null}
+                    {showExpiry ? <TableHead>Expiry</TableHead> : null}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {lines.map((line) => {
+                    const imeis = showImei ? lineImeis.get(line.id) : undefined
+                    const expanded = Boolean(imeis) && expandedImeiRows.includes(line.id)
+                    return (
+                    <Fragment key={line.id}>
+                    <TableRow>
+                      {showImei ? (
+                        <TableCell className="w-px px-1">
+                          {imeis ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-expanded={expanded}
+                              aria-label={`${expanded ? "Hide" : "Show"} IMEIs for ${line.name}`}
+                              onClick={() => toggleImeiRow(line.id)}
+                            >
+                              <ChevronRight className={`transition-transform duration-300 ease-out ${expanded ? "rotate-90" : ""}`} />
+                            </Button>
+                          ) : null}
+                        </TableCell>
+                      ) : null}
+                      <TableCell className={showImei ? "max-sm:min-w-24 max-sm:px-1 max-sm:whitespace-normal max-sm:break-words" : undefined}>
                         <div className="font-medium">{line.name}</div>
                         <div className="text-muted-foreground">{line.sku}</div>
-                      </td>
-                      <td className="py-2 pr-3 text-muted-foreground">—</td>
-                      <td className="py-2 pr-3">{quantity(Number(line.quantity))}</td>
-                      <td className="py-2 pr-3">{quantity(Number(line.unit_weight_grams))} g</td>
-                      <td className="py-2 pr-3">
-                        {quantity(Number(line.quantity) * Number(line.unit_weight_grams))} g
-                      </td>
-                      <td className="py-2 pr-3">{money(Number(line.unit_landing_cost), business.currency)}</td>
-                      <td className="py-2">
+                      </TableCell>
+                      {showImei ? (
+                        <TableCell className="max-sm:px-1">
+                          {imeis?.open ? (
+                            <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                              <span className="tabular-nums">
+                                {imeis.assigned} / {imeis.units.length}
+                              </span>
+                              <PasteImeis supabase={supabase} line={imeis} productName={line.name} onChanged={() => keepImeiRow(line.id)} />
+                            </div>
+                          ) : imeis ? (
+                            <StatusBadge status="completed" label="In inventory" capitalize={false} />
+                          ) : imeiProducts.includes(line.product_id) ? (
+                            <span className="text-muted-foreground">Pending</span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      ) : null}
+                      {showFlavor ? (
+                        <TableCell className="text-muted-foreground">{packSizes[line.product_id] || "—"}</TableCell>
+                      ) : null}
+                      <TableCell>{quantity(Number(line.quantity))}</TableCell>
+                      {showUnitWeight ? <TableCell>{quantity(Number(line.unit_weight_grams))} g</TableCell> : null}
+                      {showUnitWeight ? <TableCell>{quantity(Number(line.quantity) * Number(line.unit_weight_grams))} g</TableCell> : null}
+                      <TableCell>{money(Number(line.unit_landing_cost), business.currency)}</TableCell>
+                      {showBatches ? (
+                      <TableCell>
                         <Input
                           className="w-36"
                           value={batchRefs[line.id] || autoBatchReference(line.id)}
-                          disabled={locked || receivedAny}
+                          disabled={locked || Number(line.quantity_received) >= Number(line.quantity)}
                           onChange={(event) =>
                             setBatchRefs((current) => ({
                               ...current,
@@ -782,60 +1029,165 @@ function Detail({
                             }))
                           }
                         />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </TableCell>
+                      ) : null}
+                      {showExpiry ? (
+                        <TableCell>
+                          {expiryProducts.includes(line.product_id) ? (
+                            <Input
+                              className="w-36"
+                              type="date"
+                              value={expiries[line.id] ?? ""}
+                              disabled={locked || Number(line.quantity_received) >= Number(line.quantity)}
+                              onValueChange={(value) =>
+                                setExpiries((current) => ({
+                                  ...current,
+                                  [line.id]: value,
+                                }))
+                              }
+                            />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      ) : null}
+                    </TableRow>
+                    {expanded && imeis ? (
+                      <LineImeiRows
+                        supabase={supabase}
+                        line={imeis}
+                        productName={line.name}
+                        columns={lineColumns}
+                        onChanged={async () => {
+                          setImeiRows((current) => current ?? expandedImeiRows)
+                          await reloadImeis()
+                        }}
+                      />
+                    ) : null}
+                    </Fragment>
+                    )
+                  })}
+                </TableBody>
+              </Table>
             </div>
+            {batchesDirty && canSave && !locked && !receivedAny ? (
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
+                <p className="text-sm text-muted-foreground">Batch references have unsaved changes.</p>
+                <Button type="button" disabled={pending} onClick={saveDetails}>
+                  Save
+                </Button>
+              </div>
+            ) : null}
+            {showImei ? (
+              <ShipmentImeiFooter
+                business={business}
+                businessKey={businessKey}
+                supabase={supabase}
+                shipmentId={shipment.id}
+                locationId={shipment.location_id}
+                locationName={locationName}
+                lines={lines}
+                data={imeiData}
+                onChanged={reloadImeis}
+                onOpenCosts={open ? () => openCosts(firstCostTab) : undefined}
+              />
+            ) : null}
         </CardContent>
         </CollapsibleContent>
       </Card>
       </Collapsible>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-4">
-      <Card>
-        <CardHeader>
-          <CardTitle>Pricing / Exchange</CardTitle>
-          <CardDescription>Operational pricing context for this shipment. Carried over from the draft.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FieldGrid>
-            <ValueCard label="Discount %" value={`${Number(shipment.discount_percent).toFixed(2)}%`} badge={<Badge variant="secondary">Carried over</Badge>} />
-            <ValueCard label="Origin -> USD Exchange Rate" value={String(shipment.origin_to_usd_rate)} badge={<Badge variant="secondary">Carried over</Badge>} />
-            <ValueCard label={`USD -> ${business.currency} Exchange Rate`} value={String(shipment.usd_to_business_rate)} badge={<Badge variant="secondary">Carried over</Badge>} />
-            <ValueCard label="Declared Value USD" value={money(Number(shipment.declared_value), "USD")} badge={<Badge variant="secondary">Auto</Badge>} />
-          </FieldGrid>
-        </CardContent>
-      </Card>
+      <Dialog
+        open={costsOpen}
+        onOpenChange={(next) => {
+          setCostsOpen(next)
+          if (!next) setDutyOpened(false)
+        }}
+      >
+        <DialogContent
+          className={`flex h-[90dvh] flex-col overflow-hidden ${costsTab === "duty" ? "sm:max-w-[min(96vw,110rem)]" : "sm:max-w-4xl"}`}
+        >
+          <DialogHeader className="pr-8">
+            <DialogTitle>Shipment costs</DialogTitle>
+            <DialogDescription>{shipment.name || shipment.reference || "Shipment"}</DialogDescription>
+          </DialogHeader>
+          <Tabs
+            value={costsTab}
+            onValueChange={(value) => {
+              setCostsTab(String(value))
+              if (value === "duty" || costsTab === "duty") setDutyOpened(true)
+            }}
+            className="min-h-0 flex-1"
+          >
+            <div className="no-scrollbar shrink-0 overflow-x-auto">
+              <TabsList>
+                <TabsTrigger value="exchange" className="px-2.5">Exchange rates</TabsTrigger>
+                {costGroups.map((group) => (
+                  <Fragment key={group}>
+                  <TabsTrigger value={group} className="px-2.5">
+                    {group === "shipping_company" ? "Shipping" : groupLabel(group)}
+                    {groupNeedsActuals(group) ? (
+                      <span className="size-1.5 rounded-full bg-destructive">
+                        <span className="sr-only">Actuals needed</span>
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+                  {group === "clearance" ? <TabsTrigger value="duty" className="px-2.5">Duty</TabsTrigger> : null}
+                  </Fragment>
+                ))}
+                <TabsTrigger value="summary" className="px-2.5">Cost summary</TabsTrigger>
+              </TabsList>
+            </div>
+            <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4 py-1">
+          <TabsContent value="exchange" className="flex flex-col gap-3">
+            <p className="text-muted-foreground">Exchange rates and discount for this shipment. Carried over from the draft.</p>
+            <Card>
+              <CardHeader className="border-b">
+                <CardTitle>Exchange rates</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <FieldGrid>
+                  <ValueCard label="Origin -> USD Exchange Rate" value={String(shipment.origin_to_usd_rate)} badge={<Badge variant="secondary">Carried over</Badge>} />
+                  <ValueCard label={`USD -> ${business.currency} Exchange Rate`} value={String(shipment.usd_to_business_rate)} badge={<Badge variant="secondary">Carried over</Badge>} />
+                  <ValueCard label="Discount %" value={`${Number(shipment.discount_percent).toFixed(2)}%`} badge={<Badge variant="secondary">Carried over</Badge>} />
+                </FieldGrid>
+              </CardContent>
+            </Card>
+          </TabsContent>
 
-      {(
-        <Card>
-          <CardHeader>
-            <CardTitle>Actual Financial Truth Inputs</CardTitle>
-            <CardDescription>
-              Every figure starts as a projection from the last 5 shipments. Type a number and that figure, plus its
-              summary line, turns Actual.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            {chargeGroups
-              .filter(([group]) => group !== "other" || draftCharges.some((charge) => charge.group === group))
-              .map(([group]) => (
-                <FormSection key={group} title={group === "shipping_company" ? "Shipping Company Charges" : group === "clearance" ? "Clearance" : groupLabel(group)}>
-                  <div className="flex flex-col gap-2.5 py-3">
+            {costGroups.map((group) => (
+              <TabsContent key={group} value={group} className="flex flex-col gap-3">
+                <p className="text-muted-foreground">
+                  Every figure starts as a projection from the last 5 shipments. Type a number and that figure, plus its
+                  summary line, turns Actual. A red badge marks a required actual that is still missing.
+                </p>
+                <Card>
+                  <CardHeader className="border-b">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle>{group === "shipping_company" ? "Shipping Company Charges" : groupLabel(group)}</CardTitle>
+                      <div className="flex items-center gap-2">
+                        {figureBadge(groupBadge(group), group !== "other" && groupMissing(group))}
+                        <span className="font-medium tabular-nums">
+                          {money(group === "freight" ? freightFigure : entered(group), business.currency)}
+                        </span>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
                     <FieldGrid>
                       {group === "freight" ? (
                         <>
-                          <ValueCard label="Calculated Shipment Weight" value={`${quantity(weightGrams / 1000)} kg`} />
+                          <ValueCard
+                            label="Calculated Shipment Weight"
+                            value={`${quantity(showUnitWeight ? weightGrams / 1000 : chargeable.trim() === "" ? 0 : Number(chargeable) || 0)} kg`}
+                          />
                           <ValueCard
                             label="Chargeable Weight Used"
                             value={`${quantity(chargeable.trim() === "" ? weightGrams / 1000 : Number(chargeable) || 0)} kg`}
                           />
                           <FieldCard
                             label="USD per kg"
-                            badge={<StatusBadge status={figureStatus(freightSource)} />}
+                            badge={figureBadge(figureStatus(freightSource), groupMissing("freight") && freightSource !== "actual")}
                             quiet={freightSource !== "actual"}
                             hint={projectionHint(assumedFreight, "USD", projectionCount, figureStatus(freightSource))}
                           >
@@ -863,7 +1215,7 @@ function Detail({
                           </FieldCard>
                           <FieldCard
                             label="Package Count"
-                            badge={<StatusBadge status={packageStatus(packageCount)} />}
+                            badge={figureBadge(packageStatus(packageCount), packageMissing)}
                             quiet={packageStatus(packageCount) !== "Actual"}
                             hint={packageStatus(packageCount) === "Actual" ? "Confirmed by forwarder" : `Pending. Suggested ${suggested}. Required before inventory is applied.`}
                           >
@@ -892,11 +1244,12 @@ function Detail({
                         .filter((charge) => charge.group === group)
                         .map((charge) => {
                           const status = figureStatus(charge.source)
+                          const missing = groupMissing(charge.group) && status !== "Actual"
                           return (
                           <FieldCard
                             key={charge.key}
                             label={chargeLabel(charge.description)}
-                            badge={<StatusBadge status={status} />}
+                            badge={figureBadge(status, missing)}
                             quiet={status !== "Actual"}
                             hint={projectionHint(charge.assumed, business.currency, projectionCount, status)}
                           >
@@ -918,120 +1271,146 @@ function Detail({
                           )
                         })}
                     </FieldGrid>
-                    {group === "freight" ? (
-                      <>
-                        <ValueCard
-                          label="Freight Total"
-                          badge={<StatusBadge status={groupBadge("freight")} />}
-                          value={money(freightFigure, business.currency)}
-                        />
-                        <ValueCard
-                          label="Actual Freight / Financial Truth"
-                          badge={<StatusBadge status={groupBadge("freight")} />}
-                          value={money(freightFigure, business.currency)}
-                        />
-                      </>
-                    ) : (
-                      <ValueCard
-                        label={group === "clearance" ? "Clearance Total (Financial Truth Input Basis)" : `${group === "shipping_company" ? "Shipping Company" : groupLabel(group)} Total`}
-                        badge={<StatusBadge status={groupBadge(group)} />}
-                        value={money(entered(group), business.currency)}
-                      />
-                    )}
-                  </div>
-                </FormSection>
-              ))}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3">
-              <div>
-                <div className="text-sm font-medium">
-                  {issues.length > 0 ? "Not Ready - actuals required" : "Actuals are ready"}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {issues.length > 0 ? issues[0] : "Preview includes defaults until you change a projected value."}
-                </p>
-              </div>
-              {open ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={pending || receivedAny}
-                  onClick={() => void run(() => callRpc(supabase, "save_shipment_actuals", actualPayload()), "Shipment details saved.")}
-                >
-                  Save Shipment Details
-                </Button>
-              ) : null}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-        </div>
+                  </CardContent>
+                </Card>
+              </TabsContent>
+            ))}
 
-      <Card>
-        <CardHeader>
-          <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Final accounting summary</p>
-          <CardTitle>Total Cost Summary (Financial Truth)</CardTitle>
-          <CardDescription>
+        {dutyOpened || costsTab === "duty" ? (
+          <TabsContent value="duty" keepMounted>
+            <ShipmentDuty
+              business={business}
+              businessKey={businessKey}
+              supabase={supabase}
+              shipment={shipment}
+              freight={freightFigure}
+              costsEditable={open && !draft && !locked && !receivedAny}
+              canManage={canManage}
+              onConfirmed={(charges) => void applyDuty(charges)}
+              onReopened={() => void applyDuty()}
+            />
+          </TabsContent>
+        ) : null}
+
+        <TabsContent value="summary" className="flex flex-col gap-3">
+          <p className="text-muted-foreground">
             Primary totals use the same figures as the inputs. A line stays Projected until you type over it, then the
             summary badge turns Actual.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 text-sm">
-          <ValueCard label="Purchase Cost (Products)" badge={<StatusBadge status="Projected" />} quiet value={money(Number(shipment.merchandise_total), business.currency)} />
-          <ValueCard label="Freight Total" badge={<StatusBadge status={groupBadge("freight")} />} quiet={groupBadge("freight") !== "Actual"} value={money(freightFigure, business.currency)} />
-          <ValueCard label="Shipping Company Total" badge={<StatusBadge status={groupBadge("shipping_company")} />} quiet={groupBadge("shipping_company") !== "Actual"} value={money(entered("shipping_company"), business.currency)} />
-          <ValueCard label="Clearance Total" badge={<StatusBadge status={groupBadge("clearance")} />} quiet={groupBadge("clearance") !== "Actual"} value={money(entered("clearance"), business.currency)} />
-          <Summary emphasis label="Landing Cost Total" value={money(previewLanding, business.currency)} />
-          <Summary emphasis label="Total Shipment Cost" value={money(Number(shipment.merchandise_total) + previewLanding, business.currency)} />
-          <div className="mt-2 flex items-center justify-between gap-3 border-t pt-3">
-            <div>
-              <div className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Line-level batch cost</div>
-              <p className="text-xs text-muted-foreground">Line costs allocate shared landing cost by shipment weight.</p>
-            </div>
-            <span className="text-xs text-muted-foreground">Weight-allocated</span>
-          </div>
+          </p>
+          <Card>
+            <CardHeader className="border-b">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle>Cost summary</CardTitle>
+                <span className="font-medium tabular-nums">{money(totalCost, business.currency)}</span>
+              </div>
+            </CardHeader>
+            <CardContent className="divide-y">
+              <CostRow label="Purchase Cost (Products)" badge={<StatusBadge status="Projected" />} quiet value={money(Number(shipment.merchandise_total), business.currency)} />
+              <CostRow label="Declared Value USD" badge={<Badge variant="secondary">Auto</Badge>} value={money(Number(shipment.declared_value), "USD")} />
+              <CostRow label="Freight Total" badge={figureBadge(groupBadge("freight"), groupMissing("freight"))} quiet={groupBadge("freight") !== "Actual"} value={money(freightFigure, business.currency)} />
+              <CostRow label="Shipping Company Total" badge={figureBadge(groupBadge("shipping_company"), groupMissing("shipping_company"))} quiet={groupBadge("shipping_company") !== "Actual"} value={money(entered("shipping_company"), business.currency)} />
+              <CostRow label="Clearance Total" badge={figureBadge(clearanceBadge, groupMissing("clearance"))} quiet={clearanceBadge !== "Actual"} value={money(entered("clearance") - dutyFigure, business.currency)} />
+              <CostRow label="Duty Total" badge={figureBadge(dutyBadge, groupMissing("clearance"))} quiet={dutyBadge !== "Actual"} value={money(dutyFigure, business.currency)} />
+            </CardContent>
+            <CardFooter className="flex-col items-stretch gap-2">
+              <Summary emphasis label="Landing Cost Total" value={money(previewLanding, business.currency)} />
+              <Summary emphasis label="Total Shipment Cost" value={money(totalCost, business.currency)} />
+            </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-col gap-1">
+                  <CardTitle>Line-level batch cost</CardTitle>
+                  <CardDescription>
+                    {lineDuty
+                      ? `Duty and revenue fees are applied per product. Other landing costs are shared by ${shipment?.allocation_method === "quantity" ? "quantity" : shipment?.allocation_method === "value" ? "merchandise value" : "shipment weight"}.`
+                      : `Line costs allocate shared landing cost by ${shipment?.allocation_method === "quantity" ? "quantity" : shipment?.allocation_method === "value" ? "merchandise value" : "shipment weight"}.`}
+                  </CardDescription>
+                </div>
+                <Badge variant="secondary">
+                  {shipment?.allocation_method === "quantity"
+                    ? "Quantity-allocated"
+                    : shipment?.allocation_method === "value"
+                      ? "Value-allocated"
+                      : "Weight-allocated"}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="grid gap-2.5 md:grid-cols-2">
           {lines.map((line) => {
             const lineWeight = Number(line.quantity) * Number(line.unit_weight_grams)
-            const share = weightGrams > 0 ? (lineWeight / weightGrams) * 100 : 0
+            const quantityShare = units > 0 ? (Number(line.quantity) / units) * 100 : 0
+            const share = shipment?.allocation_method === "quantity"
+              ? quantityShare
+              : weightGrams > 0 ? (lineWeight / weightGrams) * 100 : 0
             const purchase = Number(line.quantity) * Number(line.unit_cost)
-            const allocated = weightGrams > 0 ? previewLanding * (lineWeight / weightGrams) : 0
-            const finalLine = purchase + allocated
+            const allocated = Number(line.allocated_charge) - (lineDuty?.lines[line.id] ?? 0)
+            const duty = lineDuty?.lines[line.id] ?? 0
+            const finalLine = purchase + allocated + duty
             const finalUnit = Number(line.quantity) > 0 ? finalLine / Number(line.quantity) : 0
             const lineMargin = margin(Number(line.sell_price), finalUnit)
-            const left = Number(line.quantity) - Number(line.quantity_received)
             return (
-              <div key={line.id} className="rounded-xl border px-4 py-3">
-                <div className="font-medium">{line.name}</div>
-                <div className="text-muted-foreground">
-                  {line.sku} · Qty {quantity(Number(line.quantity))}
+              <div key={line.id} className="flex flex-col gap-3 rounded-xl border px-4 py-3">
+                <div>
+                  <div className="font-medium">{line.name}</div>
+                  <div className="text-muted-foreground">
+                    {line.sku} · Qty {quantity(Number(line.quantity))}
+                  </div>
                 </div>
-                <div className="mt-2 flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   <Summary quiet label="Purchase cost subtotal" value={money(purchase, business.currency)} />
                   <Summary quiet label="Allocated landing cost" value={money(allocated, business.currency)} />
-                  <Summary quiet label="Weight share" value={`${share.toFixed(2)}%`} />
+                  {lineDuty ? <Summary quiet label="Duty and revenue fee" value={money(duty, business.currency)} /> : null}
+                  <Summary quiet label={shipment?.allocation_method === "quantity" ? "Quantity share" : "Weight share"} value={`${share.toFixed(2)}%`} />
+                </div>
+                <div className="flex flex-col gap-1.5 border-t pt-3">
                   <Summary emphasis label="Final line batch cost" value={money(finalLine, business.currency)} />
                   <Summary emphasis label="Final landed unit" value={money(finalUnit, business.currency)} />
                   <Summary quiet label="Profit margin" value={lineMargin === null ? "—" : `${(lineMargin * 100).toFixed(2)}%`} />
                 </div>
-                {open && left > 0 && !draft ? (
-                  <div className="mt-2 flex items-center gap-2">
-                    <Input
-                      className="w-28"
-                      type="number"
-                      min="0.001"
-                      step="0.001"
-                      max={left}
-                      value={receiveQty[line.id] ?? String(left)}
-                      onChange={(event) =>
-                        setReceiveQty((current) => ({ ...current, [line.id]: event.target.value }))
-                      }
-                    />
-                    <span className="text-muted-foreground">{quantity(left)} outstanding</span>
-                  </div>
-                ) : null}
               </div>
             )
           })}
+            </CardContent>
+          </Card>
+
           {open && !draft && lines.some((line) => Number(line.quantity_received) < Number(line.quantity)) ? (
+            <Card>
+              <CardHeader className="border-b">
+                <CardTitle>Partial receiving</CardTitle>
+                <CardDescription>Receive part of a line before confirming the whole shipment.</CardDescription>
+              </CardHeader>
+              <CardContent className="divide-y">
+                {lines.map((line) => {
+                  const left = Number(line.quantity) - Number(line.quantity_received)
+                  if (left <= 0) return null
+                  return (
+                    <div key={line.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                      <div className="min-w-0">
+                        <div className="font-medium">{line.name}</div>
+                        <div className="text-muted-foreground">{quantity(left)} outstanding</div>
+                      </div>
+                      <label className="flex items-center gap-2 text-muted-foreground">
+                        Quantity
+                        <Input
+                          className="w-28 text-foreground"
+                          type="number"
+                          min="0.001"
+                          step="0.001"
+                          max={left}
+                          value={receiveQty[line.id] ?? String(left)}
+                          onChange={(event) =>
+                            setReceiveQty((current) => ({ ...current, [line.id]: event.target.value }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  )
+                })}
+              </CardContent>
+              <CardFooter className="justify-end">
             <Button
               type="button"
               variant="outline"
@@ -1045,9 +1424,18 @@ function Detail({
                       outstanding: Number(line.quantity) - Number(line.quantity_received),
                     }))
                     .filter((line) => line.quantity > 0 && line.quantity < line.outstanding)
-                    .map(({ line_id, quantity: qty }) => ({ line_id, quantity: qty }))
+                    .map(({ line_id, quantity: qty }) => ({
+                      line_id,
+                      quantity: qty,
+                      expires_on: expiries[line_id] || null,
+                      lot_code: (batchRefs[line_id] || "").trim() || autoBatchReference(line_id),
+                    }))
                   if (payload.length === 0) {
-                    throw new Error("Enter a partial quantity. The final units are applied when you confirm actuals.")
+                    throw new Error(
+                      imeiHold
+                        ? "Enter a partial quantity. The final units are ready for IMEI assignment when you confirm actuals."
+                        : "Enter a partial quantity. The final units are applied when you confirm actuals.",
+                    )
                   }
                   await callRpc(supabase, "receive_shipment", { p_shipment_id: shipment.id, p_lines: payload })
                 })
@@ -1055,28 +1443,71 @@ function Detail({
             >
               Receive partial quantities
             </Button>
+              </CardFooter>
+            </Card>
           ) : null}
-          {open && !draft && issues.length > 0 ? (
-            <ul className="list-disc pl-4 text-destructive">
-              {issues.map((issue) => (
-                <li key={issue}>{issue}</li>
-              ))}
-            </ul>
+          {openHolds > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Phone units wait on this shipment until every IMEI is assigned.{" "}
+              <a
+                className="underline-offset-4 hover:underline"
+                href="#shipment-imei"
+                onClick={(event) => {
+                  event.preventDefault()
+                  setCompositionOpen(true)
+                  if (expandedImeiRows.length === 0) setImeiRows(null)
+                  setCostsOpen(false)
+                  setDutyOpened(false)
+                  setTimeout(() => document.getElementById("shipment-imei")?.scrollIntoView({ behavior: "smooth", block: "start" }), 200)
+                }}
+              >
+                Assign IMEI numbers
+              </a>
+            </p>
           ) : null}
-          {open && !draft ? (
-            <Button type="button" disabled={pending} onClick={() => setConfirmOpen(true)}>
-              Confirm actuals and apply inventory
-            </Button>
-          ) : null}
-        </CardContent>
-      </Card>
-      </div>
+        </TabsContent>
+            </div>
+          </Tabs>
+          <DialogFooter className="shrink-0 flex-col sm:items-center sm:justify-between">
+            <div className="min-w-0 text-sm">
+              <div className="font-medium tabular-nums">Total shipment cost {money(totalCost, business.currency)}</div>
+              {locked ? (
+                <p className="text-muted-foreground">Costs are locked.</p>
+              ) : issues.length > 0 ? (
+                <ul className="text-destructive">
+                  {issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">Actuals are ready.</p>
+              )}
+            </div>
+            {open ? (
+              <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row">
+                <Button type="button" variant="outline" disabled={pending || !canSave} onClick={saveDetails}>
+                  Save Shipment Details
+                </Button>
+                {!draft ? (
+                  <Button type="button" disabled={pending} onClick={() => setConfirmOpen(true)}>
+                    {imeiHold ? "Confirm actuals and assign IMEIs" : "Confirm actuals and apply inventory"}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Confirm actuals</DialogTitle>
-            <DialogDescription>This locks the costs and posts the outstanding quantity.</DialogDescription>
+            <DialogDescription>
+              {imeiHold
+                ? "This locks the costs and opens IMEI assignment on this shipment. Phones enter inventory after every IMEI is assigned."
+                : "This locks the costs and posts the outstanding quantity."}
+            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2 text-sm">
             <Summary label="Package count" value={packageCount || "Missing"} />
@@ -1109,10 +1540,11 @@ function Detail({
                 void run(async () => {
                   await callRpc(supabase, "confirm_shipment_actuals", actualPayload())
                   setConfirmOpen(false)
+                  setCostsOpen(false)
                 })
               }
             >
-              Apply inventory
+              {imeiHold ? "Confirm and assign IMEIs" : "Apply inventory"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1125,6 +1557,28 @@ function spanLabel(from: string | undefined, to: string | undefined) {
   if (!from || !to) return "Duration: pending"
   const days = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400000)
   return `${days} days`
+}
+
+function CostRow({
+  label,
+  badge,
+  value,
+  quiet = false,
+}: {
+  label: string
+  badge: React.ReactNode
+  value: string
+  quiet?: boolean
+}) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_6rem_9rem]">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="col-start-1 row-start-2 sm:col-start-2 sm:row-start-1 sm:justify-self-end">{badge}</span>
+      <span className={`col-start-2 row-span-2 row-start-1 text-right tabular-nums sm:col-start-3 sm:row-span-1 ${quiet ? "text-muted-foreground" : "font-medium"}`}>
+        {value}
+      </span>
+    </div>
+  )
 }
 
 function Summary({
@@ -1143,7 +1597,7 @@ function Summary({
       className={`flex items-center justify-between gap-3 ${emphasis ? "font-medium" : quiet ? "text-muted-foreground" : ""}`}
     >
       <span>{label}</span>
-      <span className="tabular-nums">{value}</span>
+      <span className="shrink-0 text-right tabular-nums">{value}</span>
     </div>
   )
 }

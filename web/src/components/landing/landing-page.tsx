@@ -80,7 +80,7 @@ const plans = [
       "Everything in Starter",
       "Buying and the shipment tracker",
       "CRM, locations, and customers",
-      "Expenses, capital, accounting, and reporting",
+      "Revenue, expenses, capital, accounting, and reporting",
       "Staff and billing",
     ],
     className: "bg-primary text-primary-foreground",
@@ -132,11 +132,18 @@ function Check() {
   )
 }
 
-export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
+export function LandingPage({
+  skipIntro = false,
+  deskHref = null,
+}: {
+  skipIntro?: boolean
+  deskHref?: string | null
+}) {
+  const signedIn = Boolean(deskHref)
   return (
-    <div className="overflow-x-hidden bg-background text-foreground">
+    <div className="overflow-x-clip bg-background text-foreground">
       {skipIntro ? null : <Intro />}
-      <SiteHeader />
+      <SiteHeader deskHref={deskHref} />
 
       <main>
         <section
@@ -161,14 +168,16 @@ export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
               Your numbers stay with that business.
             </p>
             <div className="mt-8 flex justify-center">
-              <Link href="/signup" className="button-02">
-                <div className="inner">Get started</div>
+              <Link href={signedIn ? (deskHref ?? "/app") : "/login"} className="button-02">
+                <div className="inner">{signedIn ? "Open desk" : "Log in"}</div>
                 <div className="circle" aria-hidden="true">
                   <span>→</span>
                 </div>
               </Link>
             </div>
-            <p className="mt-6 text-sm text-white/60">A new account opens an empty desk.</p>
+            <p className="mt-6 text-sm text-white/60">
+              {signedIn ? "This browser is still signed in." : "Open a desk that already belongs to you."}
+            </p>
           </div>
         </section>
 
@@ -354,10 +363,10 @@ export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
         <div className="mx-auto grid max-w-6xl gap-10 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <img
-              src="/brand/mark.png"
+              src="/brand/mark-sm.png"
               alt="ComeraOS"
-              width={980}
-              height={1024}
+              width={64}
+              height={64}
               className="size-9 dark:invert"
             />
             <p className="mt-4 max-w-xs text-sm leading-6 text-muted-foreground">
@@ -383,8 +392,14 @@ export function LandingPage({ skipIntro = false }: { skipIntro?: boolean }) {
           <div>
             <p className="text-sm font-medium">Account</p>
             <ul className="mt-3 flex flex-col gap-2 text-sm text-muted-foreground">
-              <li><Link href="/signup" className="hover:text-foreground">Sign up</Link></li>
-              <li><Link href="/login" className="hover:text-foreground">Log in</Link></li>
+              {signedIn ? (
+                <li><Link href={deskHref ?? "/app"} className="hover:text-foreground">Open desk</Link></li>
+              ) : (
+                <>
+                  <li><Link href="/signup" className="hover:text-foreground">Sign up</Link></li>
+                  <li><Link href="/login" className="hover:text-foreground">Log in</Link></li>
+                </>
+              )}
             </ul>
           </div>
         </div>

@@ -22,10 +22,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { money } from "@/lib/flow/format"
+import { findByCode, scanCode } from "@/lib/scan"
 
 export type CatalogProduct = {
   id: string
   sku: string
+  barcode?: string | null
   name: string
   description: string | null
   price: number
@@ -35,6 +37,7 @@ export type CatalogProduct = {
   weight_grams: number | null
   supplier_sku: string | null
   pack_size: string | null
+  track_imei?: boolean
 }
 
 export function catalogGaps(cost: number) {
@@ -50,6 +53,7 @@ export function ProductPicker({
   currency,
   onAdd,
   onWeight,
+  foodBeverage = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -59,8 +63,10 @@ export function ProductPicker({
   currency: string
   onAdd: (products: CatalogProduct[]) => void
   onWeight: (productId: string, grams: number | null) => Promise<void>
+  foodBeverage?: boolean
 }) {
   const [query, setQuery] = useState("")
+  const [scanNote, setScanNote] = useState<{ text: string; failed: boolean } | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [weights, setWeights] = useState<Record<string, string>>({})
   const timers = useRef<Record<string, number>>({})
@@ -106,7 +112,7 @@ export function ProductPicker({
     const needle = query.trim().toLowerCase()
     if (!needle) return true
     const category = product.category_id ? categories[product.category_id] ?? "" : ""
-    return [product.name, product.sku, category, product.supplier_sku, product.pack_size]
+    return [product.name, product.sku, product.barcode, category, product.supplier_sku, product.pack_size]
       .filter(Boolean)
       .some((value) => value!.toLowerCase().includes(needle))
   })
@@ -119,7 +125,10 @@ export function ProductPicker({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setSelected([])
+        if (!next) {
+          setSelected([])
+          setScanNote(null)
+        }
         onOpenChange(next)
       }}
     >
@@ -129,18 +138,47 @@ export function ProductPicker({
           <DialogDescription>Choose products from the master catalog.</DialogDescription>
         </DialogHeader>
         <Input
-          placeholder="Search product, SKU code, category, supplier SKU..."
+          placeholder="Search or scan product, SKU, barcode, category, supplier SKU..."
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setScanNote(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !query.trim()) return
+            event.preventDefault()
+            const code = scanCode(query)
+            const product = findByCode(products, code) ?? products.find((item) => scanCode(item.supplier_sku) === code)
+            if (!product) {
+              if (visible.length === 0) {
+                setScanNote({ text: `No product matches ${query.trim()}.`, failed: true })
+                event.currentTarget.select()
+              }
+              return
+            }
+            if (excluded.has(product.id) || selected.includes(product.id)) {
+              setScanNote({ text: `${product.name} is already selected.`, failed: true })
+              event.currentTarget.select()
+              return
+            }
+            toggle(product.id, true)
+            setQuery("")
+            setScanNote({ text: `${product.name} selected.`, failed: false })
+          }}
         />
-        <div className="max-h-[24rem] overflow-auto">
+        {scanNote ? (
+          <p role="status" className={`-mt-2 text-xs ${scanNote.failed ? "text-destructive" : "text-muted-foreground"}`}>
+            {scanNote.text}
+          </p>
+        ) : null}
+        <div className="max-h-[24rem] overflow-auto rounded-md border">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10" />
                 <TableHead>Product</TableHead>
                 <TableHead>SKU code</TableHead>
-                <TableHead>Unit weight</TableHead>
+                {foodBeverage ? <TableHead>Unit weight</TableHead> : null}
                 <TableHead>Category</TableHead>
                 <TableHead>Supplier SKU</TableHead>
                 <TableHead>Default supplier cost</TableHead>
@@ -150,7 +188,7 @@ export function ProductPicker({
             <TableBody>
               {visible.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="h-16 text-center text-muted-foreground">
+                    <TableCell colSpan={foodBeverage ? 8 : 7} className="h-16 text-center text-muted-foreground">
                     No matching products.
                   </TableCell>
                 </TableRow>
@@ -169,7 +207,9 @@ export function ProductPicker({
                       </TableCell>
                       <TableCell>
                         <div className="font-medium">{product.name}</div>
-                        <div className="text-muted-foreground">{product.pack_size || "No pack size"}</div>
+                        {foodBeverage ? (
+                          <div className="text-muted-foreground">{product.pack_size || "No pack size"}</div>
+                        ) : null}
                         {gaps.map((gap) => (
                           <div key={gap} className="text-destructive">
                             {gap}
@@ -177,7 +217,11 @@ export function ProductPicker({
                         ))}
                       </TableCell>
                       <TableCell>{product.sku}</TableCell>
+                      {foodBeverage ? (
                       <TableCell>
+                        {product.track_imei ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : (
                         <Input
                           className="w-24"
                           type="number"
@@ -191,7 +235,9 @@ export function ProductPicker({
                             queueWeight(product.id, value, product.weight_grams)
                           }}
                         />
+                        )}
                       </TableCell>
+                      ) : null}
                       <TableCell>
                         {product.category_id ? categories[product.category_id] || "—" : "—"}
                       </TableCell>

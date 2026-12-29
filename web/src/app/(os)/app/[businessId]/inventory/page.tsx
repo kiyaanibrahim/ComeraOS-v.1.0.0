@@ -1,6 +1,8 @@
 import { Suspense } from "react"
 
 import { InventoryDesk } from "@/components/inventory/inventory-desk"
+import { PageSkeleton } from "@/components/ui/skeleton"
+import { loadInventoryCatalog } from "@/lib/desk-load"
 
 export default function Page({
   params,
@@ -8,7 +10,7 @@ export default function Page({
   params: Promise<{ businessId: string }>
 }) {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <Desk params={params} />
     </Suspense>
   )
@@ -16,5 +18,6 @@ export default function Page({
 
 async function Desk({ params }: { params: Promise<{ businessId: string }> }) {
   const { businessId } = await params
-  return <InventoryDesk businessKey={businessId} />
+  const initial = await loadInventoryCatalog(businessId)
+  return <InventoryDesk businessKey={businessId} initial={initial} />
 }

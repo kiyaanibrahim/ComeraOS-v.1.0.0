@@ -179,44 +179,40 @@ html.intro-done .hello {
 .float-bar {
   pointer-events: auto;
   display: flex;
-  width: min(72rem, 100%);
+  width: min(80rem, 100%);
   height: 3.5rem;
   align-items: center;
   gap: 0.25rem;
-  padding-inline: 0.4rem 0.35rem;
+  padding-inline: 0.4rem 0.55rem;
   border: 1px solid rgb(255 255 255 / 0.14);
   border-radius: 999px;
   background: rgb(10 10 10 / 0.72);
   color: #fff;
   box-shadow: 0 18px 50px -28px rgb(0 0 0 / 0.9);
   backdrop-filter: blur(18px) saturate(1.2);
+  position: relative;
   transition: background 0.45s cubic-bezier(0.76, 0, 0.24, 1), border-color 0.45s, box-shadow 0.45s;
 }
 
-.float-bar.is-open {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
 .float-links {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 0.15rem;
   margin-left: 0.35rem;
 }
 
-.float-links.is-open {
-  visibility: hidden;
-}
-
 .float-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 0;
   border-radius: 999px;
-  padding: 0.4rem 0.75rem;
+  background: transparent;
+  padding: 0.4rem 0.65rem;
   color: rgb(255 255 255 / 0.72);
   font-size: 0.875rem;
   text-decoration: none;
+  cursor: pointer;
   transition: color 0.3s, background 0.3s;
 }
 
@@ -228,7 +224,7 @@ html.intro-done .hello {
 }
 
 .float-cta {
-  display: none;
+  display: inline-flex;
   height: 2.25rem;
   align-items: center;
   border-radius: 999px;
@@ -245,19 +241,191 @@ html.intro-done .hello {
   transform: translateY(-1px);
 }
 
-.float-cta.is-open {
-  visibility: hidden;
+.float-login,
+.float-theme,
+.float-avatar {
+  display: inline-flex;
 }
 
-@media (min-width: 640px) {
-  .float-cta {
-    display: inline-flex;
+.float-login {
+  height: 2.25rem;
+  align-items: center;
+  padding-inline: 0.7rem;
+  color: rgb(255 255 255 / 0.82);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.float-login:hover,
+.float-login:focus-visible {
+  color: #fff;
+  outline: none;
+}
+
+.float-theme,
+.float-avatar {
+  display: grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(255 255 255 / 0.82);
+  cursor: pointer;
+}
+
+.float-theme:hover,
+.float-theme:focus-visible,
+.float-avatar:hover,
+.float-avatar:focus-visible {
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+  outline: none;
+}
+
+.float-features {
+  position: relative;
+}
+
+.float-features-btn.is-open,
+.float-features-btn:hover,
+.float-features-btn:focus-visible {
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+}
+
+.float-features-panel {
+  position: absolute;
+  top: calc(100% + 0.85rem);
+  left: 0;
+  z-index: 80;
+  display: grid;
+  width: min(42rem, calc(100vw - 2rem));
+  grid-template-columns: 1.4fr 0.9fr;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 1.25rem;
+  background: rgb(16 16 18 / 0.96);
+  box-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.85);
+}
+
+.float-features-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15rem;
+  padding: 0.75rem;
+}
+
+.float-features-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  border-radius: 0.9rem;
+  padding: 0.7rem 0.75rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.float-features-item:hover,
+.float-features-item:focus-visible {
+  background: rgb(255 255 255 / 0.08);
+  outline: none;
+}
+
+.float-features-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.float-features-note {
+  color: rgb(255 255 255 / 0.58);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.float-features-aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  background: rgb(255 255 255 / 0.04);
+  padding: 1.1rem;
+}
+
+.float-features-aside p {
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.float-features-aside span {
+  color: rgb(255 255 255 / 0.62);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.float-features-aside a {
+  display: inline-flex;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #fff;
+  color: hsl(240, 14%, 7%);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.float-cta,
+.float-login {
+  display: inline-flex;
+}
+
+@media (max-width: 1023px) {
+  .float-bar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 3.5rem;
+    border-radius: 1.75rem;
+    padding-block: 0.3rem;
+  }
+
+  .float-links {
+    order: 3;
+    width: 100%;
+    margin: 0.15rem 0 0.2rem;
+    flex-wrap: wrap;
+  }
+
+  .float-features {
+    position: static;
+  }
+
+  .float-features-panel {
+    left: 0;
+    right: 0;
+    width: auto;
   }
 }
 
-@media (min-width: 1024px) {
+@media (max-width: 900px) {
+  .float-features-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .float-features-grid {
+    grid-template-columns: 1fr;
+  }
+
   .float-links {
-    display: flex;
+    gap: 0;
+  }
+
+  .float-link {
+    padding: 0.3rem 0.32rem;
+    font-size: 0.72rem;
   }
 }
 
@@ -326,13 +494,19 @@ html.intro-done .hello {
 
 .nav-strip {
   display: flex;
+  width: 100%;
   min-height: 4.25rem;
   flex: 1;
   align-items: center;
   gap: 1.25rem;
+  border: 0;
   border-top: 1px solid color-mix(in oklab, currentColor 16%, transparent);
+  background: transparent;
+  padding: 0;
+  text-align: left;
   text-decoration: none;
   color: inherit;
+  cursor: pointer;
   transition: flex 0.55s cubic-bezier(0.76, 0, 0.24, 1), padding 0.55s cubic-bezier(0.76, 0, 0.24, 1);
 }
 

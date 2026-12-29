@@ -28,21 +28,36 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/sonner"
 import { pushIslandReceipt } from "@/lib/island-toast"
+import { dropQueued, enqueueSale, readCatalog, readQueue, writeCatalog, type OfflineTender } from "@/lib/pos/offline-queue"
+import { availableCredit, roundMoney } from "@/lib/credit"
 import { money, quantity } from "@/lib/flow/format"
+import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
+import { parseImeis } from "@/lib/imei"
+import { findByCode, overlayOpen, useScanner } from "@/lib/scan"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
-import { cn } from "@/lib/utils"
+import type { PosCatalog } from "@/lib/desk-load"
+import { cn, randomUUID } from "@/lib/utils"
 
 type ProductRow = {
   id: string
   sku: string
+  barcode: string | null
   name: string
   price: number
   status: string
   category_id: string | null
+  product_type: string
+  parent_id: string | null
+  tax_mode: string
+  tax_rate: number | null
+  track_imei: boolean
+  track_expiry: boolean
 }
+type BundleComponent = { bundle_id: string; component_id: string; quantity: number }
 type Balance = { product_id: string; location_id: string; quantity: number }
-type LocationRow = { id: string; name: string; kind: string }
+type BatchRow = { product_id: string; location_id: string; quantity: number; expires_on: string | null }
+type LocationRow = { id: string; name: string; kind: string; parent_store_id?: string | null }
 type RegisterRow = {
   id: string
   name: string
@@ -65,10 +80,12 @@ type CustomerRow = {
   email: string | null
   address: string | null
   customer_type: string
+  credit_limit: number
   status: string
 }
-type CartLine = { productId: string; name: string; price: number; quantity: number; onHand: number }
-type PayMethod = "cash" | "card" | "bank_transfer"
+type CartLine = { productId: string; name: string; price: number; quantity: number; onHand: number; imeis?: string[] }
+type ImeiRow = { product_id: string; location_id: string | null; imei: string | null; status: string }
+type PayMethod = "cash" | "card" | "bank_transfer" | "on_account"
 type DiscountMode = "amount" | "percent"
 type DraftTicket = {
   id: string
@@ -78,20 +95,97 @@ type DraftTicket = {
   discount: number
   total: number
 }
+type SavedDraft = {
+  id: string
+  number: string
+  customer_id: string | null
+  notes: string | null
+  discount: number
+  total: number
+}
+type ParkedTicket = {
+  key: string
+  serverId: string | null
+  number: string
+  customerId: string | null
+  total: number
+  notes: string
+  discountMode: DiscountMode
+  discountInput: string
+  cart: CartLine[]
+  tendered: string
+  transferRef: string
+  method: PayMethod
+  fromServer: boolean
+}
+
+function localTicketKey() {
+  return `local:${randomUUID()}`
+}
+
+function contentNeedsScroll(el: HTMLElement) {
+  const rect = el.getBoundingClientRect()
+  const visibleTop = rect.top + el.clientTop
+  const visibleBottom = visibleTop + el.clientHeight
+  for (const node of el.querySelectorAll("*")) {
+    if (!(node instanceof HTMLElement) || node.hidden || node.getAttribute("aria-hidden") === "true") continue
+    const style = getComputedStyle(node)
+    if (style.display === "none" || style.visibility === "hidden" || style.position === "fixed") continue
+    const box = node.getBoundingClientRect()
+    if (box.width <= 1 && box.height <= 1) continue
+    if (box.right <= rect.left || box.left >= rect.right) continue
+    const top = box.top + el.scrollTop
+    const bottom = box.bottom + el.scrollTop
+    if (bottom - visibleBottom > 1 || visibleTop - top > 1) return true
+  }
+  return false
+}
+
+function useNeedsScroll(ref: { current: HTMLElement | null }) {
+  const [needs, setNeeds] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => setNeeds(contentNeedsScroll(el))
+    update()
+    const resize = new ResizeObserver(update)
+    resize.observe(el)
+    for (const child of el.children) resize.observe(child)
+    const mutation = new MutationObserver(() => {
+      update()
+      for (const child of el.children) resize.observe(child)
+    })
+    mutation.observe(el, { childList: true, subtree: true, characterData: true })
+    return () => {
+      resize.disconnect()
+      mutation.disconnect()
+    }
+  }, [ref])
+  return needs
+}
 const PAY_METHODS: { id: PayMethod; label: string }[] = [
   { id: "bank_transfer", label: "Bank transfer" },
   { id: "cash", label: "Cash" },
   { id: "card", label: "Card" },
+  { id: "on_account", label: "Credit" },
 ]
 
-export function PosDesk({ businessKey }: { businessKey: string }) {
+export function PosDesk({
+  businessKey,
+  initial = null,
+}: {
+  businessKey: string
+  initial?: PosCatalog | null
+}) {
   return (
     <PosScreen
       businessKey={businessKey}
       title="Sell"
       description="Take payment from the open register."
     >
-      {({ business, supabase }) => <Desk businessKey={businessKey} business={business} supabase={supabase} />}
+      {({ business, supabase }) => (
+        <Desk businessKey={businessKey} business={business} supabase={supabase} initial={initial} />
+      )}
     </PosScreen>
   )
 }
@@ -100,19 +194,36 @@ function Desk({
   businessKey,
   business,
   supabase,
+  initial,
 }: {
   businessKey: string
   business: BusinessRecord
   supabase: FlowClient
+  initial: PosCatalog | null
 }) {
-  const [products, setProducts] = useState<ProductRow[]>([])
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
-  const [balances, setBalances] = useState<Balance[]>([])
-  const [locations, setLocations] = useState<LocationRow[]>([])
-  const [registers, setRegisters] = useState<RegisterRow[]>([])
-  const [customers, setCustomers] = useState<CustomerRow[]>([])
+  const [products, setProducts] = useState<ProductRow[]>(initial?.products ?? [])
+  const [imeis, setImeis] = useState<ImeiRow[]>(initial?.imeis ?? [])
+  const [batches, setBatches] = useState<BatchRow[]>(initial?.batches ?? [])
+  const [imeiProduct, setImeiProduct] = useState<ProductRow | null>(null)
+  const [imeiScan, setImeiScan] = useState("")
+  const [scanError, setScanError] = useState("")
+  const searchRef = useRef<HTMLInputElement>(null)
+  const imeiScanRef = useRef<HTMLInputElement>(null)
+  const [bundleComponents, setBundleComponents] = useState<BundleComponent[]>(initial?.bundles ?? [])
+  const [blockedSales, setBlockedSales] = useState<Set<string>>(
+    new Set((initial?.blocked ?? []).map((row) => `${row.product_id}:${row.location_id}`)),
+  )
+  const [variantParent, setVariantParent] = useState<ProductRow | null>(null)
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>(initial?.categories ?? [])
+  const [balances, setBalances] = useState<Balance[]>(initial?.balances ?? [])
+  const [locations, setLocations] = useState<LocationRow[]>(initial?.locations ?? [])
+  const [registers, setRegisters] = useState<RegisterRow[]>(initial?.registers ?? [])
+  const [customers, setCustomers] = useState<CustomerRow[]>(initial?.customers ?? [])
   const [session, setSession] = useState<SessionRow | null>(null)
   const [userId, setUserId] = useState<string | null>(null)
+  const [receiptOptions, setReceiptOptions] = useState<ThermalOptions>(defaultThermalOptions)
+  const [receiptAddress, setReceiptAddress] = useState("")
+  const [cashier, setCashier] = useState("")
   const [registerId, setRegisterId] = useState("")
   const [search, setSearch] = useState("")
   const [customerQuery, setCustomerQuery] = useState("")
@@ -128,24 +239,54 @@ function Desk({
   const [tendered, setTendered] = useState("")
   const [transferRef, setTransferRef] = useState("")
   const [busy, setBusy] = useState(false)
-  const [taxRate, setTaxRate] = useState(0)
+  const [taxRate, setTaxRate] = useState(initial?.settings?.tax_rate ?? 0)
   const [discountMode, setDiscountMode] = useState<DiscountMode>("amount")
   const [discountInput, setDiscountInput] = useState("")
+  const [sellBelowZero, setSellBelowZero] = useState(Boolean(initial?.settings?.sell_below_zero))
+  const [acceptCash, setAcceptCash] = useState(initial?.settings?.accept_cash !== false)
+  const [acceptCard, setAcceptCard] = useState(initial?.settings?.accept_card !== false)
+  const [acceptBank, setAcceptBank] = useState(initial?.settings?.accept_bank_transfer !== false)
+  const [creditEnabled, setCreditEnabled] = useState(initial?.settings?.credit_enabled !== false)
+  const [defaultCreditLimit, setDefaultCreditLimit] = useState(initial?.settings?.default_credit_limit ?? 0)
+  const [maxCreditLimit, setMaxCreditLimit] = useState(initial?.settings?.max_credit_limit ?? 0)
+  const [owed, setOwed] = useState<Record<string, number>>({})
+  const [pendingSales, setPendingSales] = useState(0)
+  const [offline, setOffline] = useState(false)
   const [drafts, setDrafts] = useState<DraftTicket[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({})
+  const [parked, setParked] = useState<Record<string, ParkedTicket>>({})
+  const initialTicketKey = useState(localTicketKey)[0]
+  const [activeKey, setActiveKey] = useState(initialTicketKey)
+  const [ticketOrder, setTicketOrder] = useState<string[]>([initialTicketKey])
   const quoteParams = useSearchParams()
   const quoteId = quoteParams.get("quote")
+  const requestedRegister = quoteParams.get("register")
   const loadedQuote = useRef<string | null>(null)
   const activeIdRef = useRef<string | null>(null)
+  const activeKeyRef = useRef(initialTicketKey)
+  const ticketOrderRef = useRef<string[]>([initialTicketKey])
+  const parkedRef = useRef<Record<string, ParkedTicket>>({})
+  const draftsRef = useRef<DraftTicket[]>([])
   const skipSave = useRef(false)
+  const switching = useRef(false)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ticketStrip = useRef<HTMLDivElement>(null)
+  const checkoutCard = useRef<HTMLDivElement>(null)
+  const checkoutBody = useRef<HTMLDivElement>(null)
+  const cardScrolls = useNeedsScroll(checkoutCard)
+  const bodyScrolls = useNeedsScroll(checkoutBody)
+  activeKeyRef.current = activeKey
+  ticketOrderRef.current = ticketOrder
+  parkedRef.current = parked
+  draftsRef.current = drafts
 
   const load = useCallback(async () => {
-    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes] = await Promise.all([
+    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes, batchRes] =
+      await Promise.all([
       supabase
         .from("products")
-        .select("id, sku, name, price, status, category_id")
+        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei, track_expiry")
         .eq("business_id", business.id)
         .eq("status", "active")
         .order("name"),
@@ -154,7 +295,7 @@ function Desk({
         .from("inventory_balances")
         .select("product_id, location_id, quantity")
         .eq("business_id", business.id),
-      supabase.from("locations").select("id, name, kind").eq("business_id", business.id).order("name"),
+      supabase.from("locations").select("id, name, kind, parent_store_id").eq("business_id", business.id).order("name"),
       supabase
         .from("registers")
         .select("id, name, location_id, warehouse_id, status")
@@ -163,11 +304,22 @@ function Desk({
         .order("name"),
       supabase
         .from("customers")
-        .select("id, name, phone, email, address, customer_type, status")
+        .select("id, name, phone, email, address, customer_type, credit_limit, status")
         .eq("business_id", business.id)
         .order("name")
         .limit(1000),
-      supabase.from("business_settings").select("tax_rate").eq("business_id", business.id).maybeSingle(),
+      supabase.from("business_settings").select("tax_rate, sell_below_zero, accept_cash, accept_card, accept_bank_transfer, credit_enabled, default_credit_limit, max_credit_limit").eq("business_id", business.id).maybeSingle(),
+      supabase
+        .from("bundle_components")
+        .select("bundle_id, component_id, quantity")
+        .eq("business_id", business.id),
+      supabase
+        .from("product_locations")
+        .select("product_id, location_id, applicable")
+        .eq("business_id", business.id)
+        .eq("applicable", false),
+      supabase.from("product_imeis").select("product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
+      supabase.from("batches").select("product_id, location_id, quantity, expires_on").eq("business_id", business.id).gt("quantity", 0),
     ])
     const error =
       productRes.error ||
@@ -176,76 +328,277 @@ function Desk({
       locationRes.error ||
       registerRes.error ||
       customerRes.error ||
-      settingsRes.error
-    if (error) toast.error(error.message)
+      settingsRes.error ||
+      bundleRes.error ||
+      saleRes.error ||
+      imeiRes.error ||
+      batchRes.error
+    if (error) {
+      const cached = readCatalog(business.id)
+      if (cached) {
+        setProducts(cached.products as ProductRow[])
+        setCustomers(cached.customers as CustomerRow[])
+        setBalances(cached.balances as Balance[])
+        setBatches((cached.batches as BatchRow[] | undefined) ?? [])
+        setCategories(cached.categories as { id: string; name: string }[])
+        setLocations(cached.locations as LocationRow[])
+        setRegisters((cached.registers as RegisterRow[]).filter((row) => row.location_id && row.warehouse_id))
+        setBundleComponents(cached.bundles as BundleComponent[])
+        setTaxRate(cached.taxRate)
+        setSellBelowZero(cached.sellBelowZero)
+        setAcceptCash(cached.acceptCash)
+        setAcceptCard(cached.acceptCard)
+        setAcceptBank(cached.acceptBank)
+        setCreditEnabled(cached.creditEnabled !== false)
+        setDefaultCreditLimit(Number(cached.defaultCreditLimit ?? 0))
+        setMaxCreditLimit(Number(cached.maxCreditLimit ?? 0))
+        setOffline(true)
+        toast.error("Offline. Using the last saved catalogue.")
+        return
+      }
+      toast.error(error.message)
+    }
 
     const tills = (registerRes.data ?? []).filter(
       (row): row is RegisterRow => Boolean(row.location_id && row.warehouse_id),
     )
-    setProducts(productRes.data ?? [])
+    setProducts(((productRes.data as ProductRow[] | null) ?? []).map((row) => ({
+      ...row,
+      track_imei: Boolean(row.track_imei),
+      track_expiry: Boolean(row.track_expiry),
+    })))
+    setImeis((imeiRes.data as ImeiRow[] | null) ?? [])
+    setBatches(((batchRes.data as BatchRow[] | null) ?? []).map((row) => ({ ...row, quantity: Number(row.quantity) })))
+    setBundleComponents((bundleRes.data as BundleComponent[] | null) ?? [])
     setCategories(categoryRes.data ?? [])
     setBalances(balanceRes.data ?? [])
     setLocations(locationRes.data ?? [])
     setRegisters(tills)
     setCustomers(customerRes.data ?? [])
     setTaxRate(Number(settingsRes.data?.tax_rate ?? 0))
+    setSellBelowZero(Boolean(settingsRes.data?.sell_below_zero))
+    setAcceptCash(settingsRes.data?.accept_cash !== false)
+    setAcceptCard(settingsRes.data?.accept_card !== false)
+    setAcceptBank(settingsRes.data?.accept_bank_transfer !== false)
+    setCreditEnabled(settingsRes.data?.credit_enabled !== false)
+    setDefaultCreditLimit(Number(settingsRes.data?.default_credit_limit ?? 0))
+    setMaxCreditLimit(Number(settingsRes.data?.max_credit_limit ?? 0))
+    setBlockedSales(new Set((saleRes.data ?? []).map((row) => `${row.product_id}:${row.location_id}`)))
+    setOffline(typeof navigator !== "undefined" && !navigator.onLine)
+    if (!error) writeCatalog(business.id, {
+      products: productRes.data ?? [],
+      customers: customerRes.data ?? [],
+      balances: balanceRes.data ?? [],
+      batches: batchRes.data ?? [],
+      categories: categoryRes.data ?? [],
+      registers: tills,
+      locations: locationRes.data ?? [],
+      bundles: bundleRes.data ?? [],
+      taxRate: Number(settingsRes.data?.tax_rate ?? 0),
+      sellBelowZero: Boolean(settingsRes.data?.sell_below_zero),
+      acceptCash: settingsRes.data?.accept_cash !== false,
+      acceptCard: settingsRes.data?.accept_card !== false,
+      acceptBank: settingsRes.data?.accept_bank_transfer !== false,
+      creditEnabled: settingsRes.data?.credit_enabled !== false,
+      defaultCreditLimit: Number(settingsRes.data?.default_credit_limit ?? 0),
+      maxCreditLimit: Number(settingsRes.data?.max_credit_limit ?? 0),
+    })
 
-    const nextRegisterId =
-      registerId && tills.some((row) => row.id === registerId) ? registerId : tills[0]?.id || ""
-    setRegisterId(nextRegisterId)
+    setRegisterId((current) =>
+      current && tills.some((row) => row.id === current)
+        ? current
+        : requestedRegister && tills.some((row) => row.id === requestedRegister)
+          ? requestedRegister
+          : tills[0]?.id || "",
+    )
+  }, [business.id, requestedRegister, supabase])
 
-    if (!nextRegisterId) {
+  useEffect(() => {
+    if (initial) {
+      const tills = initial.registers
+      const nextRegisterId =
+        requestedRegister && tills.some((row) => row.id === requestedRegister)
+          ? requestedRegister
+          : tills[0]?.id || ""
+      setRegisterId(nextRegisterId)
+      return
+    }
+    void load()
+  }, [initial, load, requestedRegister])
+
+  useEffect(() => {
+    if (!registerId) {
       setSession(null)
       setDrafts([])
       return
     }
-
-    const sessionRes = await supabase
+    let cancelled = false
+    void supabase
       .from("register_sessions")
       .select("id, register_id, opening_cash, opened_at, opened_by, status")
       .eq("business_id", business.id)
-      .eq("register_id", nextRegisterId)
+      .eq("register_id", registerId)
       .eq("status", "open")
       .maybeSingle()
-    if (sessionRes.error) toast.error(sessionRes.error.message)
-    const open = sessionRes.data
-    setSession(
-      open
-        ? {
-            id: open.id,
-            register_id: open.register_id,
-            opening_cash: Number(open.opening_cash),
-            opened_at: open.opened_at,
-            opened_by: open.opened_by,
-            status: open.status,
-          }
-        : null,
-    )
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error) toast.error(error.message)
+        setSession(
+          data
+            ? {
+                id: data.id,
+                register_id: data.register_id,
+                opening_cash: Number(data.opening_cash),
+                opened_at: data.opened_at,
+                opened_by: data.opened_by,
+                status: data.status,
+              }
+            : null,
+        )
+      })
+    return () => {
+      cancelled = true
+    }
   }, [business.id, registerId, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    setPendingSales(readQueue(business.id).length)
+    let stopped = false
+    async function flush() {
+      const queued = readQueue(business.id)
+      for (const sale of queued) {
+        if (stopped) return
+        try {
+          await callRpc(supabase, "complete_pos_sale", {
+            p_business_id: sale.businessId,
+            p_register_id: sale.registerId,
+            p_lines: sale.lines,
+            p_method: "split",
+            p_tenders: sale.tenders,
+            p_notes: sale.notes,
+            p_customer_id: sale.customerId,
+            p_discount: sale.discount,
+            p_draft_id: sale.draftId,
+            p_client_sale_id: sale.id,
+          })
+          dropQueued(business.id, sale.id)
+        } catch (error) {
+          if (typeof navigator !== "undefined" && !navigator.onLine) return
+          toast.error(error instanceof Error ? error.message : "Could not sync an offline sale")
+          return
+        }
+      }
+      if (!stopped) setPendingSales(readQueue(business.id).length)
+    }
+    function onOnline() {
+      setOffline(false)
+      void flush()
+    }
+    function onOffline() {
+      setOffline(true)
+    }
+    window.addEventListener("online", onOnline)
+    window.addEventListener("offline", onOffline)
+    if (typeof navigator !== "undefined" && navigator.onLine) void flush()
+    return () => {
+      stopped = true
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("offline", onOffline)
+    }
+  }, [business.id, supabase])
+
+  const refreshOwed = useCallback(async () => {
+    try {
+      const rows = await callRpc<{ customer_id: string; outstanding: number | string }[]>(supabase, "customer_credit_balances", {
+        p_business_id: business.id,
+      })
+      setOwed(Object.fromEntries(rows.map((row) => [row.customer_id, Number(row.outstanding) || 0])))
+    } catch {
+      const { data } = await supabase.from("customer_ledger").select("customer_id, amount").eq("business_id", business.id)
+      const next: Record<string, number> = {}
+      for (const row of data ?? []) {
+        next[row.customer_id] = (next[row.customer_id] ?? 0) + Number(row.amount)
+      }
+      setOwed(next)
+    }
+  }, [business.id, supabase])
+
+  useEffect(() => {
+    void refreshOwed()
+  }, [refreshOwed, pendingSales])
 
   useEffect(() => {
     void supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null))
   }, [supabase])
 
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const user = await supabase.auth.getUser()
+      const profileId = user.data.user?.id
+      const [templateRes, settingsRes, profileRes] = await Promise.all([
+        supabase.from("print_templates").select("options").eq("business_id", business.id).eq("kind", "thermal").maybeSingle(),
+        supabase.from("business_settings").select("address").eq("business_id", business.id).maybeSingle(),
+        profileId
+          ? supabase.from("profiles").select("display_name").eq("id", profileId).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ])
+      if (cancelled) return
+      if (!templateRes.error) setReceiptOptions(parseThermalOptions(templateRes.data?.options))
+      if (!settingsRes.error) setReceiptAddress(addressLine(settingsRes.data?.address))
+      if (!profileRes.error) setCashier(profileRes.data?.display_name ?? "")
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [business.id, supabase])
+
   const selected = registers.find((row) => row.id === registerId) ?? null
+  function blockedHere(productId: string) {
+    return selected?.location_id ? blockedSales.has(`${productId}:${selected.location_id}`) : false
+  }
   const placeName = useMemo(() => {
-    const map = new Map(locations.map((location) => [location.id, location.name]))
-    return (id: string) => map.get(id) ?? "Location"
+    return (id: string) => {
+      const location = locations.find((row) => row.id === id)
+      if (!location) return "Location"
+      if (location.parent_store_id) return locations.find((row) => row.id === location.parent_store_id)?.name ?? location.name
+      return location.name
+    }
   }, [locations])
   const registerItems = Object.fromEntries(
-    registers.map((row) => [row.id, `${row.name} · ${placeName(row.location_id)}`]),
+    registers.map((row) => [row.id, placeName(row.location_id)]),
   )
   const stock = useMemo(() => {
     const map = new Map<string, number>()
     for (const row of balances) {
       if (row.location_id === selected?.warehouse_id) map.set(row.product_id, Number(row.quantity))
     }
+    for (const product of products) {
+      if (product.track_imei) {
+        map.set(
+          product.id,
+          imeis.filter((unit) => unit.product_id === product.id && unit.location_id === selected?.warehouse_id && unit.imei).length,
+        )
+        continue
+      }
+      if (!product.track_expiry) continue
+      const today = new Date().toISOString().slice(0, 10)
+      map.set(
+        product.id,
+        batches
+          .filter(
+            (batch) =>
+              batch.product_id === product.id &&
+              batch.location_id === selected?.warehouse_id &&
+              Number(batch.quantity) > 0 &&
+              Boolean(batch.expires_on) &&
+              (batch.expires_on as string) >= today,
+          )
+          .reduce((sum, batch) => sum + Number(batch.quantity), 0),
+      )
+    }
     return map
-  }, [balances, selected?.warehouse_id])
+  }, [balances, batches, imeis, products, selected?.warehouse_id])
 
   useEffect(() => {
     if (!quoteId || loadedQuote.current === quoteId || products.length === 0) return
@@ -303,11 +656,37 @@ function Desk({
     return (id: string | null) => (id ? map.get(id) ?? "Products" : "Products")
   }, [categories])
 
+  function availableQty(product: ProductRow) {
+    if (product.product_type === "variable") {
+      return products
+        .filter((item) => item.parent_id === product.id && item.status === "active" && !blockedHere(item.id))
+        .reduce((sum, variant) => sum + (stock.get(variant.id) ?? 0), 0)
+    }
+    if (product.product_type === "bundle") {
+      const parts = bundleComponents.filter((item) => item.bundle_id === product.id)
+      if (parts.length === 0) return 0
+      return Math.min(
+        ...parts.map((part) => Math.floor((stock.get(part.component_id) ?? 0) / Number(part.quantity || 1))),
+      )
+    }
+    return stock.get(product.id) ?? 0
+  }
+
   const query = search.trim().toLowerCase()
   const sellable = products.filter((product) => {
-    if ((stock.get(product.id) ?? 0) <= 0) return false
+    if (product.product_type === "variant") return false
+    if (product.product_type === "standard" && blockedHere(product.id)) return false
+    if (product.product_type === "variable") {
+      const children = products.filter((item) => item.parent_id === product.id && item.status === "active")
+      if (children.length > 0 && children.every((child) => blockedHere(child.id))) return false
+    }
+    if (!sellBelowZero && availableQty(product) <= 0) return false
     if (!query) return true
-    return product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query)
+    return (
+      product.name.toLowerCase().includes(query) ||
+      product.sku.toLowerCase().includes(query) ||
+      (product.barcode ?? "").toLowerCase().includes(query)
+    )
   })
   const groups = useMemo(() => {
     const map = new Map<string, ProductRow[]>()
@@ -368,13 +747,35 @@ function Desk({
     skipSave.current = true
     activeIdRef.current = null
     setActiveId(null)
+    const key = localTicketKey()
+    activeKeyRef.current = key
+    setActiveKey(key)
+    setTicketOrder([key])
+    setParked({})
+    setQtyDraft({})
+    setCart([])
+    setNotes("")
+    setCustomerId("")
+    setCustomerQuery("")
+    setDiscountInput("")
+    setTendered("")
+    setTransferRef("")
     setRegisterId(next)
   }
 
   function setQty(product: ProductRow, next: number) {
     if (!registerOpen) return
-    const onHand = stock.get(product.id) ?? 0
-    const quantity = Math.min(onHand, Math.max(0, next))
+    if (product.product_type === "variable") {
+      setVariantParent(product)
+      return
+    }
+    if (product.track_imei) {
+      setScanError("")
+      setImeiProduct(product)
+      return
+    }
+    const onHand = availableQty(product)
+    const quantity = sellBelowZero ? Math.max(0, next) : Math.min(onHand, Math.max(0, next))
     setCart((current) => {
       if (quantity <= 0) return current.filter((line) => line.productId !== product.id)
       const existing = current.find((line) => line.productId === product.id)
@@ -383,6 +784,64 @@ function Desk({
       }
       return current.map((line) => (line.productId === product.id ? { ...line, quantity, onHand } : line))
     })
+  }
+
+  function removeLine(productId: string) {
+    setQtyDraft((current) => {
+      if (!(productId in current)) return current
+      const next = { ...current }
+      delete next[productId]
+      return next
+    })
+    setCart((current) => current.filter((line) => line.productId !== productId))
+  }
+
+  function commitLineQty(line: CartLine, raw: string) {
+    const product = products.find((item) => item.id === line.productId)
+    const next = Number(raw)
+    if (!product || raw.trim() === "" || !Number.isFinite(next) || next <= 0) {
+      removeLine(line.productId)
+      return
+    }
+    setQty(product, next)
+  }
+
+  function addSellable(product: ProductRow, next: number) {
+    if (!registerOpen) return
+    if (product.product_type === "variable") {
+      setVariantParent(product)
+      return
+    }
+    setQty(product, next)
+  }
+
+  function addImeiToCart(product: ProductRow, imei: string) {
+    if (!registerOpen) return false
+    const unit = imeis.find(
+      (row) => row.imei === imei && row.product_id === product.id && row.location_id === selected?.warehouse_id,
+    )
+    if (!unit) {
+      const elsewhere = imeis.find((row) => row.imei === imei && row.location_id && row.location_id !== selected?.warehouse_id)
+      setScanError(
+        elsewhere?.location_id
+          ? `That IMEI is in stock at ${placeName(elsewhere.location_id)}.`
+          : "That IMEI is not in stock at this register.",
+      )
+      return false
+    }
+    setCart((current) => {
+      const existing = current.find((line) => line.productId === product.id)
+      if (existing?.imeis?.includes(imei)) return current
+      if (!existing) {
+        return [...current, { productId: product.id, name: product.name, price: Number(product.price), quantity: 1, onHand: availableQty(product), imeis: [imei] }]
+      }
+      const nextImeis = [...(existing.imeis ?? []), imei]
+      return current.map((line) => (line.productId === product.id ? { ...line, imeis: nextImeis, quantity: nextImeis.length } : line))
+    })
+    setImeiProduct(null)
+    setImeiScan("")
+    setScanError("")
+    return true
   }
 
   function openNewCustomer() {
@@ -412,8 +871,9 @@ function Desk({
         address: newAddress.trim() || null,
         customer_type: "individual",
         status: "active",
+        credit_limit: defaultCreditLimit,
       })
-      .select("id, name, phone, email, address, customer_type, status")
+      .select("id, name, phone, email, address, customer_type, credit_limit, status")
       .single()
     setBusy(false)
     if (error || !data) {
@@ -426,17 +886,64 @@ function Desk({
     setCreating(false)
   }
 
-  function onProductKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || !registerOpen) return
-    const sku = search.trim().toLowerCase()
-    if (!sku) return
-    const product = products.find((item) => item.sku.toLowerCase() === sku)
-    if (!product) return
-    event.preventDefault()
-    const current = cart.find((line) => line.productId === product.id)
-    setQty(product, (current?.quantity ?? 0) + 1)
-    setSearch("")
+  function focusSearch(select = false) {
+    requestAnimationFrame(() => {
+      const input = searchRef.current
+      if (!input || overlayOpen('[role="dialog"], [role="alertdialog"]')) return
+      input.focus()
+      if (select) input.select()
+    })
   }
+
+  function scanProduct(raw: string) {
+    const code = raw.trim().toLowerCase()
+    if (!code || !registerOpen) return
+    setScanError("")
+    const reject = (message: string) => {
+      setScanError(message)
+      setSearch(raw.trim())
+      focusSearch(true)
+    }
+    const scannedImei = imeis.find((unit) => (unit.imei ?? "").toLowerCase() === code)
+    if (scannedImei?.imei) {
+      if (scannedImei.location_id !== selected?.warehouse_id) {
+        reject(`That IMEI is in stock at ${scannedImei.location_id ? placeName(scannedImei.location_id) : "another store"}.`)
+        return
+      }
+      const product = products.find((item) => item.id === scannedImei.product_id)
+      if (product) {
+        addImeiToCart(product, scannedImei.imei)
+        setSearch("")
+        focusSearch()
+        return
+      }
+    }
+    const product = findByCode(products, code)
+    if (!product) {
+      reject(`No product matches ${raw.trim()}.`)
+      return
+    }
+    setSearch("")
+    if (product.product_type === "variable") {
+      setVariantParent(product)
+      return
+    }
+    const current = cart.find((line) => line.productId === product.id)
+    addSellable(product, (current?.quantity ?? 0) + 1)
+    if (!product.track_imei) focusSearch()
+  }
+
+  function onProductKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" || !registerOpen || !search.trim()) return
+    event.preventDefault()
+    scanProduct(search)
+  }
+
+  useScanner(registerOpen, scanProduct)
+
+  useEffect(() => {
+    if (registerOpen && !imeiProduct) searchRef.current?.focus()
+  }, [registerOpen, imeiProduct])
 
   function clearSaveTimer() {
     if (saveTimer.current) {
@@ -459,6 +966,7 @@ function Desk({
     skipSave.current = true
     activeIdRef.current = null
     setActiveId(null)
+    setQtyDraft({})
     setCart([])
     setNotes("")
     setCustomerId("")
@@ -469,18 +977,65 @@ function Desk({
     setTransferRef("")
   }
 
-  async function persistDraft() {
-    if (!selected || !registerOpen) return activeIdRef.current
+  function parkedFromActive(saved: SavedDraft | null): ParkedTicket {
+    const serverId = saved?.id ?? activeIdRef.current
+    const known = serverId ? draftsRef.current.find((item) => item.id === serverId) : undefined
+    return {
+      key: activeKeyRef.current,
+      serverId,
+      number: saved?.number ?? known?.number ?? "New",
+      customerId: customerId || null,
+      total: saved ? Number(saved.total) : total,
+      notes,
+      discountMode,
+      discountInput,
+      cart,
+      tendered,
+      transferRef,
+      method,
+      fromServer: Boolean(serverId),
+    }
+  }
+
+  function applyParked(ticket: ParkedTicket) {
+    skipSave.current = true
+    activeIdRef.current = ticket.serverId
+    setActiveId(ticket.serverId)
+    setQtyDraft({})
+    setCart(ticket.cart)
+    setNotes(ticket.notes)
+    setCustomerId(ticket.customerId ?? "")
+    setCustomerQuery("")
+    setDiscountMode(ticket.discountMode)
+    setDiscountInput(ticket.discountInput)
+    setTendered(ticket.tendered)
+    setTransferRef(ticket.transferRef)
+    setMethod(ticket.method)
+  }
+
+  function parkRow(row: DraftTicket): ParkedTicket {
+    return {
+      key: row.id,
+      serverId: row.id,
+      number: row.number,
+      customerId: row.customer_id,
+      total: row.total,
+      notes: row.notes ?? "",
+      discountMode: "amount",
+      discountInput: row.discount > 0 ? String(row.discount) : "",
+      cart: [],
+      tendered: "",
+      transferRef: "",
+      method: "card",
+      fromServer: true,
+    }
+  }
+
+  async function persistDraft(): Promise<SavedDraft | null> {
+    if (!selected || !registerOpen) return null
     const orderId = activeIdRef.current
     if (cart.length === 0 && !orderId) return null
-    const saved = await callRpc<{
-      id: string
-      number: string
-      customer_id: string | null
-      notes: string | null
-      discount: number
-      total: number
-    } | null>(supabase, "save_pos_draft", {
+    const saved = await callRpc<SavedDraft | null>(supabase, "save_pos_draft", {
       p_business_id: business.id,
       p_register_id: selected.id,
       p_order_id: orderId,
@@ -495,20 +1050,21 @@ function Desk({
       setActiveId(null)
       return null
     }
-    activeIdRef.current = saved.id
-    setActiveId(saved.id)
-    rememberTicket({
+    const ticket: SavedDraft = {
       id: saved.id,
       number: saved.number,
       customer_id: saved.customer_id,
       notes: saved.notes,
       discount: Number(saved.discount),
       total: Number(saved.total),
-    })
-    return saved.id
+    }
+    activeIdRef.current = ticket.id
+    setActiveId(ticket.id)
+    rememberTicket(ticket)
+    return ticket
   }
 
-  async function hydrate(id: string) {
+  async function hydrate(id: string): Promise<boolean> {
     const [orderRes, lineRes] = await Promise.all([
       supabase
         .from("orders")
@@ -525,20 +1081,22 @@ function Desk({
     ])
     if (orderRes.error || lineRes.error || !orderRes.data) {
       toast.error(orderRes.error?.message ?? lineRes.error?.message ?? "This draft is no longer open")
-      return
+      return false
     }
     skipSave.current = true
     activeIdRef.current = orderRes.data.id
     setActiveId(orderRes.data.id)
+    setQtyDraft({})
     setCustomerId(orderRes.data.customer_id ?? "")
     setCustomerQuery("")
     setNotes(orderRes.data.notes ?? "")
     setDiscountMode("amount")
     setDiscountInput(Number(orderRes.data.discount) > 0 ? String(orderRes.data.discount) : "")
     setTendered("")
-    setCart(
+    setCart((current) =>
       (lineRes.data ?? []).flatMap((line) => {
         if (!line.product_id) return []
+        const prior = current.find((item) => item.productId === line.product_id)
         return [
           {
             productId: line.product_id,
@@ -546,6 +1104,7 @@ function Desk({
             price: Number(line.unit_price),
             quantity: Number(line.quantity),
             onHand: stock.get(line.product_id) ?? Number(line.quantity),
+            imeis: prior?.imeis,
           },
         ]
       }),
@@ -558,47 +1117,127 @@ function Desk({
       discount: Number(orderRes.data.discount),
       total: Number(orderRes.data.total),
     })
+    return true
   }
 
-  async function openTicket(id: string) {
-    if (id === activeIdRef.current) return
+  async function focusTicket(key: string) {
+    if (key === activeKeyRef.current || switching.current) return
+    const target = parkedRef.current[key]
+    if (!target) return
+    switching.current = true
     clearSaveTimer()
     try {
-      if (cart.length > 0 || activeIdRef.current) await persistDraft()
-      await hydrate(id)
+      let saved: SavedDraft | null = null
+      if (cart.length > 0 || activeIdRef.current) saved = await persistDraft()
+      const leaving = parkedFromActive(saved)
+      if (target.fromServer && target.serverId) {
+        const opened = await hydrate(target.serverId)
+        if (!opened) return
+      } else {
+        applyParked(target)
+      }
+      setParked((current) => {
+        const next = { ...current, [leaving.key]: leaving }
+        delete next[key]
+        return next
+      })
+      activeKeyRef.current = key
+      setActiveKey(key)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not open the draft")
+      toast.error(error instanceof Error ? error.message : "Could not open the ticket")
+    } finally {
+      switching.current = false
     }
   }
 
   async function startNewOrder() {
+    if (switching.current) return
+    switching.current = true
     clearSaveTimer()
     try {
-      if (cart.length > 0 || activeIdRef.current) await persistDraft()
+      let saved: SavedDraft | null = null
+      if (cart.length > 0 || activeIdRef.current) saved = await persistDraft()
+      const leaving = parkedFromActive(saved)
+      const key = localTicketKey()
+      setParked((current) => ({ ...current, [leaving.key]: leaving }))
+      setTicketOrder((current) => (current.includes(leaving.key) ? [...current, key] : [...current, leaving.key, key]))
+      activeKeyRef.current = key
+      setActiveKey(key)
+      blankTicket()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the draft")
-      return
+    } finally {
+      switching.current = false
     }
-    blankTicket()
   }
 
-  async function discardTicket(id: string) {
+  async function discardTicket(key: string) {
+    if (ticketOrderRef.current.length <= 1 || switching.current) return
+    switching.current = true
     clearSaveTimer()
-    const active = id === activeIdRef.current
+    const active = key === activeKeyRef.current
+    const serverId = active ? activeIdRef.current : parkedRef.current[key]?.serverId ?? null
     if (active) skipSave.current = true
     try {
-      await callRpc(supabase, "discard_pos_draft", { p_business_id: business.id, p_order_id: id })
-      setDrafts((current) => current.filter((item) => item.id !== id))
-      if (active) blankTicket()
+      if (serverId) {
+        await callRpc(supabase, "discard_pos_draft", { p_business_id: business.id, p_order_id: serverId })
+        setDrafts((current) => current.filter((item) => item.id !== serverId))
+      }
+      const remaining = ticketOrderRef.current.filter((item) => item !== key)
+      if (!active) {
+        setTicketOrder(remaining)
+        setParked((current) => {
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+        return
+      }
+      const nextKey = remaining.at(-1)
+      if (!nextKey) {
+        const fresh = localTicketKey()
+        activeKeyRef.current = fresh
+        setActiveKey(fresh)
+        setTicketOrder([fresh])
+        setParked({})
+        blankTicket()
+        return
+      }
+      const next = parkedRef.current[nextKey]
+      setTicketOrder(remaining)
+      setParked((current) => {
+        const copy = { ...current }
+        delete copy[key]
+        delete copy[nextKey]
+        return copy
+      })
+      activeKeyRef.current = nextKey
+      setActiveKey(nextKey)
+      if (next?.fromServer && next.serverId) {
+        const opened = await hydrate(next.serverId)
+        if (!opened) blankTicket()
+      } else if (next) {
+        applyParked(next)
+      } else {
+        blankTicket()
+      }
     } catch (error) {
       if (active) skipSave.current = false
       toast.error(error instanceof Error ? error.message : "Could not discard the draft")
+    } finally {
+      switching.current = false
     }
   }
 
   useEffect(() => {
     if (!registerId || !session) {
       setDrafts([])
+      const key = localTicketKey()
+      activeKeyRef.current = key
+      setActiveKey(key)
+      setTicketOrder([key])
+      setParked({})
+      blankTicket()
       return
     }
     let cancelled = false
@@ -625,14 +1264,29 @@ function Desk({
         total: Number(row.total),
       }))
       setDrafts(rows)
-      if (cancelled || (quoteId && loadedQuote.current === quoteId)) return
-      if (quoteId && loadedQuote.current !== quoteId) return
+      if (cancelled) return
+      if (quoteId) {
+        const active = activeKeyRef.current
+        const parkedRows = rows.filter((row) => row.id !== activeIdRef.current)
+        setParked(Object.fromEntries(parkedRows.map((row) => [row.id, parkRow(row)])))
+        setTicketOrder([active, ...parkedRows.map((row) => row.id).filter((id) => id !== active)])
+        return
+      }
       if (activeIdRef.current && rows.some((row) => row.id === activeIdRef.current)) return
       const latest = rows.at(-1)
       if (!latest) {
+        const key = activeKeyRef.current.startsWith("local:") ? activeKeyRef.current : localTicketKey()
+        activeKeyRef.current = key
+        setActiveKey(key)
+        setTicketOrder([key])
+        setParked({})
         blankTicket()
         return
       }
+      setParked(Object.fromEntries(rows.filter((row) => row.id !== latest.id).map((row) => [row.id, parkRow(row)])))
+      setTicketOrder(rows.map((row) => row.id))
+      activeKeyRef.current = latest.id
+      setActiveKey(latest.id)
       await hydrate(latest.id)
     })()
     return () => {
@@ -659,7 +1313,7 @@ function Desk({
     const node = ticketStrip.current
     if (!node) return
     node.scrollLeft = node.scrollWidth
-  }, [drafts.length])
+  }, [ticketOrder.length])
 
   useEffect(() => {
     const node = ticketStrip.current
@@ -673,16 +1327,125 @@ function Desk({
     return () => node.removeEventListener("wheel", onWheel)
   }, [])
 
+  function buildTenders(): OfflineTender[] {
+    if (method === "on_account") return [{ method: "on_account", amount: total }]
+    if (method === "cash") return [{ method: "cash", amount: total, tendered: cashReceived }]
+    if (method === "bank_transfer") return [{ method: "bank_transfer", amount: total, external_ref: transferRef.trim() || undefined }]
+    return [{ method: "card", amount: total }]
+  }
+
   async function charge() {
     if (!selected || !registerOpen || cart.length === 0) return
+    const tenders = buildTenders()
+    const paid = Math.round(tenders.reduce((sum, row) => sum + row.amount, 0) * 100) / 100
+    if (Math.abs(paid - total) > 0.009) {
+      toast.error("Payments must equal the total.")
+      return
+    }
+    const onAccount = roundMoney(tenders.filter((row) => row.method === "on_account").reduce((sum, row) => sum + row.amount, 0))
+    if (onAccount > 0) {
+      if (!creditEnabled) {
+        toast.error("Customer credit is turned off for this business.")
+        return
+      }
+      if (!customerId || !selectedCustomer) {
+        toast.error("Choose a customer to sell on credit.")
+        return
+      }
+      const room = availableCredit(owed[customerId] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit)
+      if (onAccount > room + 0.009) {
+        toast.error(`This sale passes the available credit of ${money(room, business.currency)}.`)
+        return
+      }
+    }
     if (method === "cash" && cashReceived < total) {
       toast.error("Cash received is less than the total.")
+      return
+    }
+    const clientSaleId = randomUUID()
+    if (cart.some((line) => products.find((product) => product.id === line.productId)?.track_imei && (line.imeis?.length ?? 0) !== line.quantity)) {
+      toast.error("Scan or choose one IMEI for each phone.")
+      return
+    }
+    const lines = cart.map((line) => ({ product_id: line.productId, quantity: line.quantity, ...(line.imeis?.length ? { imeis: line.imeis } : {}) }))
+    const disconnected = typeof navigator !== "undefined" && !navigator.onLine
+    if (disconnected && cart.some((line) => (line.imeis?.length ?? 0) > 0 || products.find((product) => product.id === line.productId)?.track_imei)) {
+      toast.error("IMEI sales need a connection.")
+      return
+    }
+    if (disconnected) {
+      if (tenders.some((row) => row.method === "on_account")) {
+        toast.error("On-account sales need a connection.")
+        return
+      }
+      enqueueSale({
+        id: clientSaleId,
+        businessId: business.id,
+        registerId: selected.id,
+        lines,
+        tenders,
+        notes: notes.trim() || null,
+        customerId: customerId || null,
+        discount,
+        draftId: null,
+        createdAt: new Date().toISOString(),
+      })
+      setPendingSales(readQueue(business.id).length)
+      const offlineReceipt = saleReceipt({
+        businessName: business.name,
+        address: receiptAddress,
+        cashier,
+        register: selected.name,
+        customer: selectedCustomer?.name ?? "Walk-in",
+        customerPhone: selectedCustomer?.phone ?? "",
+        customerAddress: selectedCustomer?.address ?? "",
+        taxRate,
+        billNumber: "Offline",
+        currency: business.currency,
+        timeZone: business.timezone,
+        lines: cart.map((line) => ({
+          name: line.name,
+          code: products.find((product) => product.id === line.productId)?.sku ?? "",
+          quantity: line.quantity,
+          unitPrice: line.price,
+          amount: line.price * line.quantity,
+        })),
+        subtotal,
+        discount,
+        tax,
+        total,
+        payment: paymentLabel(method),
+        tendered: method === "cash" ? cashReceived : null,
+        change: method === "cash" ? Math.max(0, cashReceived - total) : null,
+        tenders: tenders.map((row) => ({
+          method: row.method,
+          amount: row.amount,
+          tendered: row.method === "cash" ? row.tendered ?? row.amount : null,
+        })),
+        options: receiptOptions,
+      })
+      pushIslandReceipt({
+        billNumber: "Offline",
+        lines: offlineReceipt.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.amount })),
+        subtotal,
+        discount,
+        tax,
+        total,
+        currency: business.currency,
+        tendered: offlineReceipt.tendered,
+        change: offlineReceipt.change,
+        document: offlineReceipt,
+        printNow: false,
+      })
+      blankTicket()
+      toast.success("Sale saved on this device. It will sync when you reconnect.")
       return
     }
     clearSaveTimer()
     setBusy(true)
     try {
-      const draftId = await persistDraft()
+      const savedDraft = await persistDraft()
+      const draftId = savedDraft?.id ?? null
       const sale = await callRpc<{
         id: string
         number: string
@@ -699,51 +1462,107 @@ function Desk({
       }>(supabase, "complete_pos_sale", {
         p_business_id: business.id,
         p_register_id: selected.id,
-        p_lines: cart.map((line) => ({ product_id: line.productId, quantity: line.quantity })),
+        p_lines: lines,
         p_method: method,
         p_tendered: method === "cash" ? cashReceived : null,
         p_notes: notes.trim() || null,
         p_customer_id: customerId || null,
         p_discount: discount,
         p_draft_id: draftId,
+        p_tenders: tenders,
+        p_client_sale_id: clientSaleId,
       })
       if (draftId) setDrafts((current) => current.filter((item) => item.id !== draftId))
       if (method === "bank_transfer" && transferRef.trim() && sale.id) {
         await supabase.from("payments").update({ external_ref: transferRef.trim() }).eq("business_id", business.id).eq("order_id", sale.id)
       }
-      setTransferRef("")
-      blankTicket()
-      pushIslandReceipt({
+      const completed = saleReceipt({
+        businessName: business.name,
+        address: receiptAddress,
+        cashier,
+        register: selected.name,
+        customer: selectedCustomer?.name ?? "Walk-in",
+        customerPhone: selectedCustomer?.phone ?? "",
+        customerAddress: selectedCustomer?.address ?? "",
+        taxRate,
         billNumber: sale.bill_number,
-        lines: (sale.lines ?? []).map((line) => ({
+        currency: business.currency,
+        timeZone: business.timezone,
+        lines: (sale.lines ?? []).map((line, index) => ({
           name: line.name,
+          code: products.find((product) => product.id === cart[index]?.productId)?.sku ?? "",
           quantity: Number(line.quantity),
+          unitPrice: Number(line.price),
           amount: Number(line.price) * Number(line.quantity),
         })),
         subtotal: Number(sale.subtotal),
         discount: Number(sale.discount),
         tax: Number(sale.tax),
         total: Number(sale.total),
-        currency: business.currency,
+        payment: paymentLabel(sale.method || method),
         tendered: sale.method === "cash" ? Number(sale.tendered) : null,
         change: sale.method === "cash" ? Number(sale.change) : null,
+        tenders: tenders.map((row) => ({
+          method: row.method,
+          amount: row.amount,
+          tendered: row.method === "cash" ? row.tendered ?? row.amount : null,
+        })),
+        options: receiptOptions,
+      })
+      setTransferRef("")
+      if (onAccount > 0 && customerId) {
+        setOwed((current) => ({ ...current, [customerId]: roundMoney((current[customerId] ?? 0) + onAccount) }))
+      }
+      blankTicket()
+      pushIslandReceipt({
+        billNumber: sale.bill_number,
+        lines: completed.lines.map((line) => ({ name: line.name, quantity: line.quantity, amount: line.amount })),
+        subtotal: completed.subtotal,
+        discount: completed.discount,
+        tax: completed.tax,
+        total: completed.total,
+        currency: business.currency,
+        tendered: completed.tendered,
+        change: completed.change,
+        document: completed,
+        printNow: false,
       })
       await load()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not complete the sale")
+      const message = error instanceof Error ? error.message : "Could not complete the sale"
+      const failedOffline = typeof navigator !== "undefined" && !navigator.onLine
+      if (failedOffline && !tenders.some((row) => row.method === "on_account")) {
+        enqueueSale({
+          id: clientSaleId,
+          businessId: business.id,
+          registerId: selected.id,
+          lines,
+          tenders,
+          notes: notes.trim() || null,
+          customerId: customerId || null,
+          discount,
+          draftId: null,
+          createdAt: new Date().toISOString(),
+        })
+        setPendingSales(readQueue(business.id).length)
+        blankTicket()
+        toast.success("Sale saved on this device. It will sync when you reconnect.")
+        return
+      }
+      toast.error(message)
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="grid gap-4 xl:h-[calc(100svh-11rem)] xl:grid-cols-[minmax(0,1fr)_32rem] xl:gap-x-6 xl:overflow-hidden">
-      <div className="flex min-h-0 flex-col gap-4">
+    <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[minmax(0,1fr)_minmax(16rem,32rem)] xl:grid-rows-1 xl:gap-x-6">
+      <div className="flex min-h-0 flex-col gap-4 overflow-hidden">
         <div className="rounded-lg border px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p>
               {registerOpen && selected
-                ? `Ready. ${selected.name} is open at ${placeName(selected.location_id)}. Stock from ${placeName(selected.warehouse_id)}.`
+                ? `Ready. ${placeName(selected.location_id)} is open. Stock from ${placeName(selected.warehouse_id)}.`
                 : session
                   ? "This register is open on another login."
                   : "Sell is locked until you open a register."}
@@ -756,7 +1575,7 @@ function Desk({
                 <SelectContent>
                   {registers.map((row) => (
                     <SelectItem key={row.id} value={row.id}>
-                      {row.name} · {placeName(row.location_id)}
+                      {placeName(row.location_id)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -770,12 +1589,23 @@ function Desk({
         </div>
 
         <Input
-          placeholder="Search products or scan a SKU and press Enter…"
+          ref={searchRef}
+          aria-label="Search or scan products"
+          placeholder="Search products or scan a SKU, barcode, or IMEI and press Enter…"
           value={search}
           disabled={!registerOpen}
-          onChange={(event) => setSearch(event.target.value)}
+          aria-invalid={scanError && !imeiProduct ? true : undefined}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            setScanError("")
+          }}
           onKeyDown={onProductKeyDown}
         />
+        {scanError && !imeiProduct ? (
+          <p role="alert" className="text-sm text-destructive">
+            {scanError}
+          </p>
+        ) : null}
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-5">
         {!selected ? (
@@ -793,22 +1623,32 @@ function Desk({
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-3">
                 {items.map((product) => {
                   const line = cart.find((item) => item.productId === product.id)
-                  const onHand = stock.get(product.id) ?? 0
+                  const onHand = availableQty(product)
+                  const isVariable = product.product_type === "variable"
                   return (
                     <Card key={product.id} className="gap-3 py-4">
                       <CardHeader className="px-4">
-                        <CardDescription>{product.sku}</CardDescription>
+                        <CardDescription>
+                          {product.sku}
+                          {product.product_type !== "standard" ? ` · ${product.product_type}` : ""}
+                        </CardDescription>
                         <CardTitle className="text-base">{product.name}</CardTitle>
                       </CardHeader>
                       <CardContent className="flex items-center justify-between gap-3 px-4">
-                        <div className="font-medium tabular-nums">{money(Number(product.price), business.currency)}</div>
-                        {line ? (
+                        <div className="font-medium tabular-nums">
+                          {isVariable ? "From variants" : money(Number(product.price), business.currency)}
+                        </div>
+                        {isVariable ? (
+                          <Button type="button" size="sm" onClick={() => setVariantParent(product)}>
+                            Choose
+                          </Button>
+                        ) : line ? (
                           <div className="flex items-center gap-1">
                             <Button
                               type="button"
                               size="icon-sm"
                               variant="outline"
-                              onClick={() => setQty(product, line.quantity - 1)}
+                              onClick={() => addSellable(product, line.quantity - 1)}
                             >
                               <MinusIcon />
                             </Button>
@@ -818,13 +1658,13 @@ function Desk({
                               size="icon-sm"
                               variant="outline"
                               disabled={line.quantity >= onHand}
-                              onClick={() => setQty(product, line.quantity + 1)}
+                              onClick={() => addSellable(product, line.quantity + 1)}
                             >
                               <PlusIcon />
                             </Button>
                           </div>
                         ) : (
-                          <Button type="button" size="sm" onClick={() => setQty(product, 1)}>
+                          <Button type="button" size="sm" onClick={() => addSellable(product, 1)}>
                             Add
                           </Button>
                         )}
@@ -840,20 +1680,24 @@ function Desk({
         </div>
       </div>
 
-      <Card className="flex flex-col xl:h-full xl:min-h-0 xl:overflow-hidden">
+      <Card ref={checkoutCard} className={cn("flex min-h-0 flex-col overflow-x-hidden", cardScrolls ? "overflow-y-auto" : "overflow-y-hidden")}>
         <div className="flex shrink-0 items-stretch gap-2 px-5 pt-5">
           <div
             ref={ticketStrip}
             className="flex min-w-0 flex-1 snap-x snap-mandatory gap-2 overflow-x-scroll overscroll-x-contain pb-5"
           >
-            {drafts.map((ticket) => {
-              const name = ticket.customer_id
-                ? customers.find((customer) => customer.id === ticket.customer_id)?.name ?? "Customer"
+            {(ticketOrder.length > 0 ? ticketOrder : [activeKey]).map((key) => {
+              const open = key === activeKey
+              const ticket = open ? null : parked[key]
+              if (!open && !ticket) return null
+              const customer = open ? customerId || null : ticket?.customerId ?? null
+              const name = customer
+                ? customers.find((item) => item.id === customer)?.name ?? "Customer"
                 : "Walk-in"
-              const amount = ticket.id === activeId ? total : ticket.total
-              const open = ticket.id === activeId
+              const amount = open ? total : ticket?.total ?? 0
+              const number = open ? drafts.find((item) => item.id === activeId)?.number ?? "New" : ticket?.number ?? "New"
               return (
-                <div key={ticket.id} className="group relative w-[calc((100%-1rem)/3)] shrink-0 snap-start">
+                <div key={key} className="group relative w-[calc((100%-1rem)/3)] shrink-0 snap-start">
                   <button
                     type="button"
                     className={cn(
@@ -861,21 +1705,23 @@ function Desk({
                       open ? "border-foreground" : "hover:bg-muted",
                     )}
                     disabled={!registerOpen || busy}
-                    onClick={() => void openTicket(ticket.id)}
+                    onClick={() => void focusTicket(key)}
                   >
-                    <span className="text-xs text-muted-foreground">{ticket.number}</span>
+                    <span className="text-xs text-muted-foreground">{number}</span>
                     <span className="truncate text-sm">{name}</span>
                     <span className="text-sm font-medium tabular-nums">{money(amount, business.currency)}</span>
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`Discard ${ticket.number}`}
-                    className="absolute top-1.5 right-1.5 hidden size-5 items-center justify-center rounded-full text-muted-foreground group-hover:flex hover:text-foreground"
-                    disabled={!registerOpen || busy}
-                    onClick={() => void discardTicket(ticket.id)}
-                  >
-                    <XIcon className="size-3.5" />
-                  </button>
+                  {ticketOrder.length > 1 ? (
+                    <button
+                      type="button"
+                      aria-label={`Discard ${number}`}
+                      className="absolute top-1.5 right-1.5 hidden size-5 items-center justify-center rounded-full text-muted-foreground group-hover:flex hover:text-foreground"
+                      disabled={!registerOpen || busy}
+                      onClick={() => void discardTicket(key)}
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  ) : null}
                 </div>
               )
             })}
@@ -884,10 +1730,7 @@ function Desk({
           <button
             type="button"
             aria-label="New order"
-            className={cn(
-              "flex w-full flex-1 items-center justify-center rounded-lg border",
-              activeId ? "hover:bg-muted" : "border-foreground",
-            )}
+            className="flex w-full flex-1 items-center justify-center rounded-lg border hover:bg-muted"
             disabled={!registerOpen || busy}
             onClick={() => void startNewOrder()}
           >
@@ -895,8 +1738,8 @@ function Desk({
           </button>
           </div>
         </div>
-        <CardContent className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden px-5 py-6">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-5">
+        <CardContent ref={checkoutBody} className={cn("flex min-h-0 flex-1 flex-col gap-6 overflow-x-hidden px-5 py-6", bodyScrolls ? "overflow-y-auto" : "overflow-y-hidden")}>
+          <div className="flex flex-col gap-4">
             <div className="sticky top-0 z-10 shrink-0 bg-card pb-2">
               <CardDescription>Current order</CardDescription>
               <CardTitle className="text-3xl tabular-nums">{money(total, business.currency)}</CardTitle>
@@ -905,12 +1748,54 @@ function Desk({
               <p className="text-sm text-muted-foreground">Add items to build the order.</p>
             ) : (
               cart.map((line) => (
-                <div key={line.productId} className="flex items-center justify-between gap-3">
+                <div key={line.productId} className="flex items-center justify-between gap-3 border-b py-3">
                   <div className="min-w-0">
                     <div className="font-medium">{line.name}</div>
                     <div className="text-sm text-muted-foreground">{money(line.price, business.currency)} each</div>
                   </div>
-                  <span className="text-sm tabular-nums">{line.quantity}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Input
+                      aria-label={`Quantity for ${line.name}`}
+                      className="h-8 w-16 px-1 text-center tabular-nums"
+                      type="number"
+                      min={0}
+                      step="any"
+                      inputMode="decimal"
+                      disabled={!registerOpen}
+                      value={qtyDraft[line.productId] ?? String(line.quantity)}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onValueChange={(value) => {
+                        setQtyDraft((current) => ({ ...current, [line.productId]: value }))
+                        const next = Number(value)
+                        if (value.trim() === "" || !Number.isFinite(next) || next <= 0) return
+                        const product = products.find((item) => item.id === line.productId)
+                        if (product) setQty(product, next)
+                      }}
+                      onBlur={(event) => {
+                        const raw = event.currentTarget.value
+                        setQtyDraft((current) => {
+                          if (!(line.productId in current)) return current
+                          const next = { ...current }
+                          delete next[line.productId]
+                          return next
+                        })
+                        commitLineQty(line, raw)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.currentTarget.blur()
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Remove ${line.name}`}
+                      disabled={!registerOpen}
+                      onClick={() => removeLine(line.productId)}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
                 </div>
               ))
             )}
@@ -952,6 +1837,12 @@ function Desk({
                   {selectedCustomer.address ? (
                     <p className="text-muted-foreground">{selectedCustomer.address}</p>
                   ) : null}
+                  <p className="text-muted-foreground">
+                    Outstanding {money(owed[selectedCustomer.id] ?? 0, business.currency)}
+                    {creditEnabled
+                      ? ` · available ${money(availableCredit(owed[selectedCustomer.id] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit), business.currency)}`
+                      : " · credit is off"}
+                  </p>
                 </Link>
                 <Button
                   type="button"
@@ -968,7 +1859,7 @@ function Desk({
               <p className="text-sm text-muted-foreground">No CRM customer matches that search.</p>
             ) : null}
             {customerMatches.length > 0 && !selectedCustomer ? (
-              <div className="overflow-hidden rounded-lg border" role="listbox">
+              <div className="max-h-40 overflow-y-auto rounded-lg border" role="listbox">
                 {customerMatches.map((customer, index) => (
                   <button
                     key={customer.id}
@@ -1078,8 +1969,13 @@ function Desk({
           <div className="flex shrink-0 flex-col gap-3">
           <div className="space-y-3">
             <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Select payment method</div>
-            <div className="grid grid-cols-3 gap-2">
-              {PAY_METHODS.map((option) => (
+            <div className="grid grid-cols-2 gap-2">
+              {PAY_METHODS.filter((option) => {
+                if (option.id === "cash") return acceptCash
+                if (option.id === "card") return acceptCard
+                if (option.id === "bank_transfer") return acceptBank
+                return creditEnabled && Boolean(customerId)
+              }).map((option) => (
                 <Button
                   key={option.id}
                   type="button"
@@ -1109,6 +2005,17 @@ function Desk({
           ) : null}
           {method === "bank_transfer" && registerOpen ? (
             <Input placeholder="Transfer reference" value={transferRef} onValueChange={setTransferRef} />
+          ) : null}
+          {method === "on_account" && selectedCustomer ? (
+            <p className="text-sm text-muted-foreground">
+              This sale uses {money(availableCredit(owed[selectedCustomer.id] ?? 0, Number(selectedCustomer.credit_limit ?? 0), maxCreditLimit), business.currency)} of available credit.
+            </p>
+          ) : null}
+          {offline || pendingSales > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {offline ? "Offline. " : ""}
+              {pendingSales > 0 ? `${pendingSales} sale${pendingSales === 1 ? "" : "s"} waiting to sync.` : "Sales will sync when you reconnect."}
+            </p>
           ) : null}
           </div>
         </CardContent>
@@ -1150,6 +2057,105 @@ function Desk({
           )}
         </div>
       </Card>
+
+      <Dialog
+        open={imeiProduct !== null}
+        onOpenChange={(next) => {
+          if (next) return
+          setImeiProduct(null)
+          setImeiScan("")
+          setScanError("")
+        }}
+      >
+        <DialogContent className="sm:max-w-md" initialFocus={imeiScanRef} finalFocus={searchRef}>
+          <DialogHeader>
+            <DialogTitle>{imeiProduct?.name ?? "Choose IMEI"}</DialogTitle>
+            <DialogDescription>Scan or choose the IMEI of the phone being sold.</DialogDescription>
+          </DialogHeader>
+          <Input
+            ref={imeiScanRef}
+            aria-label="Scan IMEI"
+            value={imeiScan}
+            aria-invalid={scanError ? true : undefined}
+            onValueChange={(value) => {
+              setImeiScan(value)
+              setScanError("")
+            }}
+            placeholder="Scan or type an IMEI"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || !imeiProduct) return
+              event.preventDefault()
+              const [imei] = parseImeis(imeiScan)
+              if (imei && addImeiToCart(imeiProduct, imei)) return
+              event.currentTarget.select()
+            }}
+          />
+          {scanError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {scanError}
+            </p>
+          ) : null}
+          <div className="grid max-h-64 gap-2 overflow-y-auto">
+            {imeis
+              .filter((unit) => unit.product_id === imeiProduct?.id && unit.location_id === selected?.warehouse_id && unit.imei)
+              .map((unit) => (
+                <button
+                  key={unit.imei}
+                  type="button"
+                  className="rounded-md border px-3 py-2 text-left text-sm hover:bg-muted"
+                  onClick={() => {
+                    if (imeiProduct && unit.imei) addImeiToCart(imeiProduct, unit.imei)
+                  }}
+                >
+                  {unit.imei}
+                </button>
+              ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={variantParent !== null} onOpenChange={(next) => { if (!next) setVariantParent(null) }}>
+        <DialogContent className="sm:max-w-md" finalFocus={() => imeiScanRef.current ?? searchRef.current}>
+          <DialogHeader>
+            <DialogTitle>{variantParent?.name ?? "Choose variant"}</DialogTitle>
+            <DialogDescription>Select an active variant with stock at this register.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            {products
+              .filter(
+                (item) =>
+                  item.parent_id === variantParent?.id &&
+                  item.status === "active" &&
+                  !blockedHere(item.id) &&
+                  (sellBelowZero || (stock.get(item.id) ?? 0) > 0),
+              )
+              .map((variant) => {
+                const onHand = stock.get(variant.id) ?? 0
+                const line = cart.find((item) => item.productId === variant.id)
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    className="flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm hover:bg-muted"
+                    onClick={() => {
+                      addSellable(variant, (line?.quantity ?? 0) + 1)
+                      setVariantParent(null)
+                    }}
+                  >
+                    <span>
+                      <span className="font-medium">{variant.name}</span>
+                      <span className="block text-muted-foreground">
+                        {variant.sku}
+                        {variant.barcode ? ` · ${variant.barcode}` : ""} · {quantity(onHand)} on hand
+                      </span>
+                    </span>
+                    <span className="tabular-nums">{money(Number(variant.price), business.currency)}</span>
+                  </button>
+                )
+              })}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -40,7 +40,7 @@ export default function SecurityPage() {
       <Card>
         <CardHeader>
           <CardTitle>Sign-in</CardTitle>
-          <CardDescription>Password changes apply after Supabase Auth is connected.</CardDescription>
+          <CardDescription>Password changes are not available from this page yet. Use the sign-in email flow if you need to reset a password.</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -63,7 +63,7 @@ export default function SecurityPage() {
           </FieldGroup>
         </CardContent>
         <CardFooter>
-          <Button type="button">Update security</Button>
+          <Button type="button" disabled>Update security</Button>
         </CardFooter>
       </Card>
     </div>

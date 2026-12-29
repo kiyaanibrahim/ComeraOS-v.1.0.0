@@ -10,11 +10,11 @@ import {
   LayoutDashboardIcon,
   MonitorIcon,
   MoreHorizontalIcon,
+  PackageIcon,
   PieChartIcon,
   PlusIcon,
   ScrollTextIcon,
   Settings2Icon,
-  ShoppingCartIcon,
   Trash2Icon,
   TruckIcon,
   UsersIcon,
@@ -40,6 +40,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/sonner"
+import { useShellData, useShellShortcuts } from "@/components/shell/shell-data"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { coreNav } from "@/lib/nav"
 import { createClient } from "@/lib/supabase/client"
 
@@ -47,17 +49,16 @@ type Shortcut = { label: string; path: string }
 
 const defaults: Shortcut[] = [
   { label: "POS", path: "pos" },
-  { label: "Orders", path: "orders" },
+  { label: "Products", path: "products" },
   { label: "Inventory", path: "inventory" },
 ]
 
 const sectionIcons: Record<string, LucideIcon> = {
   Home: LayoutDashboardIcon,
   "Point of Sale": MonitorIcon,
-  "Online orders": ShoppingCartIcon,
-  Sales: ShoppingCartIcon,
   Customers: UsersIcon,
   Procurement: TruckIcon,
+  Products: PackageIcon,
   Inventory: BoxesIcon,
   Financials: LandmarkIcon,
   Analytics: PieChartIcon,
@@ -76,11 +77,14 @@ function shortcutIcon(path: string) {
 export function NavShortcuts({ businessKey }: { businessKey: string }) {
   const pathname = usePathname()
   const { isMobile } = useSidebar()
-  const [businessId, setBusinessId] = useState<string | null>(null)
-  const [saved, setSaved] = useState<Shortcut[] | null>(null)
-  const [customized, setCustomized] = useState(false)
+  const seeded = useShellShortcuts(businessKey)
+  const shellData = useShellData()
+  const category = categoryForBusiness(businessKey, shellData.businesses, shellData.business?.record)
+  const [businessId, setBusinessId] = useState<string | null>(seeded.businessId)
+  const [saved, setSaved] = useState<Shortcut[] | null>(seeded.customized ? seeded.shortcuts : [])
+  const [customized, setCustomized] = useState(seeded.customized)
   const visible = customized ? (saved ?? []).filter((item) => item.path) : defaults
-  const pages = coreNav(businessKey).flatMap((section) =>
+  const pages = coreNav(businessKey, category).flatMap((section) =>
     section.items.flatMap((item) => {
       const prefix = `/app/${businessKey}/`
       if (!item.href.startsWith(prefix)) return []
@@ -117,8 +121,14 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   }, [businessKey])
 
   useEffect(() => {
+    if (seeded.businessId) {
+      setBusinessId(seeded.businessId)
+      setCustomized(seeded.customized)
+      setSaved(seeded.customized ? seeded.shortcuts : [])
+      return
+    }
     void load()
-  }, [load])
+  }, [load, seeded.businessId, seeded.customized, seeded.shortcuts])
 
   async function persist(next: Shortcut[]) {
     if (!businessId) return
@@ -144,7 +154,7 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   return (
     <SidebarGroup className="group-data-[collapsible=icon]:hidden">
       <SidebarGroupLabel>Shortcuts</SidebarGroupLabel>
-      <SidebarMenu>
+      <SidebarMenu className="gap-1">
         {visible.map((item) => (
           <SidebarMenuItem key={item.path}>
             <SidebarMenuButton isActive={pathname === `/app/${businessKey}/${item.path}`} render={<Link href={`/app/${businessKey}/${item.path}`} />}>

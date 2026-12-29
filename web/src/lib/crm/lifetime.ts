@@ -1,3 +1,5 @@
+import { formatInZone } from "@/lib/zoned-time"
+
 export type CustomerRecord = {
   id: string
   name: string
@@ -6,6 +8,7 @@ export type CustomerRecord = {
   notes: string | null
   status: string
   address: string | null
+  credit_limit: number
   customer_type: string
   created_at: string
   updated_at: string
@@ -59,15 +62,14 @@ export function initials(name: string) {
   return parts.map((part) => part.charAt(0).toUpperCase()).join("")
 }
 
-export function stamp(value: string | null) {
-  if (!value) return "—"
-  return new Date(value).toLocaleString("en-US", {
+export function stamp(value: string | null, timeZone?: string) {
+  return formatInZone(value, timeZone, {
     month: "numeric",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  })
+  }, "en-US")
 }
 
 export function lineSummary(lines: { quantity: number; description: string }[]) {

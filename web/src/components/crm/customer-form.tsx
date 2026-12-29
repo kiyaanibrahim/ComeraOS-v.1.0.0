@@ -30,10 +30,11 @@ export type CustomerDraft = {
   email: string
   address: string
   notes: string
+  credit_limit: string
   status: "active" | "inactive"
 }
 
-export function emptyCustomer(): CustomerDraft {
+export function emptyCustomer(creditLimit = "0"): CustomerDraft {
   return {
     name: "",
     customer_type: "individual",
@@ -41,6 +42,7 @@ export function emptyCustomer(): CustomerDraft {
     email: "",
     address: "",
     notes: "",
+    credit_limit: creditLimit,
     status: "active",
   }
 }
@@ -60,6 +62,7 @@ export function CustomerFormDialog({
   draft,
   pending,
   error,
+  creditNote,
   onOpenChange,
   onSubmit,
 }: {
@@ -67,6 +70,7 @@ export function CustomerFormDialog({
   draft: CustomerDraft
   pending: boolean
   error: string | null
+  creditNote?: string
   onOpenChange: (open: boolean) => void
   onSubmit: (draft: CustomerDraft) => void
 }) {
@@ -155,6 +159,17 @@ export function CustomerFormDialog({
               value={form.address}
               onChange={(event) => setForm({ ...form, address: event.target.value })}
             />
+          </Field>
+          <Field id="customer-credit" label="Credit limit" className="sm:col-span-2">
+            <Input
+              id="customer-credit"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.credit_limit}
+              onChange={(event) => setForm({ ...form, credit_limit: event.target.value })}
+            />
+            {creditNote ? <p className="text-sm text-muted-foreground">{creditNote}</p> : null}
           </Field>
           <Field id="customer-notes" label="Notes" className="sm:col-span-2">
             <Textarea

@@ -13,6 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { createClient } from "@/lib/supabase/server"
+import { PageSkeleton } from "@/components/ui/skeleton"
 
 const links = [
   { href: "/app/account/personal", label: "Personal Information" },
@@ -32,7 +33,7 @@ function initials(name: string) {
 
 export default function AccountPage() {
   return (
-    <Suspense fallback={<div className="h-40 animate-pulse rounded-xl bg-muted" />}>
+    <Suspense fallback={<PageSkeleton />}>
       <AccountContent />
     </Suspense>
   )

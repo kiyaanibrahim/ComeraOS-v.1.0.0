@@ -6,9 +6,12 @@ export type Business = {
   openOrders: number
   staff: number
   billingStatus: string
+  companyId?: string
+  company?: string
+  retailCategory?: string | null
 }
 
-export function presentBusiness(row: { slug: string; name: string }): Business {
+export function presentBusiness(row: { slug: string; name: string; retail_category?: string | null }): Business {
   return {
     id: row.slug,
     name: row.name,
@@ -17,6 +20,7 @@ export function presentBusiness(row: { slug: string; name: string }): Business {
     openOrders: 0,
     staff: 1,
     billingStatus: "Current",
+    retailCategory: row.retail_category ?? null,
   }
 }
 
@@ -29,10 +33,10 @@ export function slugFromName(name: string) {
   return base && base !== "demo" ? base : "business"
 }
 
-export function formatMoney(value: number) {
+export function formatMoney(value: number, currency = "MVR") {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "USD",
+    currency: currency || "MVR",
     maximumFractionDigits: 0,
   }).format(value)
 }

@@ -1,11 +1,21 @@
-import { ModulePage } from "@/components/shell/ModulePage";
+import { Suspense } from "react"
 
-export default function Page() {
+import { ExpensesDesk } from "@/components/financials/expenses-desk"
+import { PageSkeleton } from "@/components/ui/skeleton"
+
+export default function Page({
+  params,
+}: {
+  params: Promise<{ businessId: string }>
+}) {
   return (
-    <ModulePage
-      section="Financials"
-      title="Expenses"
-      description="Operating expense capture, approval, and spend."
-    />
-  );
+    <Suspense fallback={<PageSkeleton />}>
+      <Screen params={params} />
+    </Suspense>
+  )
+}
+
+async function Screen({ params }: { params: Promise<{ businessId: string }> }) {
+  const { businessId } = await params
+  return <ExpensesDesk businessKey={businessId} />
 }

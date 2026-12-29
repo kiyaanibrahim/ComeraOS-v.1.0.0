@@ -1,11 +1,21 @@
-import { ModulePage } from "@/components/shell/ModulePage";
+import { Suspense } from "react"
 
-export default function Page() {
+import { CategoryDesk } from "@/components/products/category-desk"
+import { PageSkeleton } from "@/components/ui/skeleton"
+
+export default function Page({
+  params,
+}: {
+  params: Promise<{ businessId: string }>
+}) {
   return (
-    <ModulePage
-      section="Inventory"
-      title="Categories"
-      description="Taxonomy for products and catalogue browsing."
-    />
-  );
+    <Suspense fallback={<PageSkeleton />}>
+      <Desk params={params} />
+    </Suspense>
+  )
+}
+
+async function Desk({ params }: { params: Promise<{ businessId: string }> }) {
+  const { businessId } = await params
+  return <CategoryDesk businessKey={businessId} />
 }

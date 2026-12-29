@@ -15,6 +15,12 @@ dist/
 # supabase cli cache
 supabase/.temp/
 
+# local agent tooling
+.cursor/mcp.json
+.cursor/settings.json
+.agents/
+skills-lock.json
+
 # misc
 .DS_Store
 *.pem

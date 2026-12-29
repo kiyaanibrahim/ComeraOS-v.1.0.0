@@ -1,11 +1,13 @@
 "use client"
 
 import { useCallback, useEffect, useId, useState } from "react"
-import { Building2Icon, MoreHorizontal } from "lucide-react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { Briefcase, Building2Icon, MoreHorizontal, Store } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts"
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label as ChartLabel, PolarRadiusAxis, RadialBar, RadialBarChart, XAxis, YAxis } from "recharts"
 
+import { StatCard } from "@/components/analytics/stat-card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,8 +18,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
-import { Skeleton } from "@/components/ui/skeleton"
+import { DashboardSkeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   Card,
   CardContent,
@@ -45,19 +48,33 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/sonner"
 import { formatMoney, slugFromName } from "@/lib/businesses"
+import { defaultBusinessLocale } from "@/lib/business-locale"
+import { dayLabel, shiftDay, zonedParts } from "@/lib/home-analytics"
+import { ensureRetailIndustry } from "@/lib/industries"
+import { CompanyRegister } from "@/components/company-register"
+import { CompanySettings } from "@/components/company-settings"
 import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
+import { percentChange } from "@/lib/stat-series"
+import { parsePortfolioSnapshot, type PortfolioSnapshot } from "@/lib/portfolio-snapshot"
 import { createClient } from "@/lib/supabase/client"
+import { finishBusinessStorageWipe, removeBusinessStorage } from "@/lib/storage"
+import { isNameTaken, uniqueBusinessMessage } from "@/lib/unique-name"
 
 type BusinessRow = {
   id: string
   name: string
   slug: string
+  industryId: string | null
+  timezone: string
+  currency: string
 }
 
-type OrganizationCard = {
+type CompanyCard = {
   id: string
   name: string
+  kind: string
   ownerId: string
+  plan: string
   businesses: BusinessRow[]
 }
 
@@ -69,15 +86,46 @@ type Place = {
   is_active: boolean
 }
 
+function usePortfolioTransition() {
+  const reduceMotion = useReducedMotion()
+  return reduceMotion ? { duration: 0 } : { type: "spring" as const, bounce: 0.12, duration: 0.48 }
+}
+
 function countLabel(count: number, singular: string, plural: string) {
   return `${count} ${count === 1 ? singular : plural}`
+}
+
+type Member = {
+  user_id: string
+  business_id: string
+}
+
+function scopedCompanies(companies: CompanyCard[], companyId: string, businessId: string) {
+  return companies
+    .filter((company) => companyId === "all" || company.id === companyId)
+    .map((company) => ({
+      ...company,
+      businesses: company.businesses.filter((business) => businessId === "all" || business.id === businessId),
+    }))
+    .filter((company) => businessId === "all" || company.businesses.length > 0)
 }
 
 function sellingPlaces(places: Place[], businessId: string) {
   return places.filter((place) => place.business_id === businessId && (place.kind === "store" || place.kind === "site"))
 }
 
+function companySetupComplete(company: CompanyCard, places: Place[], registerIds: string[]) {
+  const registers = new Set(registerIds)
+  return company.businesses.some((business) => {
+    const locations = places.filter((place) => place.business_id === business.id)
+    const hasStore = locations.some((place) => place.kind === "store" || place.kind === "site")
+    const hasWarehouse = locations.some((place) => place.kind === "warehouse")
+    return hasStore && hasWarehouse && registers.has(business.id)
+  })
+}
+
 type CompletedSale = {
+  id: string
   business_id: string
   location_id: string | null
   register_id: string | null
@@ -86,15 +134,18 @@ type CompletedSale = {
   customer_id: string | null
 }
 
+type SaleReturn = {
+  business_id: string
+  order_id: string
+  amount: number
+  created_at: string
+}
+
 type Period = "today" | "week" | "month"
 
-const sliceColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"]
+const chartInk = "var(--foreground)"
 
-const compareChartConfig = {
-  sales: { label: "Sales", color: "var(--chart-1)" },
-} satisfies ChartConfig
-
-function MetricSpark({ values, color }: { values: number[]; color: string }) {
+function MetricSpark({ values, color, line = false }: { values: number[]; color: string; line?: boolean }) {
   const config = { value: { label: "Value", color } } satisfies ChartConfig
   const data = values.map((value, index) => ({ index, value }))
   const fillId = `spark-${useId().replace(/:/g, "")}`
@@ -103,8 +154,8 @@ function MetricSpark({ values, color }: { values: number[]; color: string }) {
   const span = high - low
   const pad = span > 0 ? span * 0.35 : Math.abs(high) * 0.12 || 1
   return (
-    <ChartContainer config={config} className="aspect-auto h-12 w-24 shrink-0">
-      <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+    <ChartContainer config={config} className={line ? "aspect-auto h-6 w-full min-w-0 shrink" : "aspect-auto h-12 w-24 shrink-0"}>
+      <AreaChart data={data} margin={line ? { top: 2, right: 1, left: 1, bottom: 2 } : { top: 4, right: 0, left: 0, bottom: 0 }}>
         <defs>
           <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="var(--color-value)" stopOpacity={0.45} />
@@ -112,74 +163,82 @@ function MetricSpark({ values, color }: { values: number[]; color: string }) {
           </linearGradient>
         </defs>
         <YAxis hide domain={[low - pad, high + pad]} />
-        <Area dataKey="value" type="monotone" fill={`url(#${fillId})`} stroke="var(--color-value)" strokeWidth={2} dot={false} isAnimationActive={false} />
+        <Area
+          dataKey="value"
+          type="monotone"
+          fill={line ? "none" : `url(#${fillId})`}
+          stroke="var(--color-value)"
+          strokeWidth={line ? 1.5 : 2}
+          dot={false}
+          isAnimationActive={false}
+        />
       </AreaChart>
     </ChartContainer>
   )
 }
 
-function TrendBadge({ trend }: { trend: { label: string; tone: TrendTone } | null }) {
-  if (!trend) return null
-  if (trend.tone === "positive") return <Badge variant="positive">{trend.label}</Badge>
-  if (trend.tone === "problem") return <Badge variant="destructive">{trend.label}</Badge>
-  return <Badge variant="outline" className="border-transparent bg-amber-400/15 text-amber-400">{trend.label}</Badge>
-}
-
-function localDayKey(date: Date) {
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  const day = String(date.getDate()).padStart(2, "0")
-  return `${date.getFullYear()}-${month}-${day}`
-}
-
-function startOfLocalDay(date = new Date()) {
-  const next = new Date(date)
-  next.setHours(0, 0, 0, 0)
-  return next
-}
-
-function periodStart(period: Period) {
-  const start = startOfLocalDay()
-  if (period === "week") start.setDate(start.getDate() - 6)
-  if (period === "month") start.setDate(start.getDate() - 29)
-  return start
-}
-
-function periodDays(period: Period) {
-  const count = period === "today" ? 1 : period === "week" ? 7 : 30
-  const days: { day: string; label: string }[] = []
-  for (let offset = count - 1; offset >= 0; offset -= 1) {
-    const date = startOfLocalDay()
-    date.setDate(date.getDate() - offset)
-    days.push({
-      day: localDayKey(date),
-      label: date.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-    })
-  }
-  return days
-}
-
-function periodLength(period: Period) {
+function periodCount(period: Period) {
   return period === "today" ? 1 : period === "week" ? 7 : 30
 }
 
-function previousStart(period: Period) {
-  const start = periodStart(period)
-  start.setDate(start.getDate() - periodLength(period))
-  return start
+function periodWindow(period: Period, timeZone: string, now = Date.now()) {
+  const count = periodCount(period)
+  const today = zonedParts(now, timeZone).day
+  return {
+    start: shiftDay(today, 1 - count),
+    end: today,
+    priorStart: shiftDay(today, 1 - count * 2),
+    priorEnd: shiftDay(today, -count),
+  }
 }
 
-function salesInPeriod(sales: CompletedSale[], period: Period) {
-  const start = periodStart(period).getTime()
-  return sales.filter((sale) => new Date(sale.created_at).getTime() >= start)
+function dayInZone(createdAt: string, timeZone: string) {
+  return zonedParts(createdAt, timeZone).day
 }
 
-function salesBetween(sales: CompletedSale[], start: Date, end: Date) {
-  const from = start.getTime()
-  const to = end.getTime()
-  return sales.filter((sale) => {
-    const time = new Date(sale.created_at).getTime()
-    return time >= from && time < to
+function zoneMap(businesses: BusinessRow[]) {
+  return new Map(businesses.map((business) => [business.id, business.timezone || "Indian/Maldives"]))
+}
+
+function rowsInWindow<T extends { business_id: string; created_at: string }>(
+  rows: T[],
+  zones: Map<string, string>,
+  period: Period,
+  which: "current" | "prior",
+) {
+  return rows.filter((row) => {
+    const zone = zones.get(row.business_id) || "Indian/Maldives"
+    const window = periodWindow(period, zone)
+    const day = dayInZone(row.created_at, zone)
+    const start = which === "current" ? window.start : window.priorStart
+    const end = which === "current" ? window.end : window.priorEnd
+    return day >= start && day <= end
   })
+}
+
+function rowsOnDay<T extends { business_id: string; created_at: string }>(
+  rows: T[],
+  day: string,
+  zones: Map<string, string>,
+) {
+  return rows.filter((row) => dayInZone(row.created_at, zones.get(row.business_id) || "Indian/Maldives") === day)
+}
+
+function chartDaysFor(businesses: BusinessRow[], period: Period) {
+  const span: Period = period === "today" ? "week" : period
+  const zones = businesses.length ? [...new Set(businesses.map((business) => business.timezone || "Indian/Maldives"))] : ["Indian/Maldives"]
+  const keys = new Set<string>()
+  for (const zone of zones) {
+    const window = periodWindow(span, zone)
+    for (let day = window.start; day <= window.end; day = shiftDay(day, 1)) keys.add(day)
+  }
+  return [...keys].sort().map((day) => ({ day, label: dayLabel(day) }))
+}
+
+function netAmount(sales: CompletedSale[], returns: SaleReturn[]) {
+  const gross = sales.reduce((sum, sale) => sum + Number(sale.total), 0)
+  const refunded = returns.reduce((sum, entry) => sum + Number(entry.amount), 0)
+  return gross - refunded
 }
 
 function totalSales(sales: CompletedSale[]) {
@@ -190,39 +249,129 @@ function customerCount(sales: CompletedSale[]) {
   return new Set(sales.map((sale) => sale.customer_id).filter((id) => id !== null)).size
 }
 
-type TrendTone = "positive" | "attention" | "problem"
-
-function trendLine(current: number, previous: number) {
-  if (current === 0 && previous === 0) return null
-  if (previous <= 0) return { label: "Up", tone: "positive" as TrendTone }
-  const ratio = (current - previous) / previous
-  const percent = Math.abs(Math.round(ratio * 100))
-  if (ratio >= 0) {
-    return { label: percent === 0 ? "0%" : percent > 999 ? "Up" : `+${percent}%`, tone: "positive" as TrendTone }
-  }
-  return {
-    label: percent > 999 ? "Down" : `-${percent}%`,
-    tone: (ratio > -0.2 ? "attention" : "problem") as TrendTone,
-  }
+function portfolioZone(businesses: BusinessRow[]) {
+  const zones = [...new Set(businesses.map((business) => business.timezone).filter(Boolean))]
+  return zones[0] || "Indian/Maldives"
 }
 
-function greeting(displayName: string) {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const hourText = new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    hourCycle: "h23",
-    timeZone: zone,
-  }).format(new Date())
-  const hour = Number(hourText)
+function portfolioCurrency(businesses: BusinessRow[]) {
+  const currencies = [...new Set(businesses.map((business) => business.currency).filter(Boolean))]
+  return currencies.length === 1 ? currencies[0] : "MVR"
+}
+
+function zoneClock(timeZone: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("en-US", { ...options, timeZone })
+}
+
+function zoneDateLabel(timeZone: string) {
+  const parts = zoneClock(timeZone, { weekday: "short", month: "short", day: "numeric" }).formatToParts(new Date())
+  const weekday = parts.find((part) => part.type === "weekday")?.value ?? ""
+  const month = parts.find((part) => part.type === "month")?.value ?? ""
+  const day = parts.find((part) => part.type === "day")?.value ?? ""
+  return `${weekday}, ${month} ${day}`.toUpperCase()
+}
+
+function greeting(displayName: string, timeZone: string) {
+  const hour = Number(zoneClock(timeZone, { hour: "numeric", hourCycle: "h23" }).format(new Date()))
   const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
   const name = displayName.trim()
   return name ? `${hello}, ${name}` : hello
 }
 
-function locationSpark(sales: CompletedSale[], locationId: string, period: Period) {
-  const days = periodDays(period === "today" ? "week" : period)
+function locationSpark(
+  sales: CompletedSale[],
+  returns: SaleReturn[],
+  orderLocation: Map<string, string | null>,
+  locationId: string,
+  period: Period,
+  timeZone: string,
+) {
+  const days = chartDaysFor([{ id: "", name: "", slug: "", industryId: null, timezone: timeZone, currency: "MVR" }], period)
   return days.map((day) =>
-    totalSales(sales.filter((sale) => sale.location_id === locationId && localDayKey(new Date(sale.created_at)) === day.day)),
+    netAmount(
+      sales.filter((sale) => sale.location_id === locationId && dayInZone(sale.created_at, timeZone) === day.day),
+      returns.filter(
+        (entry) => orderLocation.get(entry.order_id) === locationId && dayInZone(entry.created_at, timeZone) === day.day,
+      ),
+    ),
+  )
+}
+
+const registerOverdueMs = 18 * 60 * 60 * 1000
+
+function registerTag(openedAt: string | undefined) {
+  if (!openedAt) return { label: "Closed", variant: "secondary" as const }
+  if (Date.now() - Date.parse(openedAt) >= registerOverdueMs) return { label: "Overdue", variant: "warning" as const }
+  return { label: "Open", variant: "positive" as const }
+}
+
+function businessWindow(business: BusinessRow, sales: CompletedSale[], returns: SaleReturn[], period: Period) {
+  const zones = zoneMap([business])
+  const businessSales = sales.filter((sale) => sale.business_id === business.id)
+  const businessReturns = returns.filter((entry) => entry.business_id === business.id)
+  const orderLocation = new Map(businessSales.map((sale) => [sale.id, sale.location_id]))
+  return {
+    businessSales,
+    businessReturns,
+    orderLocation,
+    windowSales: rowsInWindow(businessSales, zones, period, "current"),
+    windowReturns: rowsInWindow(businessReturns, zones, period, "current"),
+  }
+}
+
+function LocationTable({
+  business,
+  places,
+  sales,
+  returns,
+  period,
+  registerOpened,
+}: {
+  business: BusinessRow
+  places: Place[]
+  sales: CompletedSale[]
+  returns: SaleReturn[]
+  period: Period
+  registerOpened: Record<string, string>
+}) {
+  const locations = sellingPlaces(places, business.id)
+  const { businessSales, businessReturns, orderLocation, windowSales, windowReturns } = businessWindow(business, sales, returns, period)
+  if (locations.length === 0) return <p className="text-sm text-muted-foreground">No locations yet.</p>
+  return (
+    <div className="flex flex-col">
+      <div
+        className="grid items-center gap-x-2 pb-2 text-xs text-muted-foreground"
+        style={{ gridTemplateColumns: "minmax(0, 1fr) 5.75rem 4.5rem 5.5rem" }}
+      >
+        <span>Store</span>
+        <span className="text-center">Register</span>
+        <span>Sales</span>
+        <span />
+      </div>
+      {locations.map((place) => {
+        const placeSales = windowSales.filter((sale) => sale.location_id === place.id)
+        const placeReturns = windowReturns.filter((entry) => orderLocation.get(entry.order_id) === place.id)
+        const tag = registerTag(registerOpened[place.id])
+        return (
+          <div
+            key={place.id}
+            className="grid items-center gap-x-2 border-t border-foreground/10 py-2"
+            style={{ gridTemplateColumns: "minmax(0, 1fr) 5.75rem 4.5rem 5.5rem" }}
+          >
+            <span className="truncate text-sm font-medium">{place.name}</span>
+            <span className="flex justify-center">
+              <Badge variant={tag.variant}>{tag.label}</Badge>
+            </span>
+            <span className="text-sm tabular-nums">{formatMoney(netAmount(placeSales, placeReturns), business.currency)}</span>
+            <MetricSpark
+              line
+              values={locationSpark(businessSales, businessReturns, orderLocation, place.id, period, business.timezone || "Indian/Maldives")}
+              color={chartInk}
+            />
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -230,197 +379,287 @@ function BusinessSnapshot({
   business,
   places,
   sales,
+  returns,
   period,
+  registerOpened,
 }: {
   business: BusinessRow
   places: Place[]
   sales: CompletedSale[]
+  returns: SaleReturn[]
   period: Period
+  registerOpened: Record<string, string>
 }) {
   const locations = sellingPlaces(places, business.id)
-  const windowSales = salesInPeriod(
-    sales.filter((sale) => sale.business_id === business.id),
-    period,
-  )
+  const { windowSales, windowReturns } = businessWindow(business, sales, returns, period)
   const tiles = [
-    { label: "Sales", value: formatMoney(totalSales(windowSales)) },
+    { label: "Sales", value: formatMoney(netAmount(windowSales, windowReturns), business.currency) },
     { label: "Orders", value: String(windowSales.length) },
     { label: "Customers", value: String(customerCount(windowSales)) },
   ]
+  const transition = usePortfolioTransition()
   return (
-    <li className="flex flex-col gap-3">
-      <div className="min-w-0">
-        <Link href={`/app/${business.slug}`} className="font-medium hover:underline">
-          {business.name}
-        </Link>
-        <p className="text-sm text-muted-foreground">{countLabel(locations.length, "Location", "Locations")}</p>
-      </div>
-      {locations.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No locations yet.</p>
-      ) : (
-        <ul className="flex flex-col">
-          {locations.map((place) => {
-            const placeSales = windowSales.filter((sale) => sale.location_id === place.id)
-            return (
-              <li key={place.id} className="flex items-center justify-between gap-3 border-t py-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{place.name}</span>
-                    <Badge variant={place.is_active ? "positive" : "outline"}>{place.is_active ? "Active" : "Inactive"}</Badge>
-                  </div>
-                  <p className="text-sm text-muted-foreground">Sales: {formatMoney(totalSales(placeSales))}</p>
+    <motion.li
+      layout
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      transition={transition}
+    >
+      <Card size="sm" className="gap-0 bg-muted/30">
+        <div className="relative px-(--card-spacing) pb-(--card-spacing)">
+          <Link
+            href={`/app/${business.slug}`}
+            aria-label={`Open ${business.name}`}
+            style={{ top: "calc(var(--card-spacing) * -1)" }}
+            className="absolute inset-x-0 bottom-0 rounded-t-xl outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+          <div className="pointer-events-none relative flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
+            <div>
+              <div className="flex items-center gap-1">
+                <p className="text-base font-medium">{business.name}</p>
+                <div className="pointer-events-auto">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${business.name} actions`} />}
+                    >
+                      <MoreHorizontal />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-max! whitespace-nowrap">
+                      <DropdownMenuItem render={<Link href={`/app/${business.slug}/settings`} />}>
+                        Business settings
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
-                <MetricSpark values={locationSpark(sales, place.id, period)} color="var(--chart-1)" />
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <div className="grid grid-cols-3 gap-2">
-        {tiles.map((tile) => (
-          <Card key={tile.label} size="sm">
-            <CardHeader>
-              <CardDescription>{tile.label}</CardDescription>
-              <CardTitle className="tabular-nums">{tile.value}</CardTitle>
-            </CardHeader>
-          </Card>
-        ))}
-      </div>
-    </li>
+              </div>
+              <p className="text-sm text-muted-foreground">{countLabel(locations.length, "location", "locations")}</p>
+            </div>
+            <div className="flex shrink-0 items-stretch">
+              {tiles.map((tile) => (
+                <div key={tile.label} className="flex w-24 flex-col justify-center border-l border-foreground/10 px-3">
+                  <p className="text-xs text-muted-foreground">{tile.label}</p>
+                  <p className="text-sm font-medium tabular-nums">{tile.value}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="border-t border-foreground/10 px-(--card-spacing) pt-(--card-spacing)">
+          <LocationTable
+            business={business}
+            places={places}
+            sales={sales}
+            returns={returns}
+            period={period}
+            registerOpened={registerOpened}
+          />
+        </div>
+      </Card>
+    </motion.li>
   )
 }
 
 function PortfolioSummary({
   ready,
   displayName,
-  organizations,
+  companies,
   sales,
+  returns,
   places,
-  staffCount,
+  members,
   period,
   onPeriod,
+  companyId,
+  businessId,
+  onCompany,
+  onBusiness,
 }: {
   ready: boolean
   displayName: string
-  organizations: OrganizationCard[]
+  companies: CompanyCard[]
   sales: CompletedSale[]
+  returns: SaleReturn[]
   places: Place[]
-  staffCount: number
+  members: Member[]
   period: Period
   onPeriod: (period: Period) => void
+  companyId: string
+  businessId: string
+  onCompany: (companyId: string) => void
+  onBusiness: (businessId: string) => void
 }) {
+  const transition = usePortfolioTransition()
 
-  if (!ready) {
-    return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-24 w-full" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Skeleton className="h-28" />
-          <Skeleton className="h-28" />
-          <Skeleton className="h-28" />
-          <Skeleton className="h-28" />
-        </div>
-        <Skeleton className="h-64" />
-      </div>
-    )
-  }
+  if (!ready) return <DashboardSkeleton />
 
-  const empty = organizations.length === 0
-  const businessCount = organizations.reduce((sum, organization) => sum + organization.businesses.length, 0)
-  const locationCount = places.filter((place) => place.kind === "store" || place.kind === "site").length
+  const listedCompanies = scopedCompanies(companies, companyId, businessId)
+  const listedBusinesses = listedCompanies.flatMap((company) => company.businesses)
+  const listedIds = new Set(listedBusinesses.map((business) => business.id))
+  const zones = zoneMap(listedBusinesses)
+  const clockZone = portfolioZone(listedBusinesses)
+  const moneyCode = portfolioCurrency(listedBusinesses)
+  const money = (value: number) => formatMoney(value, moneyCode)
+  const listedSales = sales.filter((sale) => listedIds.has(sale.business_id))
+  const listedReturns = returns.filter((entry) => listedIds.has(entry.business_id))
+  const orderLocation = new Map(listedSales.map((sale) => [sale.id, sale.location_id]))
+  const listedPlaces = places.filter((place) => listedIds.has(place.business_id))
+  const staffCount = new Set(members.filter((member) => listedIds.has(member.business_id)).map((member) => member.user_id)).size
+  const empty = companies.length === 0
+  const businessCount = listedCompanies.reduce((sum, company) => sum + company.businesses.length, 0)
+  const locationCount = listedPlaces.filter((place) => place.kind === "store" || place.kind === "site").length
   const overview = [
-    { label: "Organizations", value: organizations.length },
+    { label: "Companies", value: listedCompanies.filter((company) => company.kind === "company").length },
     { label: "Businesses", value: businessCount },
     { label: "Locations", value: locationCount },
     { label: "Staff", value: staffCount },
   ]
-  const windowSales = salesInPeriod(sales, period)
-  const earlierSales = salesBetween(sales, previousStart(period), periodStart(period))
+  const windowSales = rowsInWindow(listedSales, zones, period, "current")
+  const windowReturns = rowsInWindow(listedReturns, zones, period, "current")
+  const earlierSales = rowsInWindow(listedSales, zones, period, "prior")
+  const earlierReturns = rowsInWindow(listedReturns, zones, period, "prior")
+  const windowNet = netAmount(windowSales, windowReturns)
+  const earlierNet = netAmount(earlierSales, earlierReturns)
   const customers = customerCount(windowSales)
   const average = (rows: CompletedSale[]) => (rows.length === 0 ? 0 : totalSales(rows) / rows.length)
-  const chartDays = periodDays(period === "today" ? "week" : period)
-  const salesOnDay = (day: string) => sales.filter((sale) => localDayKey(new Date(sale.created_at)) === day)
+  const chartDays = chartDaysFor(listedBusinesses, period)
+  const salesOnDay = (day: string) => rowsOnDay(listedSales, day, zones)
+  const returnsOnDay = (day: string) => rowsOnDay(listedReturns, day, zones)
   const daily = (pick: (rows: CompletedSale[]) => number) => chartDays.map((day) => pick(salesOnDay(day.day)))
-  const companies = organizations.map((organization, index) => ({
+  const companySeries = listedCompanies.map((company, index) => ({
     key: `c${index}`,
-    name: organization.name,
-    fill: sliceColors[index % sliceColors.length],
-    ids: new Set(organization.businesses.map((business) => business.id)),
+    name: company.name,
+    fill: chartInk,
+    ids: new Set(company.businesses.map((business) => business.id)),
   }))
   const companyConfig = Object.fromEntries(
-    companies.map((company) => [company.key, { label: company.name, color: company.fill }]),
+    companySeries.map((company) => [company.key, { label: company.name, color: company.fill }]),
   ) satisfies ChartConfig
   const chartDaySet = new Set(chartDays.map((day) => day.day))
-  const chartSales = sales.filter((sale) => chartDaySet.has(localDayKey(new Date(sale.created_at))))
-  const companyTotal = (rows: CompletedSale[], ids: Set<string>) =>
-    rows.reduce((sum, sale) => (ids.has(sale.business_id) ? sum + Number(sale.total) : sum), 0)
-  const comparison = companies
-    .map((company) => ({ ...company, sales: companyTotal(chartSales, company.ids) }))
+  const chartSales = listedSales.filter((sale) => chartDaySet.has(dayInZone(sale.created_at, zones.get(sale.business_id) || "Indian/Maldives")))
+  const chartReturns = listedReturns.filter((entry) => chartDaySet.has(dayInZone(entry.created_at, zones.get(entry.business_id) || "Indian/Maldives")))
+  const companyNet = (saleRows: CompletedSale[], returnRows: SaleReturn[], ids: Set<string>) =>
+    netAmount(
+      saleRows.filter((sale) => ids.has(sale.business_id)),
+      returnRows.filter((entry) => ids.has(entry.business_id)),
+    )
+  const comparison = companySeries
+    .map((company) => ({ ...company, sales: companyNet(chartSales, chartReturns, company.ids) }))
     .filter((company) => company.sales > 0)
     .sort((left, right) => right.sales - left.sales)
+  const selectedBusiness = businessId === "all"
+    ? null
+    : listedCompanies.flatMap((company) => company.businesses).find((business) => business.id === businessId) ?? null
+  const radialSlices = selectedBusiness
+    ? sellingPlaces(listedPlaces, selectedBusiness.id).map((place, index) => ({
+        key: `l${index}`,
+        name: place.name,
+        sales: netAmount(
+          chartSales.filter((sale) => sale.location_id === place.id),
+          chartReturns.filter((entry) => orderLocation.get(entry.order_id) === place.id),
+        ),
+      }))
+    : comparison.map((company) => ({ key: company.key, name: company.name, sales: company.sales }))
+  const radialTotal = radialSlices.reduce((sum, slice) => sum + slice.sales, 0)
   const stacked = comparison.length === 0 ? [] : comparison
   const bars = chartDays.map((day) => {
     const daySales = salesOnDay(day.day)
+    const dayReturns = returnsOnDay(day.day)
     const row: Record<string, string | number> = { label: day.label }
-    for (const company of stacked) row[company.key] = companyTotal(daySales, company.ids)
+    for (const company of stacked) row[company.key] = companyNet(daySales, dayReturns, company.ids)
     return row
   })
-  const chartSpan = period === "today" ? "The last 7 days, every company you own." : "Each day in this period, every company you own."
+  const chartSpan = period === "today" ? "Today, with the last 7 days for context." : "Each day in this period."
   const metrics = [
     {
       label: "Sales",
-      value: formatMoney(totalSales(windowSales)),
-      trend: trendLine(totalSales(windowSales), totalSales(earlierSales)),
-      spark: daily(totalSales),
-      color: "var(--chart-1)",
+      value: money(windowNet),
+      delta: percentChange(windowNet, earlierNet),
+      spark: chartDays.map((day) => netAmount(salesOnDay(day.day), returnsOnDay(day.day))),
     },
     {
       label: "Orders",
       value: String(windowSales.length),
-      trend: trendLine(windowSales.length, earlierSales.length),
+      delta: percentChange(windowSales.length, earlierSales.length),
       spark: daily((rows) => rows.length),
-      color: "var(--chart-2)",
     },
     {
       label: "Customers",
       value: String(customers),
-      trend: trendLine(customers, customerCount(earlierSales)),
+      delta: percentChange(customers, customerCount(earlierSales)),
       spark: daily(customerCount),
-      color: "var(--chart-3)",
     },
     {
       label: "Average order",
-      value: formatMoney(average(windowSales)),
-      trend: trendLine(average(windowSales), average(earlierSales)),
+      value: money(average(windowSales)),
+      delta: percentChange(average(windowSales), average(earlierSales)),
       spark: daily(average),
-      color: "var(--chart-4)",
     },
   ]
+  const businessChoices = companyId === "all"
+    ? companies.flatMap((company) => company.businesses)
+    : (companies.find((company) => company.id === companyId)?.businesses ?? [])
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-col gap-4 py-8 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 py-8 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-4xl font-medium tracking-tight">{greeting(displayName)}</h1>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{zoneDateLabel(clockZone)}</p>
+          <h1 className="font-heading text-4xl font-medium tracking-tight">{greeting(displayName, clockZone)}</h1>
           <p className="text-sm text-muted-foreground">
             {empty ? "There is nothing to report yet." : "Here's how your companies are doing."}
           </p>
         </div>
         {empty ? null : (
-          <Tabs
-            value={period}
-            onValueChange={(value) => {
-              if (value === "today" || value === "week" || value === "month") onPeriod(value)
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="today">Today</TabsTrigger>
-              <TabsTrigger value="week">Week</TabsTrigger>
-              <TabsTrigger value="month">Month</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={companyId}
+              items={{ all: "All companies", ...Object.fromEntries(companies.map((company) => [company.id, company.name])) }}
+              onValueChange={(value) => onCompany(value ?? "all")}
+            >
+              <SelectTrigger aria-label="Company">
+                <Building2Icon />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all">All companies</SelectItem>
+                {companies.map((company) => (
+                  <SelectItem key={company.id} value={company.id}>{company.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={businessId}
+              items={{ all: "All businesses", ...Object.fromEntries(businessChoices.map((business) => [business.id, business.name])) }}
+              onValueChange={(value) => onBusiness(value ?? "all")}
+            >
+              <SelectTrigger aria-label="Business">
+                <Briefcase />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all">All businesses</SelectItem>
+                {businessChoices.map((business) => (
+                  <SelectItem key={business.id} value={business.id}>{business.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Tabs
+              value={period}
+              onValueChange={(value) => {
+                if (value === "today" || value === "week" || value === "month") onPeriod(value)
+              }}
+            >
+              <TabsList>
+                <TabsTrigger value="today">Today</TabsTrigger>
+                <TabsTrigger value="week">Week</TabsTrigger>
+                <TabsTrigger value="month">Month</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
         )}
       </div>
+      <motion.div layout className="flex flex-col gap-4" transition={transition}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {overview.map((item) => (
           <Card key={item.label}>
@@ -435,40 +674,47 @@ function PortfolioSummary({
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {metrics.map((metric) => (
-              <Card key={metric.label}>
-                <CardHeader className="flex flex-row items-start justify-between gap-3">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <CardDescription>{metric.label}</CardDescription>
-                    <CardTitle className="text-2xl tabular-nums">{metric.value}</CardTitle>
-                    <TrendBadge trend={metric.trend} />
-                  </div>
-                  <MetricSpark values={metric.spark} color={metric.color} />
-                </CardHeader>
-              </Card>
+              <StatCard
+                key={metric.label}
+                label={metric.label}
+                value={metric.value}
+                delta={metric.delta}
+                color={chartInk}
+                chart={{ kind: "area", values: metric.spark }}
+              />
             ))}
           </div>
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
+          <div className="grid items-stretch gap-4 lg:grid-cols-3">
+            <Card className="h-full lg:col-span-2">
               <CardHeader>
                 <CardTitle>Sales</CardTitle>
                 <CardDescription>{chartSpan}</CardDescription>
               </CardHeader>
-              <CardContent>
+              <CardContent className="flex min-h-0 flex-1 flex-col">
                 {stacked.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No completed sales in this period.</p>
                 ) : (
-                  <ChartContainer config={companyConfig} className="aspect-auto h-56 w-full">
-                    <BarChart data={bars} margin={{ left: 8, right: 8, top: 8 }} barCategoryGap="28%">
+                  <ChartContainer config={companyConfig} className="aspect-auto h-full min-h-56 w-full flex-1">
+                    <BarChart data={bars} margin={{ left: 0, right: 8, top: 8, bottom: 0 }} barCategoryGap="28%">
                       <CartesianGrid vertical={false} />
                       <XAxis
                         dataKey="label"
                         tickLine={false}
                         axisLine={false}
-                        tickMargin={8}
+                        tickMargin={12}
+                        height={32}
                         minTickGap={24}
                         interval="equidistantPreserveStart"
                       />
-                      <ChartTooltip content={<ChartTooltipContent formatter={(value) => formatMoney(Number(value))} />} />
+                      <YAxis
+                        tickLine={false}
+                        axisLine={false}
+                        tickMargin={4}
+                        width={56}
+                        allowDecimals={false}
+                        tickFormatter={(value) => money(Number(value))}
+                      />
+                      <ChartTooltip content={<ChartTooltipContent formatter={(value) => money(Number(value))} />} />
                       <ChartLegend content={<ChartLegendContent />} />
                       {stacked.map((company, index) => (
                         <Bar
@@ -484,154 +730,180 @@ function PortfolioSummary({
                 )}
               </CardContent>
             </Card>
-            <Card>
+            <Card className="h-full">
               <CardHeader>
-                <CardTitle>By company</CardTitle>
-                <CardDescription>Completed sales for each organization.</CardDescription>
+                <CardTitle>{selectedBusiness ? "By location" : "By company"}</CardTitle>
+                <CardDescription>
+                  {selectedBusiness ? "Completed sales for each location." : "Completed sales for each company."}
+                </CardDescription>
               </CardHeader>
-              <CardContent>
-                {comparison.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No completed sales in this period.</p>
+              <CardContent className="flex min-h-0 flex-1 flex-col">
+                {radialSlices.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {selectedBusiness ? "No locations yet." : "No completed sales in this period."}
+                  </p>
                 ) : (
-                  <ChartContainer config={compareChartConfig} className="aspect-auto w-full" style={{ height: Math.max(160, comparison.length * 40) }}>
-                    <BarChart data={comparison} layout="vertical" margin={{ left: 8, right: 16 }}>
-                      <XAxis type="number" hide />
-                      <YAxis
-                        type="category"
-                        dataKey="name"
-                        width={112}
-                        tickLine={false}
-                        axisLine={false}
-                        tickMargin={8}
-                        tickFormatter={(value) => (String(value).length > 16 ? `${String(value).slice(0, 15)}…` : String(value))}
-                      />
-                      <ChartTooltip content={<ChartTooltipContent hideLabel formatter={(value) => formatMoney(Number(value))} />} />
-                      <Bar dataKey="sales" radius={4}>
-                        {comparison.map((company) => (
-                          <Cell key={company.key} fill={company.fill} />
+                  <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-4">
+                    <ChartContainer
+                      config={{
+                        sales: { label: "Sales" },
+                        ...Object.fromEntries(radialSlices.map((slice) => [slice.key, { label: slice.name, color: chartInk }])),
+                      }}
+                      className="mx-auto aspect-square h-full max-h-56 min-h-40 w-full flex-1"
+                    >
+                      <RadialBarChart
+                        data={radialSlices.map((slice) => ({ key: slice.key, sales: slice.sales, fill: chartInk }))}
+                        startAngle={90}
+                        endAngle={-270}
+                        innerRadius="64%"
+                        outerRadius="92%"
+                      >
+                        <ChartTooltip
+                          cursor={false}
+                          content={<ChartTooltipContent hideLabel nameKey="key" formatter={(value) => money(Number(value))} />}
+                        />
+                        <PolarRadiusAxis tick={false} tickLine={false} axisLine={false}>
+                          <ChartLabel
+                            content={({ viewBox }) => {
+                              if (!viewBox || !("cx" in viewBox) || !("cy" in viewBox)) return null
+                              return (
+                                <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
+                                  <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-lg font-medium">
+                                    {money(radialTotal)}
+                                  </tspan>
+                                  {radialSlices.length === 1 ? (
+                                    <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 18} className="fill-muted-foreground text-xs">
+                                      {radialSlices[0].name}
+                                    </tspan>
+                                  ) : null}
+                                </text>
+                              )
+                            }}
+                          />
+                        </PolarRadiusAxis>
+                        <RadialBar dataKey="sales" background cornerRadius={8} />
+                      </RadialBarChart>
+                    </ChartContainer>
+                    {selectedBusiness && radialSlices.length > 1 ? (
+                      <ul className="mt-auto flex w-full flex-col gap-2 text-sm">
+                        {radialSlices.map((slice) => (
+                          <li key={slice.key} className="flex items-center justify-between gap-3">
+                            <span className="truncate">{slice.name}</span>
+                            <span className="shrink-0 tabular-nums">{money(slice.sales)}</span>
+                          </li>
                         ))}
-                      </Bar>
-                    </BarChart>
-                  </ChartContainer>
+                      </ul>
+                    ) : null}
+                  </div>
                 )}
               </CardContent>
             </Card>
           </div>
         </>
       )}
+      </motion.div>
     </section>
   )
 }
 
-export function BusinessPortfolio() {
+function applySnapshot(
+  snapshot: PortfolioSnapshot,
+  setCompanies: (value: CompanyCard[]) => void,
+  setDisplayName: (value: string) => void,
+  setCompletedSales: (value: CompletedSale[]) => void,
+  setSaleReturns: (value: SaleReturn[]) => void,
+  setPlaces: (value: Place[]) => void,
+  setMembers: (value: Member[]) => void,
+  setRegisterIds: (value: string[]) => void,
+  setRegisterOpened: (value: Record<string, string>) => void,
+) {
+  setDisplayName(snapshot.displayName)
+  setCompanies(snapshot.companies)
+  setCompletedSales(snapshot.sales)
+  setSaleReturns(snapshot.returns)
+  setPlaces(snapshot.places)
+  setMembers(snapshot.members)
+  setRegisterIds(snapshot.registerIds)
+  setRegisterOpened(snapshot.registerOpened)
+}
+
+export function BusinessPortfolio({
+  initialSetupId = null,
+  initialUserId = null,
+  initialSnapshot = null,
+  initialError = null,
+}: {
+  initialSetupId?: string | null
+  initialUserId?: string | null
+  initialSnapshot?: PortfolioSnapshot | null
+  initialError?: string | null
+}) {
+  const transition = usePortfolioTransition()
   const router = useRouter()
-  const [organizations, setOrganizations] = useState<OrganizationCard[]>([])
-  const [userId, setUserId] = useState<string | null>(null)
+  const [companies, setCompanies] = useState<CompanyCard[]>(initialSnapshot?.companies ?? [])
+  const [userId, setUserId] = useState<string | null>(initialUserId)
   const [adding, setAdding] = useState(false)
-  const [businessFor, setBusinessFor] = useState<OrganizationCard | null>(null)
+  const [addingKind, setAddingKind] = useState<"company" | "personal">("company")
+  const [settingsId, setSettingsId] = useState<string | null>(initialSetupId)
+  const [settingsWelcome, setSettingsWelcome] = useState(false)
+  const [settingsGuided, setSettingsGuided] = useState(false)
+  const [businessFor, setBusinessFor] = useState<CompanyCard | null>(null)
   const [name, setName] = useState("")
   const [pending, setPending] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
-  const [displayName, setDisplayName] = useState("")
-  const [completedSales, setCompletedSales] = useState<CompletedSale[]>([])
-  const [places, setPlaces] = useState<Place[]>([])
-  const [staffCount, setStaffCount] = useState(0)
+  const [loadError, setLoadError] = useState<string | null>(initialError)
+  const [ready, setReady] = useState(Boolean(initialSnapshot) || Boolean(initialError))
+  const [displayName, setDisplayName] = useState(initialSnapshot?.displayName ?? "")
+  const [completedSales, setCompletedSales] = useState<CompletedSale[]>(initialSnapshot?.sales ?? [])
+  const [saleReturns, setSaleReturns] = useState<SaleReturn[]>(initialSnapshot?.returns ?? [])
+  const [places, setPlaces] = useState<Place[]>(initialSnapshot?.places ?? [])
+  const [members, setMembers] = useState<Member[]>(initialSnapshot?.members ?? [])
+  const [registerIds, setRegisterIds] = useState<string[]>(initialSnapshot?.registerIds ?? [])
+  const [registerOpened, setRegisterOpened] = useState<Record<string, string>>(initialSnapshot?.registerOpened ?? {})
   const [period, setPeriod] = useState<Period>("today")
+  const [companyId, setCompanyId] = useState("all")
+  const [businessId, setBusinessId] = useState("all")
 
   const load = useCallback(async () => {
     const supabase = createClient()
-    const { data: auth } = await supabase.auth.getUser()
-    const signedIn = auth.user?.id ?? null
-    setUserId(signedIn)
-    const [organizationResult, profileResult] = await Promise.all([
-      supabase.from("organizations").select("id, name, owner_id").order("name"),
-      signedIn
-        ? supabase.from("profiles").select("display_name").eq("id", signedIn).maybeSingle()
-        : Promise.resolve({ data: null }),
+    const [{ data: claims }, snapshot] = await Promise.all([
+      supabase.auth.getClaims(),
+      supabase.rpc("portfolio_snapshot"),
     ])
-    setDisplayName(profileResult.data?.display_name?.trim() ?? "")
-    const { data: organizationRows, error } = organizationResult
-    if (error || !organizationRows) {
-      setOrganizations([])
+    setUserId(typeof claims?.claims?.sub === "string" ? claims.claims.sub : null)
+    const parsed = snapshot.error ? null : parsePortfolioSnapshot(snapshot.data)
+    if (!parsed) {
+      setCompanies([])
       setCompletedSales([])
+      setSaleReturns([])
       setPlaces([])
-      setStaffCount(0)
+      setMembers([])
+      setRegisterIds([])
+      setRegisterOpened({})
       setReady(true)
-      const text = error?.message ?? "Couldn't load organizations."
+      const text = snapshot.error?.message ?? "Couldn't load companies."
       setLoadError(text)
       toast.error(text)
       return
     }
     setLoadError(null)
-    const organizationIds = organizationRows.map((row) => row.id)
-    if (organizationIds.length === 0) {
-      setOrganizations([])
-      setCompletedSales([])
-      setPlaces([])
-      setStaffCount(0)
-      setReady(true)
-      return
-    }
-    const { data: businessRows, error: businessError } = await supabase
-      .from("businesses")
-      .select("id, name, slug, organization_id")
-      .in("organization_id", organizationIds)
-      .order("name")
-    if (businessError) {
-      setReady(true)
-      setLoadError(businessError.message)
-      toast.error(businessError.message)
-      return
-    }
-    const businesses = businessRows ?? []
-    const businessIds = businesses.map((row) => row.id)
-    const since = previousStart("month").toISOString()
-    const [salesOrders, locationRows, memberRows] = await Promise.all([
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as CompletedSale[] })
-        : supabase
-            .from("orders")
-            .select("business_id, location_id, register_id, total, created_at, customer_id")
-            .in("business_id", businessIds)
-            .eq("status", "completed")
-            .gte("created_at", since),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as Place[] })
-        : supabase
-            .from("locations")
-            .select("id, business_id, name, kind, is_active")
-            .in("business_id", businessIds)
-            .order("name"),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [] as { user_id: string }[] })
-        : supabase.from("business_members").select("user_id, business_id").in("business_id", businessIds),
-    ])
-    const salesRows = salesOrders.data ?? []
-    const locationList = locationRows.data ?? []
-    setCompletedSales(salesRows)
-    setPlaces(locationList)
-    setStaffCount(new Set((memberRows.data ?? []).map((member) => member.user_id)).size)
-    const next = organizationRows.map((organization) => {
-      const owned = businesses.filter((business) => business.organization_id === organization.id)
-      return {
-        id: organization.id,
-        name: organization.name,
-        ownerId: organization.owner_id,
-        businesses: owned.map((business) => ({
-          id: business.id,
-          name: business.name,
-          slug: business.slug,
-        })),
-      }
-    })
-    setOrganizations(next)
+    applySnapshot(
+      parsed,
+      setCompanies,
+      setDisplayName,
+      setCompletedSales,
+      setSaleReturns,
+      setPlaces,
+      setMembers,
+      setRegisterIds,
+      setRegisterOpened,
+    )
     setReady(true)
   }, [])
 
   useEffect(() => {
+    if (initialSnapshot || initialError) return
     void load()
-  }, [load])
+  }, [initialError, initialSnapshot, load])
 
   function closeDialog() {
     setAdding(false)
@@ -639,39 +911,47 @@ export function BusinessPortfolio() {
     setName("")
   }
 
-  function askDelete(organization: OrganizationCard) {
-    const title = organization.name
-    if (organization.businesses.length > 0) {
-      pushIslandToast(`${title} still has a business. Remove it first.`, "error")
-      return
-    }
+  function askDelete(company: CompanyCard) {
+    const title = company.name
+    const consequence = company.businesses.length > 0
+      ? `${title} and its businesses will be deleted for good.`
+      : `${title} will be deleted for good.`
     pushIslandConfirm(`Delete ${title}?`, () => {
       pushIslandConfirm(
-        `${title} will be deleted for good.`,
-        () => void removeOrganization(organization.id, title),
+        consequence,
+        () => void removeCompany(company.id, title),
         { label: "Delete forever", destructive: true },
       )
     }, { label: "Continue" })
   }
 
-  async function removeOrganization(id: string, title: string) {
+  async function removeCompany(id: string, title: string) {
     const supabase = createClient()
-    const { data: remaining, error: checkError } = await supabase
-      .from("businesses")
-      .select("id")
-      .eq("organization_id", id)
-      .limit(1)
-    if (checkError) {
-      pushIslandToast(checkError.message, "error")
+    const businesses = await supabase.from("businesses").select("id").eq("company_id", id)
+    if (businesses.error) {
+      pushIslandToast(businesses.error.message, "error")
       return
     }
-    if (remaining && remaining.length > 0) {
-      pushIslandToast(`${title} still has a business. Remove it first.`, "error")
+    try {
+      for (const business of businesses.data ?? []) {
+        await removeBusinessStorage(supabase, business.id)
+      }
+    } catch (storageError) {
+      pushIslandToast(storageError instanceof Error ? storageError.message : "Could not remove company files.", "error")
       return
     }
-    const { error } = await supabase.from("organizations").delete().eq("id", id)
+    const { error } = await supabase.rpc("delete_company", { p_company_id: id })
     if (error) {
       pushIslandToast(error.message, "error")
+      return
+    }
+    try {
+      for (const business of businesses.data ?? []) {
+        await finishBusinessStorageWipe(supabase, business.id)
+      }
+    } catch (storageError) {
+      pushIslandToast(storageError instanceof Error ? storageError.message : "Company deleted, but leftover files could not be removed.", "error")
+      await load()
       return
     }
     pushIslandToast(`${title} deleted.`, "success")
@@ -700,182 +980,425 @@ export function BusinessPortfolio() {
       closeDialog()
       toast.success("Business added.")
       await load()
-      return
     }
-    const { error } = await supabase.from("organizations").insert({ name: trimmed, owner_id: user.id })
-    if (error) {
-      setPending(false)
-      toast.error(error.message)
-      return
-    }
-    const created = await supabase
-      .from("organizations")
-      .select("id")
-      .eq("owner_id", user.id)
-      .eq("name", trimmed)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    setPending(false)
-    if (created.error || !created.data) {
-      toast.error(created.error?.message ?? "Organization added, but setup could not be opened.")
-      closeDialog()
-      await load()
-      return
-    }
-    closeDialog()
-    toast.success("Organization added.")
-    router.push(`/app/setup/${created.data.id}`)
   }
 
   async function insertBusiness(
     supabase: ReturnType<typeof createClient>,
     ownerId: string,
-    organizationId: string,
+    companyId: string,
     businessName: string,
   ) {
+    const retail = await ensureRetailIndustry(supabase, companyId)
+    if (!retail.id) return retail.error ?? "Couldn't save the retail industry."
     const base = slugFromName(businessName)
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
+      const locale = defaultBusinessLocale()
       const { error } = await supabase.from("businesses").insert({
         name: businessName,
         slug,
         owner_id: ownerId,
-        organization_id: organizationId,
+        company_id: companyId,
+        industry_id: retail.id,
+        timezone: locale.timezone,
+        currency: locale.currency,
       })
       if (!error) return null
-      if (error.code !== "23505") return error.message
+      if (error.code !== "23505" || isNameTaken(error)) return uniqueBusinessMessage(error)
     }
-    return "That name is already in use."
+    return "That business name already exists."
   }
 
-  return (
-    <>
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10">
-      {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
-      <PortfolioSummary
-        ready={ready}
-        displayName={displayName}
-        organizations={organizations}
-        sales={completedSales}
-        places={places}
-        staffCount={staffCount}
-        period={period}
-        onPeriod={setPeriod}
-      />
-      <section className="flex flex-col gap-4">
-      <h2 className="font-heading text-lg font-medium tracking-tight">Your organizations</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {organizations.map((organization) => {
-          const owns = userId === organization.ownerId
-          return (
-            <Card key={organization.id} className="h-full">
-              <CardHeader>
-                <div className="flex items-start justify-between gap-3">
-                  <CardTitle>{organization.name}</CardTitle>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${organization.name} actions`} />}
+  const visibleCompanies = scopedCompanies(companies, companyId, businessId)
+
+  function companyCard(company: CompanyCard) {
+    const owns = userId === company.ownerId
+    const setupComplete = companySetupComplete(company, places, registerIds)
+    const locationTotal = company.businesses.reduce(
+      (sum, business) => sum + sellingPlaces(places, business.id).length,
+      0,
+    )
+    return (
+      <motion.div
+        key={company.id}
+        layout
+        className="h-full"
+        initial={{ opacity: 0, scale: 0.98 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.98 }}
+        transition={transition}
+      >
+        <Card className="h-full">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <Building2Icon className="size-4" />
+                </div>
+                <div className="min-w-0">
+                  <CardTitle className="truncate">{company.name}</CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    {company.kind === "personal" ? "Independent business · " : ""}
+                    {countLabel(company.businesses.length, "business", "businesses")}
+                    {" · "}
+                    {countLabel(locationTotal, "location", "locations")}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {company.plan ? <Badge variant="secondary">{company.plan}</Badge> : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${company.name} actions`} />}
+                  >
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-max! whitespace-nowrap">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setSettingsWelcome(false)
+                        setSettingsGuided(false)
+                        setSettingsId(company.id)
+                      }}
                     >
-                      <MoreHorizontal />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-max! whitespace-nowrap">
-                      <DropdownMenuItem render={<Link href={`/app/setup/${organization.id}`} />}>
-                        Organization setup
-                      </DropdownMenuItem>
-                      {organization.businesses.map((business) => (
-                        <DropdownMenuItem key={business.id} render={<Link href={`/app/${business.slug}/settings`} />}>
-                          {organization.businesses.length === 1 ? "Settings" : `${business.name} settings`}
+                      Operations map
+                    </DropdownMenuItem>
+                    {owns ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => askDelete(company)}>
+                          {company.kind === "personal" ? "Delete business" : "Delete company"}
                         </DropdownMenuItem>
-                      ))}
-                      {owns ? (
-                        <>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" onClick={() => askDelete(organization)}>
-                            Delete organization
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {!setupComplete && company.businesses.length === 0 ? (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-muted-foreground">No businesses yet.</p>
+                {owns ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setSettingsWelcome(false)
+                      setSettingsGuided(true)
+                      setSettingsId(company.id)
+                    }}
+                  >
+                    Continue setup
+                  </Button>
+                ) : null}
+              </div>
+            ) : company.businesses.length === 0 ? (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-muted-foreground">No businesses yet.</p>
+                {owns ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setName("")
+                      setBusinessFor(company)
+                    }}
+                  >
+                    Add business
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {!setupComplete && owns ? (
+                  <Button
+                    type="button"
+                    className="self-start"
+                    onClick={() => {
+                      setSettingsWelcome(false)
+                      setSettingsGuided(true)
+                      setSettingsId(company.id)
+                    }}
+                  >
+                    Continue setup
+                  </Button>
+                ) : null}
+              <ul className="flex flex-col gap-4">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {company.businesses.map((business) => (
+                    <BusinessSnapshot
+                      key={business.id}
+                      business={business}
+                      places={places}
+                      sales={completedSales}
+                      returns={saleReturns}
+                      period={period}
+                      registerOpened={registerOpened}
+                    />
+                  ))}
+                </AnimatePresence>
+              </ul>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </motion.div>
+    )
+  }
+
+  function independentBusinessCard(company: CompanyCard) {
+    const owns = userId === company.ownerId
+    const setupComplete = companySetupComplete(company, places, registerIds)
+    const openOperationsMap = () => {
+      setSettingsWelcome(false)
+      setSettingsGuided(false)
+      setSettingsId(company.id)
+    }
+    const continueSetup = !setupComplete && owns
+      ? () => {
+          setSettingsWelcome(false)
+          setSettingsGuided(true)
+          setSettingsId(company.id)
+        }
+      : undefined
+    const cards = company.businesses.length > 0 ? company.businesses : [null]
+    return (
+      <motion.div
+        key={company.id}
+        layout
+        className="flex min-w-0 w-full flex-col gap-4"
+        initial={{ opacity: 0, scale: 0.98 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.98 }}
+        transition={transition}
+      >
+        {cards.map((business, index) => {
+          const locationCount = business ? sellingPlaces(places, business.id).length : 0
+          const title = business?.name ?? company.name
+          return (
+            <Card key={business?.id ?? company.id} className="h-full min-w-0">
+              <CardHeader className="relative">
+                {business ? (
+                  <Link
+                    href={`/app/${business.slug}`}
+                    aria-label={`Open ${business.name}`}
+                    style={{ top: "calc(var(--card-spacing) * -1)", bottom: "calc(var(--card-spacing) * -1)" }}
+                    className="absolute inset-x-0 rounded-xl outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                  />
+                ) : null}
+                <div className="pointer-events-none relative flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                      <Store className="size-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <CardTitle className="truncate">{title}</CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        {business ? countLabel(locationCount, "location", "locations") : "No locations yet."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {company.plan ? <Badge variant="secondary">{company.plan}</Badge> : null}
+                    <div className="pointer-events-auto">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${title} actions`} />}
+                      >
+                        <MoreHorizontal />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-max! whitespace-nowrap">
+                        {business ? (
+                          <DropdownMenuItem render={<Link href={`/app/${business.slug}/settings`} />}>
+                            Business settings
                           </DropdownMenuItem>
-                        </>
-                      ) : null}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                        ) : null}
+                        <DropdownMenuItem onClick={openOperationsMap}>
+                          Operations map
+                        </DropdownMenuItem>
+                        {owns ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onClick={() => askDelete(company)}>
+                              Delete business
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    </div>
+                  </div>
                 </div>
               </CardHeader>
               <CardContent>
-                {organization.businesses.length === 0 ? (
-                  <div className="flex flex-col items-start gap-3">
+                <div className="flex flex-col gap-4">
+                  {continueSetup && index === 0 ? (
+                    <Button type="button" className="self-start" onClick={continueSetup}>
+                      Continue setup
+                    </Button>
+                  ) : null}
+                  {business ? (
+                    <Card size="sm" className="gap-0 bg-muted/30">
+                      <div className="px-(--card-spacing)">
+                        <LocationTable
+                          business={business}
+                          places={places}
+                          sales={completedSales}
+                          returns={saleReturns}
+                          period={period}
+                          registerOpened={registerOpened}
+                        />
+                      </div>
+                    </Card>
+                  ) : (
                     <p className="text-sm text-muted-foreground">No businesses yet.</p>
-                    {owns ? (
-                      <Button
-                        type="button"
-                        onClick={() => {
-                          setName("")
-                          setBusinessFor(organization)
-                        }}
-                      >
-                        Add business
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : (
-                  <ul className="flex flex-col gap-6">
-                    {organization.businesses.map((business) => (
-                      <BusinessSnapshot
-                        key={business.id}
-                        business={business}
-                        places={places}
-                        sales={completedSales}
-                        period={period}
-                      />
-                    ))}
-                  </ul>
-                )}
+                  )}
+                </div>
               </CardContent>
             </Card>
           )
         })}
-        <div
-          role="button"
-          tabIndex={0}
-          className="rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          onClick={() => setAdding(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault()
-              setAdding(true)
-            }
-          }}
-        >
-          <Empty className="h-full border border-dashed">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Building2Icon />
-              </EmptyMedia>
-              <EmptyTitle>Add an organization</EmptyTitle>
-              <EmptyDescription>Create the incorporated company in this portfolio.</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button type="button" tabIndex={-1}>
-                Add organization
-              </Button>
-            </EmptyContent>
-          </Empty>
+      </motion.div>
+    )
+  }
+
+  function addCard(kind: "company" | "personal") {
+    const company = kind === "company"
+    return (
+      <motion.div
+        layout
+        transition={transition}
+        role="button"
+        tabIndex={0}
+        className="rounded-xl text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        onClick={() => {
+          setAddingKind(kind)
+          setAdding(true)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            setAddingKind(kind)
+            setAdding(true)
+          }
+        }}
+      >
+        <Empty className="h-full border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              {company ? <Building2Icon /> : <Briefcase />}
+            </EmptyMedia>
+            <EmptyTitle>{company ? "Add a company" : "Add an independent business"}</EmptyTitle>
+            <EmptyDescription>
+              {company
+                ? "Set up an incorporated company with one or more businesses operating under it."
+                : "Set up a business that operates without an incorporated company."}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button type="button" tabIndex={-1}>
+              {company ? "Add company" : "Add independent business"}
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </motion.div>
+    )
+  }
+
+  return (
+    <>
+      <div className="flex w-full flex-col gap-10 pb-10">
+      {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
+      <PortfolioSummary
+        ready={ready}
+        displayName={displayName}
+        companies={companies}
+        sales={completedSales}
+        returns={saleReturns}
+        places={places}
+        members={members}
+        period={period}
+        onPeriod={setPeriod}
+        companyId={companyId}
+        businessId={businessId}
+        onCompany={(value) => {
+          setCompanyId(value)
+          if (value === "all") {
+            setBusinessId("all")
+            return
+          }
+          const company = companies.find((item) => item.id === value)
+          if (!company?.businesses.some((business) => business.id === businessId)) setBusinessId("all")
+        }}
+        onBusiness={(value) => {
+          setBusinessId(value)
+          if (value === "all") return
+          const owner = companies.find((company) => company.businesses.some((business) => business.id === value))
+          if (owner) setCompanyId(owner.id)
+        }}
+      />
+      <div className="grid items-start gap-10 lg:grid-cols-2">
+      <section className="flex min-w-0 flex-col gap-4">
+        <h2 className="font-heading text-lg font-medium tracking-tight">Your companies</h2>
+        <div className="grid min-w-0 items-start gap-4">
+          <AnimatePresence initial={false} mode="popLayout">
+            {visibleCompanies.filter((company) => company.kind === "company").map((company) => companyCard(company))}
+          </AnimatePresence>
+          {addCard("company")}
         </div>
-      </div>
+      </section>
+      <section className="flex min-w-0 flex-col gap-4">
+        <h2 className="font-heading text-lg font-medium tracking-tight">Your businesses</h2>
+        <div className="grid min-w-0 items-start gap-4">
+          <AnimatePresence initial={false} mode="popLayout">
+            {visibleCompanies.filter((company) => company.kind === "personal").map((company) => independentBusinessCard(company))}
+          </AnimatePresence>
+          {addCard("personal")}
+        </div>
       </section>
       </div>
-      <Dialog open={adding || businessFor !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
+      </div>
+      <CompanyRegister
+        open={adding && businessFor === null}
+        initialKind={addingKind}
+        onOpenChange={(open) => {
+          if (!open) setAdding(false)
+        }}
+        onCreated={(companyId) => {
+          toast.success(addingKind === "personal" ? "Independent business added." : "Company added.")
+          setAdding(false)
+          setSettingsWelcome(true)
+          setSettingsGuided(true)
+          setSettingsId(companyId)
+          void load()
+        }}
+      />
+      <CompanySettings
+        companyId={settingsId}
+        open={settingsId !== null}
+        welcome={settingsWelcome}
+        guided={settingsGuided}
+        onOpenChange={(open) => {
+          if (open) return
+          setSettingsId(null)
+          setSettingsWelcome(false)
+          setSettingsGuided(false)
+          if (initialSetupId) router.replace("/app")
+          void load()
+        }}
+      />
+      <Dialog open={businessFor !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{businessFor ? "Add a business" : "Add an organization"}</DialogTitle>
+            <DialogTitle>Add a business</DialogTitle>
             <DialogDescription>
-              {businessFor
-                ? `This business operates under ${businessFor.name}. Locations and registers are added in Business settings.`
-                : "This is the incorporated company. Businesses, locations, and warehouses are managed in Business settings."}
+              {`This business operates under ${businessFor?.name ?? "the company"}. Locations and registers are added in Business settings.`}
             </DialogDescription>
           </DialogHeader>
           <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="portfolio-name">{businessFor ? "Business name" : "Organization name"}</Label>
+              <Label htmlFor="portfolio-name">Business name</Label>
               <Input id="portfolio-name" value={name} required autoFocus onValueChange={setName} />
             </div>
             <DialogFooter>

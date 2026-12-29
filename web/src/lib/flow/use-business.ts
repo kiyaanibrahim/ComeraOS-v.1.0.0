@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { User } from "@supabase/supabase-js"
 
+import { useShellBusiness, useShellData } from "@/components/shell/shell-data"
 import { createClient } from "@/lib/supabase/client"
 import type { Database } from "@/lib/supabase/database.types"
 
@@ -12,6 +13,7 @@ export type BusinessRecord = {
   slug: string
   currency: string
   timezone: string
+  retail_category?: string | null
 }
 
 const uuidPattern =
@@ -19,17 +21,28 @@ const uuidPattern =
 
 export function useBusiness(key: string | null) {
   const supabase = useMemo(() => createClient(), [])
-  const [user, setUser] = useState<User | null>(null)
-  const [business, setBusiness] = useState<BusinessRecord | null>(null)
-  const [ready, setReady] = useState(false)
+  const seeded = useShellBusiness(key)
+  const { profile } = useShellData()
+  const [user, setUser] = useState<User | null>(
+    profile ? ({ id: profile.id, email: profile.email } as User) : null,
+  )
+  const [business, setBusiness] = useState<BusinessRecord | null>(seeded)
+  const [ready, setReady] = useState(Boolean(seeded))
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
     setError(null)
-    const { data: authData } = await supabase.auth.getUser()
-    const nextUser = authData.user
+    if (seeded) {
+      setBusiness(seeded)
+      if (profile) setUser({ id: profile.id, email: profile.email } as User)
+      setReady(true)
+      return
+    }
+    const { data: claims } = await supabase.auth.getClaims()
+    const userId = typeof claims?.claims?.sub === "string" ? claims.claims.sub : null
+    const email = typeof claims?.claims?.email === "string" ? claims.claims.email : profile?.email ?? ""
 
-    if (!nextUser) {
+    if (!userId) {
       setUser(null)
       setBusiness(null)
       setError("Sign in to open this business.")
@@ -37,7 +50,7 @@ export function useBusiness(key: string | null) {
       return
     }
 
-    setUser(nextUser)
+    setUser({ id: userId, email } as User)
 
     if (!key) {
       setBusiness(null)
@@ -45,7 +58,7 @@ export function useBusiness(key: string | null) {
       return
     }
 
-    const query = supabase.from("businesses").select("id, name, slug, currency, timezone")
+    const query = supabase.from("businesses").select("id, name, slug, currency, timezone, retail_category")
     const lookup = uuidPattern.test(key)
       ? await query.eq("id", key).maybeSingle()
       : await query.eq("slug", key).maybeSingle()
@@ -59,13 +72,13 @@ export function useBusiness(key: string | null) {
 
     setBusiness(lookup.data)
     setReady(true)
-  }, [key, supabase])
+  }, [key, profile, seeded, supabase])
 
   useEffect(() => {
     void reload()
   }, [reload])
 
-  return { supabase, user, business, ready, error, reload, key }
+  return { supabase, user, business: business ?? seeded, ready: ready || Boolean(seeded), error, reload, key }
 }
 
 export type FlowClient = ReturnType<typeof useBusiness>["supabase"]

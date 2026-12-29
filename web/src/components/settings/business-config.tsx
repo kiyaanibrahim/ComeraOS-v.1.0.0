@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 
 import { UnsavedChangesDialog, useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
+import { FormSkeleton, useListReady } from "@/components/ui/skeleton"
 import {
   Card,
   CardContent,
@@ -23,13 +24,17 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
+import { useCanManage } from "@/lib/access"
+import { ensureRetailIndustry } from "@/lib/industries"
 import { slugFromName } from "@/lib/businesses"
+import { uniqueBusinessMessage } from "@/lib/unique-name"
+import { defaultBusinessCurrency, defaultBusinessTimezone } from "@/lib/business-locale"
 import { useBusiness } from "@/lib/flow/use-business"
-import type { Json } from "@/lib/supabase/database.types"
 
-const currencies = { USD: "USD", PKR: "PKR", AED: "AED", EUR: "EUR" }
+const currencies = { MVR: "MVR", USD: "USD", PKR: "PKR", AED: "AED", EUR: "EUR" }
 const locales = { "en-US": "English (US)", "en-PK": "English (Pakistan)" }
 const timezones = {
+  "Indian/Maldives": "Indian/Maldives",
   "Asia/Karachi": "Asia/Karachi",
   UTC: "UTC",
   "Asia/Dubai": "Asia/Dubai",
@@ -56,38 +61,24 @@ function formSnapshot(values: {
   locale: string
   timezone: string
   legalName: string
-  taxId: string
-  taxRate: string
-  invoicePrefix: string
-  orderPrefix: string
-  address: string
   industryId: string
 }) {
   return JSON.stringify(values)
-}
-
-function addressLine(address: Json): string {
-  if (!address || typeof address !== "object" || Array.isArray(address)) return ""
-  const line = address.line
-  return typeof line === "string" ? line : ""
 }
 
 export function BusinessConfig({ businessKey }: { businessKey: string }) {
   const router = useRouter()
   const pathname = usePathname()
   const { supabase, business, ready, error: loadError, reload } = useBusiness(businessKey)
+  const { ready: listReady, markReady } = useListReady(business?.id)
+  const canManage = useCanManage(supabase, business?.id ?? null)
   const [name, setName] = useState("")
   const [currency, setCurrency] = useState("USD")
   const [locale, setLocale] = useState("en-US")
   const [timezone, setTimezone] = useState("Asia/Karachi")
   const [legalName, setLegalName] = useState("")
-  const [taxId, setTaxId] = useState("")
-  const [taxRate, setTaxRate] = useState("0")
-  const [invoicePrefix, setInvoicePrefix] = useState("")
-  const [orderPrefix, setOrderPrefix] = useState("")
-  const [address, setAddress] = useState("")
+  const [companyKind, setCompanyKind] = useState("company")
   const [industryId, setIndustryId] = useState("")
-  const [industries, setIndustries] = useState<{ id: string; name: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [baseline, setBaseline] = useState("")
   const current = formSnapshot({
@@ -96,11 +87,6 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     locale,
     timezone,
     legalName,
-    taxId,
-    taxRate,
-    invoicePrefix,
-    orderPrefix,
-    address,
     industryId,
   })
   const dirty = baseline !== "" && baseline !== current
@@ -111,12 +97,12 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
     const [businessRow, settingsRow] = await Promise.all([
       supabase
         .from("businesses")
-        .select("name, currency, locale, timezone, industry_id, organization_id, organizations(name)")
+        .select("name, currency, locale, timezone, industry_id, company_id, companies(name, kind)")
         .eq("id", business.id)
         .maybeSingle(),
       supabase
         .from("business_settings")
-        .select("legal_name, tax_id, tax_rate, invoice_prefix, order_prefix, address")
+        .select("legal_name")
         .eq("business_id", business.id)
         .maybeSingle(),
     ])
@@ -124,70 +110,56 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       toast.error(businessRow.error?.message ?? settingsRow.error?.message ?? "Couldn't load settings.")
       return
     }
-    const organizationId = businessRow.data?.organization_id
-    const industryResult = organizationId
-      ? await supabase.from("organization_industries").select("id, name").eq("organization_id", organizationId).order("name")
-      : { data: [], error: null }
-    if (industryResult.error) {
-      toast.error(industryResult.error.message)
+    const companyId = businessRow.data?.company_id
+    const retail = companyId ? await ensureRetailIndustry(supabase, companyId) : { id: null, error: null }
+    if (retail.error) {
+      toast.error(retail.error)
       return
     }
-    setIndustries(industryResult.data ?? [])
-    const organization = businessRow.data?.organizations
-    const organizationName = organization && !Array.isArray(organization) ? organization.name : ""
-    let address = addressLine(settingsRow.data?.address ?? null)
-    if (!address) {
-      const [placeRows, locationRows] = await Promise.all([
-        supabase.from("places").select("address").eq("business_id", business.id),
-        supabase.from("locations").select("address").eq("business_id", business.id),
-      ])
-      const lines = [...(placeRows.data ?? []), ...(locationRows.data ?? [])].map((row) => addressLine(row.address)).filter(Boolean)
-      address = lines[0] ?? ""
-      if (address) {
-        await supabase.from("business_settings").update({ address: { line: address } }).eq("business_id", business.id)
+    if (retail.id && businessRow.data?.industry_id !== retail.id) {
+      const assigned = await supabase.from("businesses").update({ industry_id: retail.id }).eq("id", business.id)
+      if (assigned.error) {
+        toast.error(assigned.error.message)
+        return
       }
     }
+    const company = businessRow.data?.companies
+    const companyName = company && !Array.isArray(company) ? company.name : ""
+    const nextKind = company && !Array.isArray(company) && company.kind === "personal" ? "personal" : "company"
     const next = {
       name: businessRow.data?.name ?? "",
-      currency: businessRow.data?.currency || "USD",
+      currency: businessRow.data?.currency || defaultBusinessCurrency,
       locale: businessRow.data?.locale || "en-US",
-      timezone: businessRow.data?.timezone || "Asia/Karachi",
-      legalName: organizationName || settingsRow.data?.legal_name || "",
-      taxId: settingsRow.data?.tax_id ?? "",
-      taxRate: String(settingsRow.data?.tax_rate ?? 0),
-      invoicePrefix: settingsRow.data?.invoice_prefix ?? "",
-      orderPrefix: settingsRow.data?.order_prefix ?? "",
-      address,
-      industryId: businessRow.data?.industry_id ?? "",
+      timezone: businessRow.data?.timezone || defaultBusinessTimezone,
+      legalName: companyName || settingsRow.data?.legal_name || "",
+      industryId: retail.id ?? businessRow.data?.industry_id ?? "",
     }
     setName(next.name)
     setCurrency(next.currency)
     setLocale(next.locale)
     setTimezone(next.timezone)
     setLegalName(next.legalName)
-    setTaxId(next.taxId)
-    setTaxRate(next.taxRate)
-    setInvoicePrefix(next.invoicePrefix)
-    setOrderPrefix(next.orderPrefix)
-    setAddress(next.address)
+    setCompanyKind(nextKind)
     setIndustryId(next.industryId)
     setBaseline(formSnapshot(next))
   }, [business, supabase])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    if (!business) return
+    let stop = false
+    void load().finally(() => {
+      if (!stop) markReady()
+    })
+    return () => {
+      stop = true
+    }
+  }, [business, load, markReady])
 
   async function save() {
     if (!business) return
     const nextName = name.trim()
-    const rate = Number(taxRate)
     if (!nextName) {
       toast.error("Enter a business name.")
-      return
-    }
-    if (Number.isNaN(rate) || rate < 0 || rate > 100) {
-      toast.error("Tax rate must be a percent from 0 to 100.")
       return
     }
     setSaving(true)
@@ -196,19 +168,9 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       .from("businesses")
       .update({ name: nextName, slug: nextSlug, currency, locale, timezone, industry_id: industryId || null })
       .eq("id", business.id)
-    const settingsResult = await supabase
-      .from("business_settings")
-      .update({
-        tax_id: taxId.trim() || null,
-        tax_rate: rate,
-        invoice_prefix: invoicePrefix.trim() || "INV",
-        order_prefix: orderPrefix.trim() || "ORD",
-        address: { line: address.trim() },
-      })
-      .eq("business_id", business.id)
     setSaving(false)
-    if (businessResult.error || settingsResult.error) {
-      toast.error(businessResult.error?.message ?? settingsResult.error?.message ?? "Couldn't save settings.")
+    if (businessResult.error) {
+      toast.error(uniqueBusinessMessage(businessResult.error))
       return
     }
     setBaseline(current)
@@ -229,9 +191,10 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       <UnsavedChangesDialog open={unsaved.open} onStay={unsaved.stay} onLeave={unsaved.leave} />
       <div className="flex flex-col gap-1">
         <h1 className="font-heading text-xl font-medium tracking-tight">Business config</h1>
-        <p className="text-sm text-muted-foreground">Identity, locale, and document defaults.</p>
+        <p className="text-sm text-muted-foreground">Name, currency, locale, and timezone.</p>
       </div>
       {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
+      {listReady ? (
       <Card>
         <CardHeader>
           <CardTitle>Business</CardTitle>
@@ -244,59 +207,20 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
               <Input id="business-name" value={name} onValueChange={setName} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="legal-name">Organization</FieldLabel>
+              <FieldLabel htmlFor="legal-name">{companyKind === "personal" ? "Independent business" : "Company"}</FieldLabel>
               <Input id="legal-name" value={legalName} readOnly />
               <p className="text-sm text-muted-foreground">
-                The incorporated name. Rename it from the business portfolio.
+                {companyKind === "personal" ? "The independent business name. Rename it from the business portfolio." : "The incorporated name. Rename it from the business portfolio."}
               </p>
             </Field>
             <Field>
               <FieldLabel htmlFor="business-industry">Industry</FieldLabel>
-              {industries.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Industries are added in organization setup.</p>
-              ) : (
-                <Select
-                  value={industryId || "none"}
-                  items={{ none: "No industry", ...Object.fromEntries(industries.map((industry) => [industry.id, industry.name])) }}
-                  onValueChange={(value) => setIndustryId(!value || value === "none" ? "" : value)}
-                >
-                  <SelectTrigger id="business-industry" className="w-full">
-                    <SelectValue placeholder="Industry" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No industry</SelectItem>
-                    {industries.map((industry) => (
-                      <SelectItem key={industry.id} value={industry.id}>
-                        {industry.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="tax-id">Tax ID</FieldLabel>
-              <Input id="tax-id" value={taxId} onValueChange={setTaxId} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="tax-rate">Tax rate (%)</FieldLabel>
-              <Input
-                id="tax-rate"
-                type="number"
-                min={0}
-                max={100}
-                step="0.001"
-                value={taxRate}
-                onValueChange={setTaxRate}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="business-address">Address</FieldLabel>
-              <Input id="business-address" value={address} onValueChange={setAddress} />
+              <Input id="business-industry" value="Retail" readOnly />
+              <p className="text-sm text-muted-foreground">Retail is the point of sale for this business.</p>
             </Field>
             <Field>
               <FieldLabel htmlFor="currency">Currency</FieldLabel>
-              <Select value={currency} items={currencyItems} onValueChange={(value) => setCurrency(value ?? "USD")}>
+              <Select value={currency} items={currencyItems} onValueChange={(value) => setCurrency(value ?? defaultBusinessCurrency)}>
                 <SelectTrigger id="currency" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -326,7 +250,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="timezone">Timezone</FieldLabel>
-              <Select value={timezone} items={timezoneItems} onValueChange={(value) => setTimezone(value ?? "UTC")}>
+              <Select value={timezone} items={timezoneItems} onValueChange={(value) => setTimezone(value ?? defaultBusinessTimezone)}>
                 <SelectTrigger id="timezone" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -339,22 +263,17 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
                 </SelectContent>
               </Select>
             </Field>
-            <Field>
-              <FieldLabel htmlFor="invoice-prefix">Invoice prefix</FieldLabel>
-              <Input id="invoice-prefix" value={invoicePrefix} onValueChange={setInvoicePrefix} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="order-prefix">Order prefix</FieldLabel>
-              <Input id="order-prefix" value={orderPrefix} onValueChange={setOrderPrefix} />
-            </Field>
           </FieldGroup>
         </CardContent>
         <CardFooter>
-          <Button type="button" disabled={!ready || !business || saving} onClick={() => void save()}>
+          <Button type="button" disabled={!ready || !business || saving || !canManage} onClick={() => void save()}>
             {saving ? "Saving…" : "Save config"}
           </Button>
         </CardFooter>
       </Card>
+      ) : (
+        <FormSkeleton />
+      )}
     </div>
   )
 }

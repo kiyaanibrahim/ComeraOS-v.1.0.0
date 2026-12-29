@@ -49,7 +49,13 @@ export function ValueCard({
   )
 }
 
-export function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+export function FormSection({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
   return (
     <section className="rounded-lg border">
       <h3 className="border-b px-4 py-3 text-sm font-medium">{title}</h3>

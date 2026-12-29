@@ -1,7 +1,9 @@
 import { Suspense } from "react"
 import Link from "next/link"
+import { redirect } from "next/navigation"
 
 import { SignupForm } from "@/components/signup-form"
+import { currentDeskPath } from "@/lib/auth/session"
 
 export default function SignupPage({
   searchParams,
@@ -9,7 +11,7 @@ export default function SignupPage({
   searchParams: Promise<{ plan?: string }>
 }) {
   return (
-    <Suspense fallback={<div className="min-h-svh bg-muted" />}>
+    <Suspense fallback={<div className="min-h-dvh bg-muted" />}>
       <SignupContent searchParams={searchParams} />
     </Suspense>
   )
@@ -21,9 +23,11 @@ async function SignupContent({
   searchParams: Promise<{ plan?: string }>
 }) {
   const { plan } = await searchParams
+  const deskHref = await currentDeskPath()
+  if (deskHref) redirect(deskHref)
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center bg-muted p-6 md:p-10">
+    <div className="flex min-h-dvh flex-col items-center justify-center overflow-x-clip bg-muted p-6 md:p-10">
       <div className="w-full max-w-sm md:max-w-4xl">
         <Link href="/" className="mb-6 flex justify-center">
           <img

@@ -4,21 +4,20 @@ import type { NextConfig } from "next";
 const demo = "/app/demo"
 
 function lanDevOrigins() {
-  const hosts = new Set<string>()
+  const origins = new Set(["localhost", "127.0.0.1", "0.0.0.0", "192.168.100.204"])
   for (const addrs of Object.values(os.networkInterfaces())) {
     for (const addr of addrs ?? []) {
       if (addr.internal) continue
-      if (addr.family === "IPv4" || addr.family === 4) hosts.add(addr.address)
-      if (addr.family === "IPv6" || addr.family === 6) {
-        hosts.add(addr.address.replace(/%.*/, ""))
+      if (addr.family === "IPv4" || addr.family === "IPv6") {
+        origins.add(addr.address.replace(/%.*/, ""))
       }
     }
   }
-  return [...hosts]
+  return [...origins]
 }
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["127.0.0.1", "0.0.0.0", ...lanDevOrigins()],
+  allowedDevOrigins: lanDevOrigins(),
   async redirects() {
     const corePaths = [
       "pos",
@@ -30,9 +29,9 @@ const nextConfig: NextConfig = {
       "procurement",
       "inventory",
       "products",
-      "catalog",
       "categories",
       "batches",
+      "financials/revenue",
       "financials/purchasing",
       "financials/expenses",
       "financials/capital",
@@ -95,20 +94,25 @@ const nextConfig: NextConfig = {
       { source: "/app/:businessId/colony", destination: "/app/:businessId/settings", permanent: false },
       { source: "/app/:businessId/colony/:path*", destination: "/app/:businessId/settings/:path*", permanent: false },
       { source: "/app/quotations", destination: `${demo}/quotes`, permanent: false },
-      { source: "/app/payments", destination: `${demo}/payments`, permanent: false },
+      { source: "/app/payments", destination: `${demo}/pos/bills`, permanent: false },
       { source: "/app/bills", destination: `${demo}/pos/bills`, permanent: false },
       { source: "/app/:businessId/quotations", destination: "/app/:businessId/quotes", permanent: false },
       { source: "/app/:businessId/pos/quotations", destination: "/app/:businessId/quotes", permanent: false },
-      { source: "/app/:businessId/pos/payments", destination: "/app/:businessId/payments", permanent: false },
-      { source: "/app/:businessId/orders/drafts", destination: "/app/:businessId/orders", permanent: false },
+      { source: "/app/:businessId/payments", destination: "/app/:businessId/pos/bills", permanent: false },
+      { source: "/app/:businessId/pos/payments", destination: "/app/:businessId/pos/bills", permanent: false },
+      { source: "/app/:businessId/orders", destination: "/app/:businessId/pos/bills", permanent: false },
+      { source: "/app/:businessId/orders/:path*", destination: "/app/:businessId/pos/bills", permanent: false },
       { source: "/app/:businessId/bills", destination: "/app/:businessId/pos/bills", permanent: false },
       { source: "/app/:businessId/financials/reporting", destination: "/app/:businessId/reporting", permanent: false },
       { source: "/app/financials/reporting", destination: `${demo}/reporting`, permanent: false },
+      { source: "/app/:businessId/catalog", destination: "/app/:businessId/products", permanent: false },
+      { source: "/app/catalog", destination: `${demo}/products`, permanent: false },
     ]
   },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
+    root: process.cwd(),
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

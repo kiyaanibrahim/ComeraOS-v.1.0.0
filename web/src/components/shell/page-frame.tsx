@@ -1,0 +1,16 @@
+"use client"
+
+import { usePathname } from "next/navigation"
+
+import { cn } from "cn"
+
+export function PageFrame({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname()
+  const full = /\/pos$/.test(pathname) || /\/setup\/[^/]+$/.test(pathname)
+
+  return (
+    <div className={cn("mx-auto flex w-full min-h-full min-w-0 flex-1 flex-col", !full && "max-w-6xl")}>
+      {children}
+    </div>
+  )
+}

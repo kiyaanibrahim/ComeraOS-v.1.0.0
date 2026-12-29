@@ -1,16 +1,16 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
 
 import { AuthCard, AuthProviders, type SocialProvider } from "@/components/auth-card"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { startGoogleSignIn } from "@/lib/auth/google"
+import { landingPath } from "@/lib/auth/landing"
 import { createClient } from "@/lib/supabase/client"
 
 export function LoginForm() {
-  const router = useRouter()
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -33,8 +33,7 @@ export function LoginForm() {
       setMessage(error.message)
       return
     }
-    router.push("/app")
-    router.refresh()
+    window.location.assign(await landingPath(supabase))
   }
 
   async function resetPassword(event: React.MouseEvent<HTMLButtonElement>) {
@@ -54,17 +53,10 @@ export function LoginForm() {
     setMessage(error ? error.message : "Check your email for the reset link.")
   }
 
-  async function onProvider(provider: SocialProvider) {
+  async function onProvider(_provider: SocialProvider) {
     setPending(true)
     setMessage(null)
-    const supabase = createClient()
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "custom:google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=/app`,
-        queryParams: { prompt: "select_account" },
-      },
-    })
+    const { error } = await startGoogleSignIn("/app")
     if (error) {
       setPending(false)
       setMessage(error.message)

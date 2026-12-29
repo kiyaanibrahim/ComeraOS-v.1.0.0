@@ -3,25 +3,14 @@
 import { useLayoutEffect, useRef, useState } from "react"
 
 const storageKey = "comera-intro"
-const stepMs = 300
-const holdMs = 420
-const leaveMs = 680
+const stepMs = 180
+const holdMs = 220
+const leaveMs = 280
 
 const greetings = [
   "Hello",
-  "Bonjour",
-  "Hola",
-  "Ciao",
-  "Olá",
-  "Hallo",
   "Salam",
-  "नमस्ते",
-  "مرحبا",
   "މަރުޙަބާ",
-  "Привет",
-  "こんにちは",
-  "你好",
-  "안녕하세요",
   "Aloha",
 ]
 

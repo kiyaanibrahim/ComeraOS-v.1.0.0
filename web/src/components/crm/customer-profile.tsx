@@ -1,16 +1,18 @@
 "use client"
 
-import Link from "next/link"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, Mail, MapPin, Phone } from "lucide-react"
+import { Mail, MapPin, Phone } from "lucide-react"
 
 import { CustomerFormDialog, type CustomerDraft } from "@/components/crm/customer-form"
+import { StatusBadge } from "@/components/status-badge"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "@/components/ui/sonner"
-import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { FormSkeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -19,19 +21,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  averageCompletedOrder,
   blankText,
   customerTypeLabel,
-  initials,
   lastOrder,
   lifetimeValue,
   lineSummary,
   openDealValue,
   orderStatusLabel,
   paymentMethods,
-  refundedOrderIds,
   stamp,
   type CustomerRecord,
   type DealRecord,
@@ -39,7 +45,9 @@ import {
   type OrderRecord,
   type PaymentRecord,
 } from "@/lib/crm/lifetime"
+import { availableCredit, effectiveCreditLimit, roundMoney } from "@/lib/credit"
 import { money } from "@/lib/flow/format"
+import { callRpc } from "@/lib/flow/rpc"
 import { useBusiness } from "@/lib/flow/use-business"
 
 type QuoteRecord = {
@@ -66,6 +74,14 @@ type NoteRecord = {
   occurred_at: string
 }
 
+type LedgerRow = {
+  id: string
+  amount: number
+  kind: string
+  note: string | null
+  created_at: string
+}
+
 type TimelineItem = {
   id: string
   at: string
@@ -74,44 +90,62 @@ type TimelineItem = {
   detail: string
 }
 
-export function CustomerProfile({
+export function CustomerPanel({
   businessKey,
   customerId,
+  open,
+  onOpenChange,
+  onUpdated,
 }: {
   businessKey: string
-  customerId: string
+  customerId: string | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onUpdated?: () => void
 }) {
   const flow = useBusiness(businessKey)
 
   return (
-    <div className="flex flex-col gap-4">
-      {!flow.ready ? <div className="h-40 animate-pulse rounded-xl bg-muted" /> : null}
-      {flow.ready && flow.error ? <p className="text-sm text-destructive">{flow.error}</p> : null}
-      {flow.ready && flow.business ? (
-        <Profile
-          businessKey={businessKey}
-          businessId={flow.business.id}
-          currency={flow.business.currency}
-          customerId={customerId}
-          supabase={flow.supabase}
-        />
-      ) : null}
-    </div>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="w-[min(42rem,100vw)] max-w-[min(42rem,100vw)] gap-0 overflow-hidden p-0 sm:max-w-[min(42rem,100vw)] data-[side=right]:w-[min(42rem,100vw)] data-[side=right]:sm:max-w-[min(42rem,100vw)]"
+      >
+        {!flow.ready ? (
+          <div className="p-4">
+            <FormSkeleton sections={2} />
+          </div>
+        ) : null}
+        {flow.ready && flow.error ? <p className="p-4 text-sm text-destructive">{flow.error}</p> : null}
+        {flow.ready && flow.business && customerId ? (
+          <Profile
+            businessId={flow.business.id}
+            currency={flow.business.currency}
+            timeZone={flow.business.timezone}
+            customerId={customerId}
+            supabase={flow.supabase}
+            onUpdated={onUpdated}
+          />
+        ) : null}
+      </SheetContent>
+    </Sheet>
   )
 }
 
 function Profile({
-  businessKey,
   businessId,
   currency,
+  timeZone,
   customerId,
   supabase,
+  onUpdated,
 }: {
-  businessKey: string
   businessId: string
   currency: string
+  timeZone: string
   customerId: string
   supabase: ReturnType<typeof useBusiness>["supabase"]
+  onUpdated?: () => void
 }) {
   const [customer, setCustomer] = useState<CustomerRecord | null>(null)
   const [missing, setMissing] = useState(false)
@@ -124,20 +158,28 @@ function Profile({
   const [billLines, setBillLines] = useState<BillLine[]>([])
   const [deals, setDeals] = useState<DealRecord[]>([])
   const [notes, setNotes] = useState<NoteRecord[]>([])
+  const [ledger, setLedger] = useState<LedgerRow[]>([])
+  const [outstanding, setOutstanding] = useState(0)
+  const [maxLimit, setMaxLimit] = useState(0)
+  const [creditEnabled, setCreditEnabled] = useState(true)
   const [loading, setLoading] = useState(true)
-  const [query, setQuery] = useState("")
   const [draft, setDraft] = useState<CustomerDraft | null>(null)
   const [pending, setPending] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [note, setNote] = useState("")
   const [notePending, setNotePending] = useState(false)
+  const [payAmount, setPayAmount] = useState("")
+  const [payMethod, setPayMethod] = useState("cash")
+  const [payPending, setPayPending] = useState(false)
+  const [billQuery, setBillQuery] = useState("")
+  const [tab, setTab] = useState("details")
 
   const load = useCallback(async () => {
     setLoading(true)
     setMissing(false)
     const customerRes = await supabase
       .from("customers")
-      .select("id, name, email, phone, notes, status, address, customer_type, created_at, updated_at")
+      .select("id, name, email, phone, notes, status, address, customer_type, credit_limit, created_at, updated_at")
       .eq("business_id", businessId)
       .eq("id", customerId)
       .maybeSingle()
@@ -153,7 +195,7 @@ function Profile({
       return
     }
     setCustomer(customerRes.data as CustomerRecord)
-    const [orderRes, quoteRes, billRes, dealRes, noteRes] = await Promise.all([
+    const [orderRes, quoteRes, billRes, dealRes, noteRes, ledgerRes, settingsRes, balances] = await Promise.all([
       supabase
         .from("orders")
         .select("id, customer_id, number, status, source, total, notes, created_at")
@@ -189,8 +231,23 @@ function Profile({
         .eq("customer_id", customerId)
         .order("occurred_at", { ascending: false })
         .limit(200),
+      supabase
+        .from("customer_ledger")
+        .select("id, amount, kind, note, created_at")
+        .eq("business_id", businessId)
+        .eq("customer_id", customerId)
+        .order("created_at", { ascending: true })
+        .limit(500),
+      supabase
+        .from("business_settings")
+        .select("credit_enabled, max_credit_limit")
+        .eq("business_id", businessId)
+        .maybeSingle(),
+      callRpc<{ customer_id: string; outstanding: number | string }[]>(supabase, "customer_credit_balances", {
+        p_business_id: businessId,
+      }).catch(() => [] as { customer_id: string; outstanding: number | string }[]),
     ])
-    const firstError = orderRes.error || quoteRes.error || billRes.error || dealRes.error || noteRes.error
+    const firstError = orderRes.error || quoteRes.error || billRes.error || dealRes.error || noteRes.error || ledgerRes.error || settingsRes.error
     if (firstError) {
       toast.error(firstError.message)
       setLoading(false)
@@ -239,6 +296,11 @@ function Profile({
     setBills(billRows)
     setDeals((dealRes.data ?? []) as DealRecord[])
     setNotes((noteRes.data ?? []) as NoteRecord[])
+    setLedger((ledgerRes.data ?? []) as LedgerRow[])
+    setMaxLimit(Number(settingsRes.data?.max_credit_limit ?? 0))
+    setCreditEnabled(settingsRes.data?.credit_enabled !== false)
+    const owed = balances.find((row) => row.customer_id === customerId)
+    setOutstanding(Number(owed?.outstanding ?? 0) || 0)
     setLines((lineRes.data ?? []) as OrderLineRecord[])
     setPayments((paymentRes.data ?? []) as PaymentRecord[])
     setQuoteLines((quoteLineRes.data ?? []) as QuoteLine[])
@@ -326,14 +388,6 @@ function Profile({
     return items.sort((a, b) => b.at.localeCompare(a.at))
   }, [bills, billLines, currency, deals, linesByOrder, notes, orders, payments, paymentsByOrder, quoteLines, quotes])
 
-  const visibleOrders = orders.filter((order) => {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return true
-    const items = lineSummary(linesByOrder.get(order.id) ?? [])
-    const methods = paymentMethods(paymentsByOrder.get(order.id) ?? []).join(" ")
-    return [order.number, items, methods, order.status].join(" ").toLowerCase().includes(needle)
-  })
-
   async function save(next: CustomerDraft) {
     if (!customer) return
     setPending(true)
@@ -347,6 +401,7 @@ function Profile({
         email: blankText(next.email),
         address: blankText(next.address),
         notes: blankText(next.notes),
+        credit_limit: Number(next.credit_limit) || 0,
         status: next.status,
       })
       .eq("id", customer.id)
@@ -359,6 +414,7 @@ function Profile({
     }
     setDraft(null)
     toast.success("Customer saved.")
+    onUpdated?.()
     await load()
   }
 
@@ -382,44 +438,74 @@ function Profile({
     await load()
   }
 
-  if (loading) return <div className="h-40 animate-pulse rounded-xl bg-muted" />
-  if (missing || !customer) {
+  async function collect() {
+    if (!customer) return
+    setPayPending(true)
+    try {
+      await callRpc(supabase, "record_customer_payment", {
+        p_business_id: businessId,
+        p_customer_id: customer.id,
+        p_amount: Number(payAmount),
+        p_method: payMethod,
+      })
+      setPayAmount("")
+      toast.success("Payment recorded.")
+      onUpdated?.()
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not record the payment")
+    } finally {
+      setPayPending(false)
+    }
+  }
+
+  if (loading) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Customer not found</CardTitle>
-          <CardDescription>This profile is not in the current business.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link href={`/app/${businessKey}/crm`} className={buttonVariants({ variant: "outline" })}>
-            Back to CRM
-          </Link>
-        </CardContent>
-      </Card>
+      <div className="p-4">
+        <FormSkeleton sections={2} />
+      </div>
     )
+  }
+  if (missing || !customer) {
+    return <p className="p-4 text-sm text-muted-foreground">This customer is not in the current business.</p>
   }
 
   const latest = lastOrder(orders)
-  const value = lifetimeValue(orders, payments)
-  const refunded = orders.filter((order) => refundedOrderIds(payments).has(order.id)).length
-  const average = averageCompletedOrder(orders)
+  const spent = lifetimeValue(orders, payments)
+  const statement = outstanding === 0 ? 0 : -outstanding
+  const room = availableCredit(outstanding, Number(customer.credit_limit), maxLimit)
+  const ceiling = effectiveCreditLimit(Number(customer.credit_limit), maxLimit)
+  const creditChanges = creditTrail(ledger)
+  const billNeedle = billQuery.trim().toLowerCase()
+  const visibleBills = bills.filter((bill) => !billNeedle || bill.number.toLowerCase().includes(billNeedle))
+  const visibleQuotes = quotes.filter((quote) => !billNeedle || quote.number.toLowerCase().includes(billNeedle))
+  const visibleOrders = orders.filter((order) => {
+    if (!billNeedle) return true
+    const items = lineSummary(linesByOrder.get(order.id) ?? [])
+    return [order.number, items, order.status].join(" ").toLowerCase().includes(billNeedle)
+  })
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-11 items-center justify-center rounded-full bg-muted text-sm font-medium">
-            {initials(customer.name)}
+    <div className="flex h-full min-h-0 flex-col">
+      <SheetHeader className="gap-3 border-b pr-12">
+        <SheetTitle className="text-lg">{customer.name}</SheetTitle>
+        <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1">
+            <Phone className="size-3.5" />
+            {customer.phone || "No mobile"}
           </span>
-          <div className="flex flex-col gap-1">
-            <h1 className="font-heading text-xl font-medium tracking-tight">{customer.name}</h1>
-            <p className="text-sm text-muted-foreground">Joined {stamp(customer.created_at)}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
+          <span className={statement < 0 ? "text-destructive" : ""}>
+            Outstanding {money(statement, currency)}
+          </span>
+          <span>Joined {stamp(customer.created_at, timeZone)}</span>
+        </SheetDescription>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={customer.status} />
+          <Badge variant="outline">{customerTypeLabel(customer.customer_type)}</Badge>
           <Button
             type="button"
             variant="outline"
+            size="sm"
             onClick={() => {
               setFormError(null)
               setDraft({
@@ -430,164 +516,206 @@ function Profile({
                 email: customer.email ?? "",
                 address: customer.address ?? "",
                 notes: customer.notes ?? "",
+                credit_limit: String(customer.credit_limit ?? 0),
                 status: customer.status === "inactive" ? "inactive" : "active",
               })
             }}
           >
-            Edit profile
+            Edit
           </Button>
-          <Link href={`/app/${businessKey}/crm`} className={buttonVariants({ variant: "outline" })}>
-            <ArrowLeft />
-            Back to CRM
-          </Link>
         </div>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <Metric label="Lifetime value" value={money(value, currency)} emphasis />
-        <Metric label="Total orders" value={String(orders.length)} />
-        <Metric label="Last order" value={latest ? stamp(latest.created_at) : "—"} hint={latest?.number} />
-        <Metric label="Average completed order" value={money(average, currency)} />
-        <Metric label="Refunded orders" value={String(refunded)} />
-        <Metric label="Open deal value" value={money(openDealValue(deals), currency)} />
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <Card>
-          <CardHeader>
-            <CardTitle>Contact</CardTitle>
-            <CardDescription>{customerTypeLabel(customer.customer_type)}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <ContactRow icon={Phone} value={customer.phone || "No phone"} />
-            <ContactRow icon={Mail} value={customer.email || "No email"} />
-            <ContactRow icon={MapPin} value={customer.address || "No address"} />
-            <div className="flex flex-wrap gap-1">
-              <Badge variant={customer.status === "active" ? "positive" : "secondary"}>{customer.status}</Badge>
-              <Badge variant="outline">{customerTypeLabel(customer.customer_type)}</Badge>
-            </div>
-            {customer.notes ? <p className="text-sm text-muted-foreground">{customer.notes}</p> : null}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Deals</CardTitle>
-            <CardDescription>
-              {deals.length === 0 ? "No deals for this customer." : `${deals.length} deals`}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            {deals.map((deal) => (
-              <div key={deal.id} className="flex items-center justify-between gap-3 text-sm">
-                <div className="flex flex-col">
-                  <span className="font-medium">{deal.title}</span>
-                  <span className="text-muted-foreground">{stamp(deal.created_at)}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant="secondary">{deal.stage}</Badge>
-                  <span>{money(Number(deal.amount), currency)}</span>
-                </div>
+      </SheetHeader>
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          if (typeof next === "string") setTab(next)
+        }}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <TabsList variant="line" className="w-full justify-start border-b px-4">
+          <TabsTrigger value="details">Details</TabsTrigger>
+          <TabsTrigger value="bills">Bills</TabsTrigger>
+          <TabsTrigger value="credit">Credit changes</TabsTrigger>
+          <TabsTrigger value="timeline">Timeline</TabsTrigger>
+        </TabsList>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <TabsContent value="details" className="flex flex-col gap-6 p-4">
+            <section className="grid gap-4 sm:grid-cols-3">
+              <Metric label="Total spent" value={money(spent, currency)} />
+              <Metric label="Total outstanding" value={money(statement, currency)} tone={statement < 0 ? "negative" : "muted"} />
+              <Metric label="Credit limit" value={money(ceiling, currency)} />
+              <Metric label="Available" value={creditEnabled ? money(room, currency) : "Credit off"} />
+              <Metric label="Orders" value={String(orders.length)} />
+              <Metric label="Last order" value={latest ? latest.number : "—"} detail={latest ? stamp(latest.created_at, timeZone) : undefined} />
+              <Metric label="Open deals" value={money(openDealValue(deals), currency)} />
+            </section>
+            <section className="flex flex-col gap-2 border-t pt-4">
+              <h2 className="font-medium">Loyalty</h2>
+              <p className="text-sm text-muted-foreground">Loyalty program — not set up yet.</p>
+            </section>
+            <section className="flex flex-col gap-3 border-t pt-4">
+              <h2 className="font-medium">Customer</h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ContactRow icon={Phone} label="Mobile" value={customer.phone || "—"} />
+                <ContactRow icon={Mail} label="Email" value={customer.email || "—"} />
+                <ContactRow icon={MapPin} label="Address" value={customer.address || "—"} />
               </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex flex-col gap-1">
-            <CardTitle>Purchase history</CardTitle>
-            <CardDescription>Orders, items, and payments for this customer.</CardDescription>
-          </div>
-          <Input
-            className="w-full sm:max-w-xs"
-            placeholder="Search orders…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </CardHeader>
-        <CardContent className="px-0">
-          {visibleOrders.length === 0 ? (
-            <p className="px-4 text-sm text-muted-foreground">
-              {orders.length === 0 ? "No orders yet." : "No orders match that search."}
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Order</TableHead>
-                  <TableHead>Items</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                  <TableHead>Payment</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleOrders.map((order) => {
-                  const orderPayments = paymentsByOrder.get(order.id) ?? []
-                  const status = orderStatusLabel(order, orderPayments)
-                  const methods = paymentMethods(orderPayments)
-                  return (
-                    <TableRow key={order.id}>
-                      <TableCell>{stamp(order.created_at)}</TableCell>
-                      <TableCell className="font-medium">{order.number}</TableCell>
-                      <TableCell>{lineSummary(linesByOrder.get(order.id) ?? [])}</TableCell>
-                      <TableCell className="text-right">{money(Number(order.total), currency)}</TableCell>
-                      <TableCell className="capitalize">{methods.length > 0 ? methods.join(", ") : "—"}</TableCell>
+              {customer.notes ? <p className="text-sm text-muted-foreground">{customer.notes}</p> : null}
+            </section>
+            <section className="flex flex-col gap-2 border-t pt-4">
+              <h2 className="font-medium">Deals</h2>
+              {deals.length === 0 ? <p className="text-sm text-muted-foreground">No deals for this customer.</p> : null}
+              {deals.map((deal) => (
+                <div key={deal.id} className="flex items-center justify-between gap-3 text-sm">
+                  <div className="flex flex-col">
+                    <span className="font-medium">{deal.title}</span>
+                    <span className="text-muted-foreground">{stamp(deal.created_at, timeZone)}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={deal.stage} />
+                    <span className="tabular-nums">{money(Number(deal.amount), currency)}</span>
+                  </div>
+                </div>
+              ))}
+            </section>
+            <section className="flex flex-col gap-3 border-t pt-4">
+              <h2 className="font-medium">Record payment</h2>
+              <p className="text-sm text-muted-foreground">
+                {creditEnabled
+                  ? `Available ${money(room, currency)} of ${money(ceiling, currency)}.`
+                  : "Credit sales are off. Payments still reduce what is owed."}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Input className="w-32" type="number" min="0" step="0.01" placeholder="Amount" value={payAmount} onChange={(event) => setPayAmount(event.target.value)} />
+                <Select
+                  value={payMethod}
+                  items={{ cash: "Cash", card: "Card", bank_transfer: "Bank transfer" }}
+                  onValueChange={(value) => setPayMethod(value ?? "cash")}
+                >
+                  <SelectTrigger size="sm" className="min-w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="card">Card</SelectItem>
+                    <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button type="button" disabled={payPending || Number(payAmount) <= 0 || outstanding <= 0} onClick={() => void collect()}>
+                  {payPending ? "Saving…" : "Record payment"}
+                </Button>
+              </div>
+            </section>
+          </TabsContent>
+          <TabsContent value="bills" className="flex flex-col gap-4 p-4">
+            <Input placeholder="Search by number" value={billQuery} onChange={(event) => setBillQuery(event.target.value)} />
+            <RecordList
+              title="Bills"
+              empty="No bills yet."
+              rows={visibleBills.map((bill) => ({
+                id: bill.id,
+                title: bill.number,
+                type: "Sale",
+                detail: lineSummary(billLines.filter((line) => line.bill_id === bill.id)),
+                status: bill.status,
+                total: money(Number(bill.total), currency),
+                when: stamp(bill.created_at, timeZone),
+              }))}
+            />
+            <RecordList
+              title="Orders"
+              empty="No orders yet."
+              rows={visibleOrders.map((order) => ({
+                id: order.id,
+                title: order.number,
+                type: order.source || "Order",
+                detail: lineSummary(linesByOrder.get(order.id) ?? []),
+                status: orderStatusLabel(order, paymentsByOrder.get(order.id) ?? []),
+                total: money(Number(order.total), currency),
+                when: stamp(order.created_at, timeZone),
+                extra: paymentMethods(paymentsByOrder.get(order.id) ?? []).join(", "),
+              }))}
+            />
+            <RecordList
+              title="Quotations"
+              empty="No quotations yet."
+              rows={visibleQuotes.map((quote) => ({
+                id: quote.id,
+                title: quote.number,
+                type: "Quotation",
+                detail: lineSummary(quoteLines.filter((line) => line.quotation_id === quote.id)),
+                status: quote.status,
+                total: money(Number(quote.total), currency),
+                when: stamp(quote.created_at, timeZone),
+              }))}
+            />
+          </TabsContent>
+          <TabsContent value="credit" className="p-4">
+            {creditChanges.length === 0 ? <p className="text-sm text-muted-foreground">No credit changes yet.</p> : null}
+            {creditChanges.length > 0 ? (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Reference</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead className="text-right">Old balance</TableHead>
+                    <TableHead className="text-right">Change</TableHead>
+                    <TableHead className="text-right">New balance</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {creditChanges.map((row) => (
+                    <TableRow key={row.id}>
                       <TableCell>
-                        <Badge variant={status === "refunded" || status === "cancelled" ? "destructive" : status === "completed" ? "positive" : "secondary"}>
-                          {status}
-                        </Badge>
+                        <div className="flex flex-col">
+                          <span className="font-medium">{row.kind === "sale" ? "Sale" : "Payment"}{row.note ? ` ${row.note}` : ""}</span>
+                        </div>
                       </TableCell>
+                      <TableCell>{stamp(row.created_at, timeZone)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(row.previous === 0 ? 0 : -row.previous, currency)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(-Number(row.amount), currency)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{money(row.next === 0 ? 0 : -row.next, currency)}</TableCell>
                     </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Lifetime history</CardTitle>
-          <CardDescription>Orders, payments, quotations, bills, deals, and notes, newest first.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3">
+                  ))}
+                </TableBody>
+              </Table>
+            ) : null}
+          </TabsContent>
+          <TabsContent value="timeline" className="flex flex-col gap-4 p-4">
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void addNote()
+              }}
+            >
+              <Label htmlFor="customer-note">Add a comment</Label>
+              <Textarea
+                id="customer-note"
+                value={note}
+                placeholder="What happened"
+                onChange={(event) => setNote(event.target.value)}
+              />
+              <div>
+                <Button type="submit" disabled={notePending || note.trim().length === 0}>
+                  {notePending ? "Posting…" : "Post"}
+                </Button>
+              </div>
+            </form>
             {timeline.length === 0 ? <p className="text-sm text-muted-foreground">No history yet.</p> : null}
             {timeline.map((item) => (
-              <div key={item.id} className="flex gap-3 border-b pb-3 last:border-b-0 last:pb-0">
-                <div className="w-24 shrink-0 text-xs text-muted-foreground">{stamp(item.at)}</div>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">{item.kind}</Badge>
-                    <span className="font-medium">{item.title}</span>
-                  </div>
-                  {item.detail ? <p className="text-sm text-muted-foreground">{item.detail}</p> : null}
+              <div key={item.id} className="flex flex-col gap-1 border-b pb-3 last:border-b-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">{item.kind}</Badge>
+                  <span className="font-medium">{item.title}</span>
                 </div>
+                {item.detail ? <p className="text-sm text-muted-foreground">{item.detail}</p> : null}
+                <p className="text-xs text-muted-foreground">{stamp(item.at, timeZone)}</p>
               </div>
             ))}
-          </div>
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void addNote()
-            }}
-          >
-            <Label htmlFor="customer-note">Note</Label>
-            <Textarea
-              id="customer-note"
-              value={note}
-              placeholder="What happened with this customer?"
-              onChange={(event) => setNote(event.target.value)}
-            />
-            <div>
-              <Button type="submit" disabled={notePending || note.trim().length === 0}>
-                {notePending ? "Saving…" : "Add note"}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+          </TabsContent>
+        </div>
+      </Tabs>
       <CustomerFormDialog
         open={draft !== null}
         draft={draft ?? {
@@ -598,6 +726,7 @@ function Profile({
           email: customer.email ?? "",
           address: customer.address ?? "",
           notes: customer.notes ?? "",
+          credit_limit: String(customer.credit_limit ?? 0),
           status: customer.status === "inactive" ? "inactive" : "active",
         }}
         pending={pending}
@@ -611,33 +740,76 @@ function Profile({
   )
 }
 
+function creditTrail(rows: LedgerRow[]) {
+  const items: (LedgerRow & { previous: number; next: number })[] = []
+  let running = 0
+  for (const row of rows) {
+    const previous = running
+    running = roundMoney(running + Number(row.amount))
+    items.push({ ...row, previous, next: running })
+  }
+  return items.reverse()
+}
+
 function Metric({
   label,
   value,
-  hint,
-  emphasis = false,
+  detail,
+  tone = "default",
 }: {
   label: string
   value: string
-  hint?: string
-  emphasis?: boolean
+  detail?: string
+  tone?: "default" | "muted" | "negative"
 }) {
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className={emphasis ? "text-positive" : undefined}>{value}</CardTitle>
-        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      </CardHeader>
-    </Card>
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className={tone === "negative" ? "font-medium text-destructive tabular-nums" : "font-medium tabular-nums"}>{value}</span>
+      {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
+    </div>
   )
 }
 
-function ContactRow({ icon: Icon, value }: { icon: typeof Phone; value: string }) {
+function ContactRow({ icon: Icon, label, value }: { icon: typeof Phone; label: string; value: string }) {
   return (
     <div className="flex items-start gap-2 text-sm">
       <Icon className="mt-0.5 size-4 text-muted-foreground" />
-      <span>{value}</span>
+      <div className="flex flex-col">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <span>{value}</span>
+      </div>
     </div>
+  )
+}
+
+function RecordList({
+  title,
+  empty,
+  rows,
+}: {
+  title: string
+  empty: string
+  rows: { id: string; title: string; type: string; detail: string; status: string; total: string; when: string; extra?: string }[]
+}) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="font-medium">{title}</h2>
+      {rows.length === 0 ? <p className="text-sm text-muted-foreground">{empty}</p> : null}
+      {rows.map((row) => (
+        <div key={row.id} className="grid grid-cols-[minmax(0,1.2fr)_auto_auto] items-start gap-3 border-b py-2 text-sm last:border-b-0">
+          <div className="flex min-w-0 flex-col">
+            <span className="font-medium">{row.title}</span>
+            <span className="truncate text-muted-foreground">{row.detail || row.type}</span>
+            {row.extra ? <span className="capitalize text-muted-foreground">{row.extra}</span> : null}
+          </div>
+          <StatusBadge status={row.status} />
+          <div className="text-right">
+            <div className="tabular-nums">{row.total}</div>
+            <div className="text-xs text-muted-foreground">{row.when}</div>
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }

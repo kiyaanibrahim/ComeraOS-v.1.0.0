@@ -20,6 +20,8 @@ import { createClient } from "@/lib/supabase/client"
 export default function PersonalInformationPage() {
   const [nickname, setNickname] = useState("")
   const [saved, setSaved] = useState("")
+  const [phone, setPhone] = useState("")
+  const [savedPhone, setSavedPhone] = useState("")
   const [email, setEmail] = useState("")
   const [userId, setUserId] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -32,44 +34,55 @@ export default function PersonalInformationPage() {
       setUserId(user.id)
       const { data: profile } = await supabase
         .from("profiles")
-        .select("display_name, email")
+        .select("display_name, email, phone")
         .eq("id", user.id)
         .maybeSingle()
       const name = profile?.display_name?.trim() ?? ""
+      const mobile = profile?.phone?.trim() ?? ""
       setEmail(profile?.email || user.email || "")
       setNickname(name)
       setSaved(name)
+      setPhone(mobile)
+      setSavedPhone(mobile)
     })
   }, [])
 
   async function save() {
     if (!userId || pending) return
     const next = nickname.trim().replace(/\s+/g, " ")
+    const mobile = phone.trim()
     if (next.length < 1 || next.length > 40) {
       toast.error("Use a nickname between 1 and 40 characters.")
+      return
+    }
+    if (!mobile) {
+      toast.error("Your mobile is required.")
       return
     }
     setPending(true)
     const supabase = createClient()
     const { data, error } = await supabase
       .from("profiles")
-      .update({ display_name: next })
+      .update({ display_name: next, phone: mobile })
       .eq("id", userId)
-      .select("display_name")
+      .select("display_name, phone")
       .maybeSingle()
     setPending(false)
     if (error || !data) {
-      toast.error(error?.message ?? "Couldn't save your nickname.")
+      toast.error(error?.message ?? "Couldn't save your profile.")
       return
     }
     const name = data.display_name.trim()
+    const savedMobile = data.phone?.trim() ?? ""
     setNickname(name)
     setSaved(name)
+    setPhone(savedMobile)
+    setSavedPhone(savedMobile)
     window.dispatchEvent(new CustomEvent(profileUpdatedEvent))
-    toast.success("Nickname saved.")
+    toast.success("Profile saved.")
   }
 
-  const dirty = nickname.trim().replace(/\s+/g, " ") !== saved
+  const dirty = nickname.trim().replace(/\s+/g, " ") !== saved || phone.trim() !== savedPhone
 
   return (
     <div className="flex flex-col gap-4">
@@ -108,6 +121,15 @@ export default function PersonalInformationPage() {
             <Field>
               <FieldLabel htmlFor="email">Email</FieldLabel>
               <Input id="email" type="email" value={email} disabled />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="mobile">Mobile</FieldLabel>
+              <Input
+                id="mobile"
+                value={phone}
+                autoComplete="tel"
+                onValueChange={setPhone}
+              />
             </Field>
           </FieldGroup>
         </CardContent>

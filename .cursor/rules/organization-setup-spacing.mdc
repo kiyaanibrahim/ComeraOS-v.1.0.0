@@ -1,0 +1,13 @@
+---
+description: Vertical spacing for organization setup cards
+globs: web/src/components/setup/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Organization setup card spacing
+
+Organization cards keep `setupCardInset` (22px) above the first line and below the last line. Store cards are the reference.
+
+- Keep `gap-1.5` between the lines in a card, and `mt-0.5` before the avatar row.
+- Size a card from its content stack plus `setupCardInset` on the top and the bottom. Do not shorten a card by reducing that inset.
+- Register cards follow the same inset. The status chip is the top line, the title is the middle line, and the avatar is the bottom line.

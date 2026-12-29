@@ -7,9 +7,9 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
-import { documentNumber, PosScreen, statusVariant } from "@/components/pos/pos-screen"
+import { documentNumber, PosScreen } from "@/components/pos/pos-screen"
+import { StatusBadge } from "@/components/status-badge"
 import { UnsavedChangesDialog, useUnsavedChanges } from "@/components/unsaved-changes"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -37,15 +37,15 @@ type QuoteRow = {
   customer_id: string | null
   items: number
 }
-type AcceptedOrder = { id: string; number: string; quotation_id: string | null }
+type AcceptedOrder = { id: string; number: string; quotation_id: string | null; billNumber: string | null }
 type AcceptedQuote = { id: string; number: string; bill_number: string }
 
 export function PosQuotations({ businessKey }: { businessKey: string }) {
   return (
     <PosScreen
       businessKey={businessKey}
-      title="Quotes"
-      description="Create a quote. Accepting it writes an order and a bill."
+      title="Quotations"
+      description="Create a quotation. Accepting it writes an order and a bill."
     >
       {({ business, supabase }) => <Quotes businessKey={businessKey} business={business} supabase={supabase} />}
     </PosScreen>
@@ -75,7 +75,7 @@ function Quotes({
   const unsaved = useUnsavedChanges(lines.length > 0)
 
   const load = useCallback(async () => {
-    const [customerRes, productRes, quoteRes, lineRes, settingsRes, orderRes] = await Promise.all([
+    const [customerRes, productRes, quoteRes, lineRes, settingsRes, orderRes, billRes] = await Promise.all([
       supabase.from("customers").select("id, name").eq("business_id", business.id).order("name").limit(200),
       supabase.from("products").select("id, name, price").eq("business_id", business.id).eq("status", "active").order("name"),
       supabase
@@ -87,8 +87,9 @@ function Quotes({
       supabase.from("quotation_lines").select("quotation_id").eq("business_id", business.id),
       supabase.from("business_settings").select("tax_rate").eq("business_id", business.id).maybeSingle(),
       supabase.from("orders").select("id, number, quotation_id").eq("business_id", business.id).not("quotation_id", "is", null),
+      supabase.from("bills").select("number, order_id").eq("business_id", business.id),
     ])
-    const error = customerRes.error || productRes.error || quoteRes.error || lineRes.error || settingsRes.error || orderRes.error
+    const error = customerRes.error || productRes.error || quoteRes.error || lineRes.error || settingsRes.error || orderRes.error || billRes.error
     if (error) toast.error(error.message)
     const counts = new Map<string, number>()
     for (const line of lineRes.data ?? []) {
@@ -97,11 +98,14 @@ function Quotes({
     setCustomers(customerRes.data ?? [])
     setProducts(productRes.data ?? [])
     setTaxRate(Number(settingsRes.data?.tax_rate ?? 0))
+    const billByOrder = new Map(
+      (billRes.data ?? []).filter((bill) => bill.order_id).map((bill) => [bill.order_id as string, bill.number]),
+    )
     setAcceptedOrders(
       Object.fromEntries(
-        ((orderRes.data ?? []) as AcceptedOrder[])
+        ((orderRes.data ?? []) as { id: string; number: string; quotation_id: string | null }[])
           .filter((order) => order.quotation_id)
-          .map((order) => [order.quotation_id as string, order]),
+          .map((order) => [order.quotation_id as string, { ...order, billNumber: billByOrder.get(order.id) ?? null }]),
       ),
     )
     setQuotes(
@@ -195,7 +199,7 @@ function Quotes({
         p_business_id: business.id,
         p_quotation_id: quote.id,
       })
-      toast.success(`Order ${created.number} and bill ${created.bill_number} created.`)
+      toast.success(`Bill ${created.bill_number} created.`)
       await load()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not accept the quote")
@@ -212,9 +216,9 @@ function Quotes({
       accessorFn: (row) => (row.customer_id ? customerName.get(row.customer_id) ?? "Customer" : "Walk-in"),
       cell: ({ getValue }) => getValue<string>(),
     },
-    { accessorKey: "items", header: ({ column }) => <DataTableColumnHeader column={column} title="Items" />, cell: ({ row }) => <div className="text-right tabular-nums">{row.original.items}</div> },
-    { accessorKey: "total", header: ({ column }) => <DataTableColumnHeader column={column} title="Total" />, cell: ({ row }) => <div className="text-right tabular-nums">{money(row.original.total, business.currency)}</div> },
-    { accessorKey: "status", header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />, cell: ({ row }) => <Badge variant={statusVariant(row.original.status)}>{row.original.status}</Badge> },
+    { accessorKey: "items", meta: { align: "right" }, header: ({ column }) => <DataTableColumnHeader column={column} title="Items" />, cell: ({ row }) => <div className="text-right tabular-nums">{row.original.items}</div> },
+    { accessorKey: "total", meta: { align: "right" }, header: ({ column }) => <DataTableColumnHeader column={column} title="Total" />, cell: ({ row }) => <div className="text-right tabular-nums">{money(row.original.total, business.currency)}</div> },
+    { accessorKey: "status", header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />, cell: ({ row }) => <StatusBadge status={row.original.status} /> },
     {
       id: "actions",
       header: "Action",
@@ -224,8 +228,8 @@ function Quotes({
         const order = acceptedOrders[row.original.id]
         if (row.original.status === "accepted") {
           return order ? (
-            <Link className="text-sm underline-offset-4 hover:underline" href={`/app/${businessKey}/orders/${order.id}`}>
-              {order.number}
+            <Link className="text-sm underline-offset-4 hover:underline" href={`/app/${businessKey}/pos/bills`}>
+              {order.billNumber ?? "Bill"}
             </Link>
           ) : (
             <span className="text-sm text-muted-foreground">Accepted</span>
@@ -272,7 +276,7 @@ function Quotes({
               ))}
             </SelectContent>
           </Select>
-          <div className="grid gap-2 sm:grid-cols-[1fr_5rem_7rem_auto]">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_5rem_7rem_auto]">
             <Select value={productId} items={productItems} onValueChange={(value) => chooseProduct(value ?? "")}>
               <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select product" />
@@ -341,7 +345,7 @@ function Quotes({
             <Empty>
               <EmptyHeader>
                 <EmptyTitle>No quotations yet</EmptyTitle>
-                <EmptyDescription>Create a quote, then accept it into an order and a bill.</EmptyDescription>
+                <EmptyDescription>Create a quotation, then accept it into an order and a bill.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
