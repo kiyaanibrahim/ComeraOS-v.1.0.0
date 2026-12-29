@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { assignRetailIndustry, ensureRetailIndustry } from "@/lib/industries"
+import { capabilitiesFor } from "@/lib/retail-category"
 import { createClient } from "@/lib/supabase/client"
 
 async function openRegisterSessions(supabase: ReturnType<typeof createClient>, businessIds: string[]) {
@@ -241,7 +242,7 @@ export function CompanySetup({
 
   const load = useCallback(async () => {
     const [orgResult, authResult] = await Promise.all([
-      supabase.from("companies").select("id, name, kind, owner_id").eq("id", companyId).maybeSingle(),
+      supabase.from("companies").select("id, name, kind, owner_id, retail_category").eq("id", companyId).maybeSingle(),
       supabase.auth.getUser(),
     ])
     if (orgResult.error || !orgResult.data) {
@@ -253,7 +254,7 @@ export function CompanySetup({
     const userId = authResult.data.user?.id ?? ""
     const [profileResult, businessResult, employeeResult] = await Promise.all([
       supabase.from("profiles").select("display_name").eq("id", company.owner_id).maybeSingle(),
-      supabase.from("businesses").select("id, name, slug, industry_id, map_position").eq("company_id", company.id).order("map_position"),
+      supabase.from("businesses").select("id, name, slug, industry_id, retail_category, map_position").eq("company_id", company.id).order("map_position"),
       supabase.from("company_employees").select("id, display_name, email, phone, job_title, reports_to_id").eq("company_id", company.id).order("display_name"),
     ])
     const failed = profileResult.error ?? businessResult.error ?? employeeResult.error
@@ -278,7 +279,7 @@ export function CompanySetup({
     const businessIds = businesses.map((business) => business.id)
     const employees = employeeResult.data ?? []
     const employeeIds = employees.map((employee) => employee.id)
-    const [placeResult, locationResult, registerResult, assignmentResult, companyAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult, categoryResult] = await Promise.all([
+    const [placeResult, locationResult, registerResult, assignmentResult, companyAssignmentResult, businessAssignmentResult, registerAssignmentResult, sessionResult] = await Promise.all([
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("places").select("id, business_id, name, address").in("business_id", businessIds).order("name"),
@@ -301,11 +302,8 @@ export function CompanySetup({
       businessIds.length === 0
         ? Promise.resolve({ data: [], error: null })
         : supabase.from("register_sessions").select("register_id, opened_at").in("business_id", businessIds).eq("status", "open"),
-      businessIds.length === 0
-        ? Promise.resolve({ data: [], error: null })
-        : supabase.from("categories").select("business_id, tracks_imei").in("business_id", businessIds).eq("tracks_imei", true),
     ])
-    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? companyAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error ?? categoryResult.error
+    const childError = placeResult.error ?? locationResult.error ?? registerResult.error ?? assignmentResult.error ?? companyAssignmentResult.error ?? businessAssignmentResult.error ?? registerAssignmentResult.error ?? sessionResult.error
     if (childError) {
       setError(childError.message)
       return
@@ -327,7 +325,7 @@ export function CompanySetup({
     for (const location of locations) location.warehouseId = resolvedWarehouseId(locations, location.id)
     const openSessions = new Map((sessionResult.data ?? []).map((row) => [row.register_id, row.opened_at]))
     setData({
-      company: { id: company.id, name: company.name, kind: company.kind === "personal" ? "personal" : "company", ownerId: company.owner_id },
+      company: { id: company.id, name: company.name, kind: company.kind === "personal" ? "personal" : "company", ownerId: company.owner_id, retailCategory: company.retail_category },
       ownerName: profileResult.data?.display_name || "Owner",
       isOwner: userId === company.owner_id,
       industries: (industryResult.data ?? []).map((row) => ({ id: row.id, name: row.name })),
@@ -336,6 +334,7 @@ export function CompanySetup({
         name: row.name,
         slug: row.slug,
         industryId: row.industry_id,
+        retailCategory: row.retail_category,
         mapPosition: row.map_position,
       })),
       places: (placeResult.data ?? []).map((row) => ({
@@ -376,7 +375,7 @@ export function CompanySetup({
         registerId: row.register_id,
       })),
       electronics: businesses.flatMap((business) =>
-        (categoryResult.data ?? []).some((row) => row.business_id === business.id)
+        capabilitiesFor(business.retail_category).imei
           ? [{ businessId: business.id, name: business.name, slug: business.slug, industryId: business.industry_id }]
           : [],
       ),

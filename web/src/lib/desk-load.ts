@@ -1,4 +1,5 @@
 import { loadBusinessRecord } from "@/lib/load-business"
+import { capabilitiesFor } from "@/lib/retail-category"
 import { createClient } from "@/lib/supabase/server"
 
 export type ProductCatalog = {
@@ -27,7 +28,7 @@ export type ProductCatalog = {
     variant_key: string | null
   }[]
   brands: { id: string; name: string }[]
-  categories: { id: string; name: string; tracks_imei?: boolean }[]
+  categories: { id: string; name: string; parent_id?: string | null; tracks_imei?: boolean }[]
   imagePaths: { product_id: string; path: string; is_primary: boolean; sort_order: number }[]
   places: { id: string; name: string; kind: string; is_active: boolean; parent_store_id: string | null; fulfillment_warehouse_id: string | null }[]
   balances: { product_id: string; location_id: string; quantity: number }[]
@@ -75,9 +76,11 @@ export type PosCatalog = {
     tax_mode: string
     tax_rate: number | null
     track_imei: boolean
+    track_expiry: boolean
   }[]
   categories: { id: string; name: string }[]
   imeis: { product_id: string; location_id: string | null; imei: string | null; status: string }[]
+  batches: { product_id: string; location_id: string; quantity: number; expires_on: string | null }[]
   balances: { product_id: string; location_id: string; quantity: number }[]
   locations: { id: string; name: string; kind: string; parent_store_id?: string | null }[]
   registers: { id: string; name: string; location_id: string; warehouse_id: string; status: string }[]
@@ -119,7 +122,7 @@ export async function loadProductCatalog(businessKey: string): Promise<ProductCa
       .order("sort_order")
       .order("name"),
     supabase.from("brands").select("id, name").eq("business_id", business.id).order("name"),
-    supabase.from("categories").select("id, name, tracks_imei").eq("business_id", business.id).order("name"),
+    supabase.from("categories").select("id, name, parent_id, tracks_imei").eq("business_id", business.id).order("name"),
     supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
     supabase
       .from("locations")
@@ -146,6 +149,7 @@ export async function loadInventoryCatalog(businessKey: string): Promise<Invento
   const business = await loadBusinessRecord(businessKey)
   if (!business) return null
   const supabase = await createClient()
+  const electronics = capabilitiesFor(business.retail_category).imei
   const since = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString()
   const [balanceRes, movementRes, productRes, locationRes, imageRes, imeiRes, saleRes] = await Promise.all([
     supabase.from("inventory_balances").select("product_id, location_id, quantity, updated_at").eq("business_id", business.id),
@@ -162,7 +166,9 @@ export async function loadInventoryCatalog(businessKey: string): Promise<Invento
       .in("product_type", ["standard", "variant"]),
     supabase.from("locations").select("id, name, kind, parent_store_id").eq("business_id", business.id).order("name"),
     supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
-    supabase.from("product_imeis").select("id, product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
+    electronics
+      ? supabase.from("product_imeis").select("id, product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock")
+      : Promise.resolve({ data: [] as InventoryCatalog["imeis"], error: null }),
     supabase
       .from("order_lines")
       .select("product_id, quantity, orders!inner(status, created_at)")
@@ -191,11 +197,13 @@ export async function loadPosCatalog(businessKey: string): Promise<PosCatalog | 
   const business = await loadBusinessRecord(businessKey)
   if (!business) return null
   const supabase = await createClient()
-  const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes] =
+  const electronics = capabilitiesFor(business.retail_category).imei
+  const foodBeverage = capabilitiesFor(business.retail_category).batches
+  const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes, batchRes] =
     await Promise.all([
       supabase
         .from("products")
-        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei")
+        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei, track_expiry")
         .eq("business_id", business.id)
         .eq("status", "active")
         .order("name"),
@@ -225,13 +233,23 @@ export async function loadPosCatalog(businessKey: string): Promise<PosCatalog | 
         .select("product_id, location_id, applicable")
         .eq("business_id", business.id)
         .eq("applicable", false),
-      supabase.from("product_imeis").select("product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
+      electronics
+        ? supabase.from("product_imeis").select("product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock")
+        : Promise.resolve({ data: [] as PosCatalog["imeis"], error: null }),
+      foodBeverage
+        ? supabase.from("batches").select("product_id, location_id, quantity, expires_on").eq("business_id", business.id).gt("quantity", 0)
+        : Promise.resolve({ data: [] as PosCatalog["batches"], error: null }),
     ])
   const settings = settingsRes.data
   return {
-    products: ((productRes.data ?? []) as PosCatalog["products"]).map((row) => ({ ...row, track_imei: Boolean(row.track_imei) })),
+    products: ((productRes.data ?? []) as PosCatalog["products"]).map((row) => ({
+      ...row,
+      track_imei: Boolean(row.track_imei),
+      track_expiry: Boolean(row.track_expiry),
+    })),
     categories: categoryRes.data ?? [],
     imeis: imeiRes.data ?? [],
+    batches: (batchRes.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity) })),
     balances: (balanceRes.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity) })),
     locations: locationRes.data ?? [],
     registers: (registerRes.data ?? []).filter(

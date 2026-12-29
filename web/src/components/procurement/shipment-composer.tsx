@@ -46,6 +46,7 @@ import { money, quantity } from "@/lib/flow/format"
 import { chargeGroups, groupLabel } from "@/lib/flow/procurement"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { capabilitiesFor } from "@/lib/retail-category"
 
 type LocationRow = { id: string; name: string; kind: string }
 type SupplierRow = { id: string; name: string }
@@ -59,6 +60,7 @@ type CartLine = {
   quantity: string
   weightGrams: number
   supplierSku: string | null
+  trackImei: boolean
 }
 
 export function ShipmentComposer({
@@ -115,7 +117,11 @@ function Composer({
   const [carrier, setCarrier] = useState("")
   const [tracking, setTracking] = useState("")
   const [expectedOn, setExpectedOn] = useState("")
-  const [method, setMethod] = useState<AllocationMethod>("weight")
+  const capabilities = capabilitiesFor(business.retail_category)
+  const electronics = capabilities.imei
+  const foodBeverage = capabilities.weight
+  const [method, setMethod] = useState<AllocationMethod>(foodBeverage ? "weight" : "quantity")
+  const [chargeable, setChargeable] = useState("")
   const [discount, setDiscount] = useState("0")
   const [originCurrency, setOriginCurrency] = useState(business.currency)
   const [originToUsd, setOriginToUsd] = useState("1")
@@ -135,7 +141,7 @@ function Composer({
       supabase
         .from("products")
         .select(
-          "id, sku, barcode, name, description, price, cost, track_inventory, category_id, weight_grams, supplier_sku, pack_size, product_type",
+          "id, sku, barcode, name, description, price, cost, track_inventory, track_imei, category_id, weight_grams, supplier_sku, pack_size, product_type",
         )
         .eq("business_id", business.id)
         .eq("status", "active")
@@ -164,7 +170,7 @@ function Composer({
     const shipmentRes = await supabase
       .from("shipments")
       .select(
-        "id, reference, stage, name, location_id, supplier_id, origin_country, carrier, tracking_number, expected_on, allocation_method, discount_percent, origin_currency, origin_to_usd_rate, usd_to_business_rate, freight_per_kg, declared_value",
+        "id, reference, stage, name, location_id, supplier_id, origin_country, carrier, tracking_number, expected_on, allocation_method, discount_percent, origin_currency, origin_to_usd_rate, usd_to_business_rate, freight_per_kg, declared_value, chargeable_weight_kg",
       )
       .eq("id", shipmentId)
       .eq("business_id", business.id)
@@ -200,7 +206,8 @@ function Composer({
     setCarrier(row.carrier || "")
     setTracking(row.tracking_number || "")
     setExpectedOn(row.expected_on || "")
-    setMethod((row.allocation_method as AllocationMethod) || "weight")
+    setMethod((row.allocation_method as AllocationMethod) || (foodBeverage ? "weight" : "quantity"))
+    setChargeable(row.chargeable_weight_kg == null ? "" : String(row.chargeable_weight_kg))
     setDiscount(String(row.discount_percent ?? 0))
     setOriginCurrency(row.origin_currency || business.currency)
     setOriginToUsd(String(row.origin_to_usd_rate ?? 1))
@@ -217,11 +224,12 @@ function Composer({
         catalogCost: Number(line.catalog_cost),
         quantity: String(line.quantity),
         weightGrams: Number(line.unit_weight_grams),
+        trackImei: Boolean((productRes.data ?? []).find((product) => product.id === line.product_id)?.track_imei),
         supplierSku: line.supplier_sku,
       })),
     )
     setCharges(chargesToDrafts((chargeRes.data ?? []).filter((charge) => charge.description !== "Projected from weight")))
-  }, [business.currency, business.id, shipmentId, supabase])
+  }, [business.currency, business.id, electronics, foodBeverage, shipmentId, supabase])
 
   useEffect(() => {
     void load()
@@ -246,7 +254,9 @@ function Composer({
   )
 
   const weightGrams = previewLines.reduce((sum, line) => sum + line.quantity * line.weightGrams, 0)
-  const freightPreview = projectedFreight(weightGrams, rates.freightPerKg, rates.usdToBusiness)
+  const freightGrams = chargeable.trim() === "" ? weightGrams : (Number(chargeable) || 0) * 1000
+  const freightPreview = projectedFreight(freightGrams, rates.freightPerKg, rates.usdToBusiness)
+  const showUnitWeight = foodBeverage
   const hasFreightCharge = charges.some((charge) => charge.group === "freight" && Number(charge.amount) > 0)
   const previewCharges = [
     ...charges.map((charge) => ({ amount: Number(charge.amount) || 0, recoverable: charge.recoverable })),
@@ -297,6 +307,7 @@ function Composer({
           catalogCost: Number(product.cost),
           quantity: "1",
           weightGrams: Number(product.weight_grams) || 0,
+          trackImei: Boolean(product.track_imei),
           supplierSku: product.supplier_sku,
         })),
     ])
@@ -343,7 +354,7 @@ function Composer({
   function validate() {
     if (!locationId) return "Choose a destination location."
     if (cart.some((line) => Number(line.quantity) <= 0)) return "Every line needs a quantity greater than zero."
-    if (method === "weight" && cart.some((line) => line.weightGrams <= 0)) {
+    if (method === "weight" && cart.some((line) => !line.trackImei && line.weightGrams <= 0)) {
       return "Add a unit weight before allocating by weight."
     }
     if (rates.originToUsd <= 0 || rates.usdToBusiness <= 0) return "Exchange rates must be greater than zero."
@@ -374,6 +385,7 @@ function Composer({
         p_origin_to_usd_rate: rates.originToUsd,
         p_usd_to_business_rate: rates.usdToBusiness,
         p_freight_per_kg: rates.freightPerKg,
+        p_chargeable_weight_kg: chargeable.trim() === "" ? null : Number(chargeable),
         p_declared_value: declaredTouched ? Number(declared) || 0 : null,
         p_lines: cart.map((line) => ({ product_id: line.productId, quantity: Number(line.quantity) })),
         p_charges: charges
@@ -480,6 +492,7 @@ function Composer({
         currency={originCurrency || business.currency}
         onAdd={addProducts}
         onWeight={saveWeight}
+        foodBeverage={foodBeverage}
       />
 
       <Card>
@@ -601,6 +614,15 @@ function Composer({
                 onValueChange={(value) => mark(setFreightPerKg)(value)}
               />
             </FieldCard>
+            <FieldCard label="Chargeable weight kg">
+              <Input
+                type="number"
+                min="0"
+                step="0.001"
+                value={chargeable}
+                onValueChange={(value) => mark(setChargeable)(value)}
+              />
+            </FieldCard>
             <FieldCard label="Declared value USD">
               <Input
                 type="number"
@@ -616,14 +638,18 @@ function Composer({
             <FieldCard label="Allocate landing charges">
               <Select
                 value={method}
-                items={{ weight: "By weight", value: "By merchandise value", quantity: "By quantity" }}
-                onValueChange={(value) => mark(setMethod)((value as AllocationMethod) || "weight")}
+                items={
+                  foodBeverage
+                    ? { weight: "By weight", value: "By merchandise value", quantity: "By quantity" }
+                    : { value: "By merchandise value", quantity: "By quantity" }
+                }
+                onValueChange={(value) => mark(setMethod)((value as AllocationMethod) || (foodBeverage ? "weight" : "quantity"))}
               >
                 <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="weight">By weight</SelectItem>
+                  {foodBeverage ? <SelectItem value="weight">By weight</SelectItem> : null}
                   <SelectItem value="value">By merchandise value</SelectItem>
                   <SelectItem value="quantity">By quantity</SelectItem>
                 </SelectContent>
@@ -638,7 +664,11 @@ function Composer({
       <Card>
         <CardHeader>
           <CardTitle>Build order</CardTitle>
-          <CardDescription>Quantity is the field you edit. Prices and weight come from the catalog.</CardDescription>
+          <CardDescription>
+            {showUnitWeight
+              ? "Quantity is the field you edit. Prices and weight come from the catalog."
+              : "Quantity is the field you edit. Prices come from the catalog. Freight uses the shipment chargeable weight."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <Button type="button" onClick={() => setPickerOpen(true)}>
@@ -656,8 +686,8 @@ function Composer({
                   <TableHead>Before discount</TableHead>
                   <TableHead>After discount</TableHead>
                   <TableHead>Quantity</TableHead>
-                  <TableHead>Unit weight</TableHead>
-                  <TableHead>Total weight</TableHead>
+                  {showUnitWeight ? <TableHead>Unit weight</TableHead> : null}
+                  {showUnitWeight ? <TableHead>Total weight</TableHead> : null}
                   <TableHead>Purchase {originCurrency || "origin"}</TableHead>
                   <TableHead>Purchase USD</TableHead>
                   <TableHead>Purchase {business.currency}</TableHead>
@@ -667,7 +697,7 @@ function Composer({
               <TableBody>
                 {cart.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={11} className="h-16 text-center text-muted-foreground">
+                    <TableCell colSpan={showUnitWeight ? 11 : 9} className="h-16 text-center text-muted-foreground">
                       No products yet.
                     </TableCell>
                   </TableRow>
@@ -708,7 +738,11 @@ function Composer({
                             }}
                           />
                         </TableCell>
+                        {showUnitWeight ? (
                         <TableCell>
+                          {line.trackImei ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
                           <Input
                             className="w-24"
                             type="number"
@@ -732,8 +766,10 @@ function Composer({
                               }, 400)
                             }}
                           />
+                          )}
                         </TableCell>
-                        <TableCell>{quantity(qty * line.weightGrams)} g</TableCell>
+                        ) : null}
+                        {showUnitWeight ? <TableCell>{line.trackImei ? "—" : `${quantity(qty * line.weightGrams)} g`}</TableCell> : null}
                         <TableCell>{money(qty * after, originCurrency || business.currency)}</TableCell>
                         <TableCell>{money(qty * after * rates.originToUsd, "USD")}</TableCell>
                         <TableCell>
@@ -816,7 +852,10 @@ function Composer({
           <CardTitle>Projection summary</CardTitle>
           <CardDescription>
             Purchase {money(landed.merchandiseTotal, business.currency)} · landing charges{" "}
-            {money(landed.chargeTotal, business.currency)} · weight {quantity(weightGrams / 1000)} kg
+            {money(landed.chargeTotal, business.currency)}
+            {electronics || chargeable.trim() !== ""
+              ? ` · chargeable ${quantity(chargeable.trim() === "" ? 0 : Number(chargeable) || 0)} kg`
+              : ` · weight ${quantity(weightGrams / 1000)} kg`}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
@@ -829,7 +868,9 @@ function Composer({
                 <div>
                   <div className="font-medium">{cartLine?.name}</div>
                   <div className="text-muted-foreground">
-                    {share.toFixed(1)}% of weight · allocated {money(line.allocated, business.currency)}
+                    {method === "quantity"
+                      ? `${((Number(cartLine?.quantity) || 0) / Math.max(cart.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0), 1) * 100).toFixed(1)}% of quantity`
+                      : `${share.toFixed(1)}% of weight`} · allocated {money(line.allocated, business.currency)}
                     {lineMargin === null ? "" : ` · margin ${(lineMargin * 100).toFixed(1)}%`}
                   </div>
                 </div>

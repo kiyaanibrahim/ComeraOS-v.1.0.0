@@ -9,7 +9,7 @@ const uuidPattern =
 export async function loadVisibleBusiness(key: string): Promise<Business | null> {
   await connection()
   const supabase = await createClient()
-  const query = supabase.from("businesses").select("name, slug")
+  const query = supabase.from("businesses").select("name, slug, retail_category")
   const lookup = uuidPattern.test(key)
     ? await query.eq("id", key).maybeSingle()
     : await query.eq("slug", key).maybeSingle()
@@ -20,7 +20,7 @@ export async function loadVisibleBusiness(key: string): Promise<Business | null>
 export async function loadBusinessRecord(key: string): Promise<BusinessRecord | null> {
   await connection()
   const supabase = await createClient()
-  const query = supabase.from("businesses").select("id, name, slug, currency, timezone")
+  const query = supabase.from("businesses").select("id, name, slug, currency, timezone, retail_category")
   const lookup = uuidPattern.test(key)
     ? await query.eq("id", key).maybeSingle()
     : await query.eq("slug", key).maybeSingle()
@@ -31,7 +31,7 @@ export async function loadBusinessRecord(key: string): Promise<BusinessRecord | 
 export async function loadVisibleBusinesses(): Promise<Business[]> {
   await connection()
   const supabase = await createClient()
-  const { data, error } = await supabase.from("businesses").select("name, slug").order("name")
+  const { data, error } = await supabase.from("businesses").select("name, slug, retail_category").order("name")
   if (error || !data) return []
   return data.map((row) => presentBusiness(row))
 }

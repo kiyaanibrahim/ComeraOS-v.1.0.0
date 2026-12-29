@@ -1,4 +1,5 @@
 import { isRetailIndustry } from "@/lib/industries"
+import { retailCategoryLabel } from "@/lib/retail-category"
 import { attachedWarehouse, channelLabel, sells, type FlowItem, type FlowStaffRow, type SetupAction, type SetupData } from "@/components/setup/model"
 
 export type Focus = {
@@ -26,8 +27,6 @@ export function focusOf(data: SetupData, action: SetupAction | null): Focus {
   switch (action.type) {
     case "industry":
       return { ...emptyFocus, industryId: action.id }
-    case "add-industry":
-      return emptyFocus
     case "add-business":
       return { ...emptyFocus, industryId: action.industryId }
     case "business": {
@@ -173,6 +172,7 @@ function businessNode(data: SetupData, business: SetupData["businesses"][number]
     id: `business-${business.id}`,
     title: business.name,
     subtitle: "Business",
+    detail: retailCategoryLabel(business.retailCategory),
     tone: "flow",
     action: { type: "business", id: business.id },
     children: [...stores.map((store) => storeNode(data, store)), ...standalone.map((warehouse) => standaloneNode(data, warehouse))],
@@ -180,21 +180,16 @@ function businessNode(data: SetupData, business: SetupData["businesses"][number]
 }
 
 function industryNode(data: SetupData, industry: SetupData["industries"][number]): FlowItem {
-  const retail = isRetailIndustry(industry.name)
-  const electronics = data.electronics.some((row) => row.industryId === industry.id)
   return item({
     id: `industry-${industry.id}`,
     title: industry.name,
-    subtitle: retail ? "Industry" : "Placeholder",
-    detail: electronics ? "Electronics" : undefined,
+    subtitle: "Industry",
     tone: "industry",
     action: { type: "industry", id: industry.id },
-    children: retail
-      ? data.businesses
-          .filter((business) => business.industryId === industry.id)
-          .sort((a, b) => a.mapPosition - b.mapPosition || a.name.localeCompare(b.name))
-          .map((business) => businessNode(data, business))
-      : [],
+    children: data.businesses
+      .filter((business) => business.industryId === industry.id)
+      .sort((a, b) => a.mapPosition - b.mapPosition || a.name.localeCompare(b.name))
+      .map((business) => businessNode(data, business)),
   })
 }
 

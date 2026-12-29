@@ -4,8 +4,6 @@ import type { Database } from "@/lib/supabase/database.types"
 
 export const retailIndustry = { value: "retail", label: "Retail" } as const
 
-export const cafeIndustry = { label: "Restaurants/Cafe" } as const
-
 export const industryOptions = [retailIndustry]
 
 export function isRetailIndustry(name: string) {

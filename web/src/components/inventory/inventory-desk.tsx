@@ -3,13 +3,13 @@
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
-import { ImageIcon, MoreHorizontal } from "lucide-react"
+import { ChevronRight, ImageIcon, MoreHorizontal } from "lucide-react"
 
 import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { AdjustStockDialog } from "@/components/inventory/adjust-stock-dialog"
-import { EditProductSheet } from "@/components/inventory/edit-product-sheet"
+import { StockSheet } from "@/components/inventory/stock-sheet"
 import { InventoryProductPicker } from "@/components/inventory/product-picker"
 import { FlowFrame } from "@/components/flow/flow-frame"
 import { FinanceSelect } from "@/components/financials/finance-shell"
@@ -44,6 +44,7 @@ import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import type { InventoryCatalog } from "@/lib/desk-load"
 import { parseImeis } from "@/lib/imei"
+import { capabilitiesFor } from "@/lib/retail-category"
 import { includesCode, scanCode } from "@/lib/scan"
 import { stockLocations } from "@/lib/locations"
 import { signProductImageUrls } from "@/lib/storage"
@@ -111,7 +112,7 @@ export function InventoryDesk({
     <FlowFrame
       businessKey={businessKey}
       title="Stock"
-      description="On-hand quantity by location. Phone units stay on their shipment until every IMEI is assigned."
+      description="On-hand quantity by location."
       aside={
         <div className="flex flex-wrap gap-2">
           <Button nativeButton={false} variant="outline" render={<Link href={`/app/${businessKey}/inventory/transfers`} />}>
@@ -156,9 +157,12 @@ function Stock({
   const [imagePaths, setImagePaths] = useState(initial?.imagePaths ?? [])
   const [adjustRow, setAdjustRow] = useState<StockRow | null>(null)
   const [editProductId, setEditProductId] = useState<string | null>(null)
+  const [viewingId, setViewingId] = useState<string | null>(null)
+  const [panelVersion, setPanelVersion] = useState(0)
   const [imeiRows, setImeiRows] = useState<{ id: string; product_id: string; location_id: string | null; imei: string | null; status: string }[]>(initial?.imeis ?? [])
   const [reconcile, setReconcile] = useState({ productId: "", locationId: "", imeis: "" })
   const [ready, setReady] = useState(Boolean(initial))
+  const electronics = capabilitiesFor(business.retail_category).imei
 
   const load = useCallback(async () => {
     const [balanceRes, movementRes, productRes, locationRes, imageRes, imeiRes, saleRes] = await Promise.all([
@@ -179,7 +183,9 @@ function Stock({
         .in("product_type", ["standard", "variant"]),
       supabase.from("locations").select("id, name, kind, parent_store_id").eq("business_id", business.id).order("name"),
       supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
-      supabase.from("product_imeis").select("id, product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
+      electronics
+        ? supabase.from("product_imeis").select("id, product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock")
+        : Promise.resolve({ data: [] as typeof imeiRows, error: null }),
       supabase
         .from("order_lines")
         .select("product_id, quantity, orders!inner(status, created_at)")
@@ -221,7 +227,8 @@ function Stock({
     setImeiRows(imeiRes.data ?? [])
     setSales((saleRes.data ?? []).flatMap((row) => (row.product_id ? [{ product_id: row.product_id, quantity: Number(row.quantity) }] : [])))
     setReady(true)
-  }, [business.id, supabase])
+    setPanelVersion((current) => current + 1)
+  }, [business.id, electronics, supabase])
 
   useEffect(() => {
     void load()
@@ -326,6 +333,16 @@ function Stock({
           }))
     return stockFilter === "low" ? rows.filter((row) => row.onHand <= row.reorder) : rows
   }, [balances, business.timezone, companyCounts, locations, names, sold, stockFilter, warehouseId])
+  const viewing = balanceRows.find((row) => row.id === viewingId) ?? null
+  const viewingBalances = useMemo(
+    () =>
+      viewing
+        ? balances
+            .filter((item) => item.product_id === viewing.productId)
+            .map((item) => ({ location_id: item.location_id, quantity: Number(item.quantity) }))
+        : [],
+    [balances, viewing],
+  )
   const movementRows = useMemo(
     () =>
       movements.map((row) => ({
@@ -406,21 +423,30 @@ function Stock({
         enableHiding: false,
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${row.original.product}`} />}
-            >
-              <MoreHorizontal />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={!canManage} onClick={() => setAdjustRow(row.original)}>
-                Adjust stock
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!canManage} onClick={() => setEditProductId(row.original.productId)}>
-                Edit product
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <div className="flex items-center justify-end gap-1" onClick={(event) => event.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${row.original.product}`} />}
+              >
+                <MoreHorizontal />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={!canManage} onClick={() => setAdjustRow(row.original)}>
+                  Adjust stock
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canManage}
+                  onClick={() => {
+                    setViewingId(row.original.id)
+                    setEditProductId(row.original.productId)
+                  }}
+                >
+                  Edit product
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </div>
         ),
       },
     ],
@@ -462,6 +488,7 @@ function Stock({
         </CardHeader>
         <CardContent>
           {ready ? (
+          <>
           <DataTable
             columns={balanceColumns}
             data={balanceRows}
@@ -470,6 +497,8 @@ function Stock({
             empty="Set an opening quantity on a product, or post an adjustment."
             getRowId={(row) => row.id}
             showViewOptions={false}
+            onRowClick={(row) => setViewingId(row.id)}
+            isRowSelected={(row) => row.id === viewingId}
             toolbar={
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Select
@@ -505,12 +534,43 @@ function Stock({
               </div>
             }
           />
+          <StockSheet
+            key={viewing?.id ?? "stock-closed"}
+            business={business}
+            supabase={supabase}
+            row={viewing}
+            locations={locations}
+            warehouses={warehouses}
+            productBalances={viewingBalances}
+            sold={viewing ? sold.get(viewing.productId) ?? 0 : 0}
+            canManage={canManage}
+            version={panelVersion}
+            editProductId={editProductId}
+            onOpenChange={(open) => {
+              if (!open) {
+                setViewingId(null)
+                setEditProductId(null)
+              }
+            }}
+            onAdjust={(next) => {
+              if (!viewing) return
+              setAdjustRow({
+                ...viewing,
+                location: next.location,
+                locationId: next.locationId,
+                onHand: next.onHand,
+              })
+            }}
+            onEditProductChange={setEditProductId}
+            onSaved={load}
+          />
+          </>
           ) : (
             <TableSkeleton />
           )}
         </CardContent>
       </Card>
-      {products.some((product) => product.track_imei) ? (
+      {electronics && products.some((product) => product.track_imei) ? (
       <Card>
         <CardHeader>
           <CardTitle>IMEI stock</CardTitle>
@@ -620,16 +680,6 @@ function Stock({
         supabase={supabase}
         onOpenChange={(open) => {
           if (!open) setAdjustRow(null)
-        }}
-        onSaved={load}
-      />
-      <EditProductSheet
-        key={editProductId ?? "closed"}
-        productId={editProductId}
-        business={business}
-        supabase={supabase}
-        onOpenChange={(open) => {
-          if (!open) setEditProductId(null)
         }}
         onSaved={load}
       />

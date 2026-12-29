@@ -1,6 +1,7 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
+import { ChevronRight } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -35,6 +36,7 @@ import { money } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
 import { InventoryProductPicker } from "@/components/inventory/product-picker"
+import { TransferSheet } from "@/components/inventory/transfer-sheet"
 import { parseImeis } from "@/lib/imei"
 import { stockLocations } from "@/lib/locations"
 import { formatInZone } from "@/lib/zoned-time"
@@ -53,12 +55,12 @@ type TransferRow = {
 export function TransfersDesk({ businessKey }: { businessKey: string }) {
   return (
     <FlowFrame businessKey={businessKey} title="Transfers" description="Request stock from one location and receive it at another.">
-      {({ business, supabase }) => <Transfers business={business} supabase={supabase} />}
+      {({ business, supabase }) => <Transfers business={business} businessKey={businessKey} supabase={supabase} />}
     </FlowFrame>
   )
 }
 
-function Transfers({ business, supabase }: { business: BusinessRecord; supabase: FlowClient }) {
+function Transfers({ business, businessKey, supabase }: { business: BusinessRecord; businessKey: string; supabase: FlowClient }) {
   const canManage = useCanManage(supabase, business.id)
   const receiveOnly = useSearchParams().get("receive") === "1"
   const [rows, setRows] = useState<TransferRow[]>([])
@@ -69,6 +71,8 @@ function Transfers({ business, supabase }: { business: BusinessRecord; supabase:
   const [ready, setReady] = useState(false)
   const [creating, setCreating] = useState(false)
   const [receiving, setReceiving] = useState<TransferRow | null>(null)
+  const [viewing, setViewing] = useState<TransferRow | null>(null)
+  const [viewVersion, setViewVersion] = useState(0)
   const [receiveQty, setReceiveQty] = useState<Record<string, string>>({})
   const [receiveImeis, setReceiveImeis] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
@@ -109,33 +113,27 @@ function Transfers({ business, supabase }: { business: BusinessRecord; supabase:
       { accessorKey: "received_at", header: ({ column }) => <DataTableColumnHeader column={column} title="Received" />, cell: ({ row }) => (row.original.received_at ? formatInZone(row.original.received_at, business.timezone) : "—") },
       {
         id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="sr-only">Open</span>,
         cell: ({ row }) => (
-          <div className="flex gap-2">
-            {["requested", "partly_received"].includes(row.original.status) ? (
-              <Button size="sm" variant="outline" disabled={!canManage} onClick={() => void openReceive(row.original)}>
-                Receive
-              </Button>
-            ) : null}
-            {row.original.status === "requested" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!canManage}
-                onClick={() =>
-                  void (async () => {
-                    try {
-                      await callRpc(supabase, "cancel_stock_transfer", { p_transfer_id: row.original.id })
-                      await load()
-                    } catch (error) {
-                      toast.error(error instanceof Error ? error.message : "Could not cancel the transfer")
-                    }
-                  })()
-                }
-              >
-                Cancel
-              </Button>
-            ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <div className="flex gap-2" onClick={(event) => event.stopPropagation()}>
+              {["requested", "partly_received"].includes(row.original.status) ? (
+                <Button size="sm" variant="outline" disabled={!canManage} onClick={() => void openReceive(row.original)}>
+                  Receive
+                </Button>
+              ) : null}
+              {row.original.status === "requested" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!canManage}
+                  onClick={() => void cancelTransfer(row.original)}
+                >
+                  Cancel
+                </Button>
+              ) : null}
+            </div>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </div>
         ),
       },
@@ -184,6 +182,16 @@ function Transfers({ business, supabase }: { business: BusinessRecord; supabase:
     }
   }
 
+  async function cancelTransfer(row: TransferRow) {
+    try {
+      await callRpc(supabase, "cancel_stock_transfer", { p_transfer_id: row.id })
+      await load()
+      setViewVersion((current) => current + 1)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not cancel the transfer")
+    }
+  }
+
   async function receiveTransfer() {
     if (!receiving) return
     setPending(true)
@@ -199,6 +207,7 @@ function Transfers({ business, supabase }: { business: BusinessRecord; supabase:
       toast.success("Transfer received.")
       setReceiving(null)
       await load()
+      setViewVersion((current) => current + 1)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not receive the transfer")
     } finally {
@@ -221,7 +230,32 @@ function Transfers({ business, supabase }: { business: BusinessRecord; supabase:
         <Button className="ml-auto" disabled={!canManage} onClick={() => setCreating(true)}>New transfer request</Button>
       </div>
       {ready ? (
-        <DataTable columns={columns} data={visible} filterColumn="number" filterPlaceholder="Search transfer number" empty="No transfers yet." getRowId={(row) => row.id} />
+        <>
+        <DataTable
+          columns={columns}
+          data={visible}
+          filterColumn="number"
+          filterPlaceholder="Search transfer number"
+          empty="No transfers yet."
+          getRowId={(row) => row.id}
+          onRowClick={(row) => setViewing(row)}
+          isRowSelected={(row) => row.id === viewing?.id}
+        />
+      <TransferSheet
+        business={business}
+        businessKey={businessKey}
+        supabase={supabase}
+        transfer={viewing}
+        locations={locations}
+        canManage={canManage}
+        version={viewVersion}
+        onOpenChange={(open) => {
+          if (!open) setViewing(null)
+        }}
+        onReceive={(row) => void openReceive(row)}
+        onCancel={(row) => void cancelTransfer(row)}
+      />
+        </>
       ) : (
         <TableSkeleton />
       )}

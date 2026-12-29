@@ -1,4 +1,6 @@
+import { categoryForWrite } from "@/lib/retail-category"
 import { slugFromName } from "@/lib/businesses"
+import { isNameTaken, uniqueBusinessMessage } from "@/lib/unique-name"
 import { readCompanyLocale } from "@/lib/business-locale"
 import { createClient } from "@/lib/supabase/client"
 import type { SalesChannel, SetupData } from "@/components/setup/model"
@@ -10,12 +12,13 @@ export async function createSetupBusiness(
   data: SetupData,
   name: string,
   industryId: string,
+  retailCategory: string | null = data.company.retailCategory,
 ) {
   const { data: auth } = await supabase.auth.getUser()
   const user = auth.user
   if (!user) return { message: "Sign in before making changes." }
 
-  let error: { message: string } | null = { message: "That name is already in use." }
+  let error: { message: string } | null = { message: "That business name already exists." }
   const base = slugFromName(name)
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
@@ -23,19 +26,21 @@ export async function createSetupBusiness(
     const positions = siblings.map((business) => business.mapPosition)
     const mapPosition = positions.length === 0 ? 0 : Math.max(...positions) + 1
     const locale = readCompanyLocale(data.company.id)
+    const industry = data.industries.find((row) => row.id === industryId)
     const result = await supabase.from("businesses").insert({
       name,
       slug,
       owner_id: user.id,
       company_id: data.company.id,
       industry_id: industryId,
+      retail_category: categoryForWrite(retailCategory, industry?.name),
       map_position: mapPosition,
       timezone: locale.timezone,
       currency: locale.currency,
     })
     if (!result.error) return null
-    error = result.error
-    if (result.error.code !== "23505") break
+    error = { message: uniqueBusinessMessage(result.error) }
+    if (result.error.code !== "23505" || isNameTaken(result.error)) break
   }
   return error
 }

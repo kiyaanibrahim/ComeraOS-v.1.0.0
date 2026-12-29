@@ -1,5 +1,6 @@
 "use client"
 
+import { ChevronRight } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -33,6 +34,7 @@ import { useCanManage } from "@/lib/access"
 import { money } from "@/lib/flow/format"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { AdjustmentSheet, adjustmentTypes } from "@/components/inventory/adjustment-sheet"
 import { InventoryProductPicker } from "@/components/inventory/product-picker"
 import { parseImeis } from "@/lib/imei"
 import { stockLocations } from "@/lib/locations"
@@ -68,6 +70,8 @@ function Adjustments({ business, supabase }: { business: BusinessRecord; supabas
   const [locationId, setLocationId] = useState("all")
   const [ready, setReady] = useState(false)
   const [open, setOpen] = useState(false)
+  const [viewing, setViewing] = useState<AdjustmentRow | null>(null)
+  const [viewVersion, setViewVersion] = useState(0)
   const [pending, setPending] = useState(false)
   const [form, setForm] = useState({ locationId: "", adjType: "correction", reason: "", productId: "", quantity: "", direction: "remove", imeis: "" })
 
@@ -95,7 +99,7 @@ function Adjustments({ business, supabase }: { business: BusinessRecord; supabas
     () => [
       { accessorKey: "number", header: ({ column }) => <DataTableColumnHeader column={column} title="Number" />, filterFn: "includesString" },
       { id: "location", header: ({ column }) => <DataTableColumnHeader column={column} title="Location" />, cell: ({ row }) => locations[row.original.location_id] ?? "Location" },
-      { accessorKey: "adj_type", header: ({ column }) => <DataTableColumnHeader column={column} title="Type" /> },
+      { accessorKey: "adj_type", header: ({ column }) => <DataTableColumnHeader column={column} title="Type" />, cell: ({ row }) => adjustmentTypes[row.original.adj_type] ?? row.original.adj_type },
       { accessorKey: "reason", header: ({ column }) => <DataTableColumnHeader column={column} title="Reason" />, cell: ({ row }) => row.original.reason || "—" },
       { accessorKey: "item_count", header: ({ column }) => <DataTableColumnHeader column={column} title="Items" /> },
       { accessorKey: "status", header: ({ column }) => <DataTableColumnHeader column={column} title="Status" />, cell: ({ row }) => <StatusBadge status={row.original.status} /> },
@@ -103,32 +107,34 @@ function Adjustments({ business, supabase }: { business: BusinessRecord; supabas
       { accessorKey: "value", header: ({ column }) => <DataTableColumnHeader column={column} title="Value" />, cell: ({ row }) => money(row.original.value, business.currency) },
       {
         id: "post",
-        header: () => <span className="sr-only">Post</span>,
-        cell: ({ row }) =>
-          row.original.status === "draft" ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!canManage}
-              onClick={() =>
-                void (async () => {
-                  try {
-                    await callRpc(supabase, "post_stock_adjustment", { p_adjustment_id: row.original.id })
-                    toast.success("Adjustment posted.")
-                    await load()
-                  } catch (error) {
-                    toast.error(error instanceof Error ? error.message : "Could not post the adjustment")
-                  }
-                })()
-              }
-            >
-              Post
-            </Button>
-          ) : null,
+        header: () => <span className="sr-only">Open</span>,
+        cell: ({ row }) => (
+          <div className="flex items-center justify-end gap-2">
+            {row.original.status === "draft" ? (
+              <div onClick={(event) => event.stopPropagation()}>
+                <Button size="sm" variant="outline" disabled={!canManage} onClick={() => void postAdjustment(row.original)}>
+                  Post
+                </Button>
+              </div>
+            ) : null}
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </div>
+        ),
       },
     ],
     [business.currency, business.timezone, canManage, load, locations, supabase],
   )
+
+  async function postAdjustment(row: AdjustmentRow) {
+    try {
+      await callRpc(supabase, "post_stock_adjustment", { p_adjustment_id: row.id })
+      toast.success("Adjustment posted.")
+      await load()
+      setViewVersion((current) => current + 1)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not post the adjustment")
+    }
+  }
 
   async function save(post: boolean) {
     const product = products.find((row) => row.id === form.productId)
@@ -186,7 +192,30 @@ function Adjustments({ business, supabase }: { business: BusinessRecord; supabas
         <Button className="ml-auto" disabled={!canManage} onClick={() => setOpen(true)}>New adjustment</Button>
       </div>
       {ready ? (
-        <DataTable columns={columns} data={visible} filterColumn="number" filterPlaceholder="Search adjustment number" empty="No adjustments yet." getRowId={(row) => row.id} />
+        <>
+          <DataTable
+            columns={columns}
+            data={visible}
+            filterColumn="number"
+            filterPlaceholder="Search adjustment number"
+            empty="No adjustments yet."
+            getRowId={(row) => row.id}
+            onRowClick={(row) => setViewing(row)}
+            isRowSelected={(row) => row.id === viewing?.id}
+          />
+          <AdjustmentSheet
+            business={business}
+            supabase={supabase}
+            adjustment={viewing}
+            locations={locations}
+            canManage={canManage}
+            version={viewVersion}
+            onOpenChange={(next) => {
+              if (!next) setViewing(null)
+            }}
+            onPost={(row) => void postAdjustment(row)}
+          />
+        </>
       ) : (
         <TableSkeleton />
       )}

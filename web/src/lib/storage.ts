@@ -50,6 +50,12 @@ export async function removeBusinessStorage(supabase: StorageClient, businessId:
   await removePrefix(supabase, EXPENSE_RECEIPTS, businessId)
 }
 
+export async function finishBusinessStorageWipe(supabase: StorageClient, businessId: string) {
+  await removeBusinessStorage(supabase, businessId)
+  const cleared = await supabase.from("business_storage_wipes").delete().eq("wiped_business_id", businessId)
+  if (cleared.error) throw cleared.error
+}
+
 async function removePrefix(supabase: StorageClient, bucket: string, prefix: string) {
   const paths = await listFiles(supabase, bucket, prefix)
   await removePaths(supabase, bucket, paths)

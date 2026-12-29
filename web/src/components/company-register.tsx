@@ -31,9 +31,11 @@ import {
 } from "@/components/ui/select"
 import { rememberCompanyLocale } from "@/lib/business-locale"
 import { defaultCountry } from "@/lib/countries"
-import { ensureRetailIndustry, industryOptions } from "@/lib/industries"
+import { ensureRetailIndustry, industryOptions, isRetailIndustry } from "@/lib/industries"
+import { asRetailCategory, retailCategoryOptions } from "@/lib/retail-category"
 import type { RegistryMatch } from "@/lib/business-registry"
 import { createClient } from "@/lib/supabase/client"
+import { uniqueCompanyMessage } from "@/lib/unique-name"
 
 type RegisterStep = "kind" | "company" | "address" | "plan" | "payment" | "done"
 
@@ -101,7 +103,10 @@ const timezones = {
   "Asia/Dubai": "Asia/Dubai",
   UTC: "UTC",
 }
-const industryItems = Object.fromEntries(industryOptions.map((option) => [option.value, option.label]))
+const retailCategoryItems = retailCategoryOptions.map((option) => ({
+  value: option.value,
+  label: option.label,
+}))
 
 type Lookup =
   | { state: "idle" }
@@ -161,6 +166,19 @@ function stepIndex(step: RegisterStep, requiresPayment: boolean) {
   return order.indexOf(step)
 }
 
+async function takenIdentityMessage(name: string, registrationNumber: string | null) {
+  const supabase = createClient()
+  const taken = await supabase.rpc("company_identity_taken", {
+    p_name: name,
+    p_registration_number: registrationNumber ?? undefined,
+  })
+  if (taken.error) return taken.error.message
+  const row = taken.data?.[0]
+  if (row?.name_taken) return "That company name already exists."
+  if (row?.registration_taken) return "That registration number already exists."
+  return null
+}
+
 function FilledControl({
   tick,
   delay = 0,
@@ -210,6 +228,7 @@ export function CompanyRegister({
   const [step, setStep] = useState<RegisterStep>(firstStep())
   const [kind, setKind] = useState<"" | "personal" | "company">("")
   const [company, setCompany] = useState("")
+  const [retailCategory, setRetailCategory] = useState("")
   const [entityType, setEntityType] = useState<"" | "company">("")
   const [detectedType, setDetectedType] = useState("")
   const [registryStatus, setRegistryStatus] = useState("")
@@ -250,6 +269,7 @@ export function CompanyRegister({
     setStep(firstStep())
     setKind(initialKind ?? "")
     setCompany("")
+    setRetailCategory("")
     setEntityType("")
     setDetectedType("")
     setRegistryStatus("")
@@ -371,7 +391,16 @@ export function CompanyRegister({
     }
   }, [company, step, kind])
 
-  function applyRegistry(match: RegistryMatch) {
+  async function applyRegistry(match: RegistryMatch) {
+    if (pending) return
+    setPending(true)
+    setMessage(null)
+    const takenMessage = await takenIdentityMessage(match.name, match.registration_number)
+    setPending(false)
+    if (takenMessage) {
+      setMessage(takenMessage)
+      return
+    }
     manualEntity.current = false
     appliedName.current = match.name
     registryMatchesRef.current = []
@@ -385,7 +414,6 @@ export function CompanyRegister({
       setRegistrationNumber(match.registration_number.slice(0, 40))
     }
     setLookup({ state: "idle" })
-    setMessage(null)
     setFillTick((tick) => tick + 1)
   }
 
@@ -416,6 +444,11 @@ export function CompanyRegister({
       setStep("company")
       return
     }
+    if (isRetailIndustry(industryOptions[0].label) && !retailCategory) {
+      setMessage("Choose a retail category.")
+      setStep("company")
+      return
+    }
     if (kind !== "personal" && kind !== "company") {
       setMessage("Choose a company or an independent business.")
       setStep("kind")
@@ -429,6 +462,16 @@ export function CompanyRegister({
     if (!user) {
       setPending(false)
       setMessage("Sign in before continuing.")
+      return
+    }
+    const takenMessage = await takenIdentityMessage(
+      companyName,
+      kind === "company" ? optionalText(registrationNumber) : null
+    )
+    if (takenMessage) {
+      setPending(false)
+      setMessage(takenMessage)
+      setStep("company")
       return
     }
     const planCode = planOptions.find((option) => option.id === plan)?.code ?? "core"
@@ -448,12 +491,13 @@ export function CompanyRegister({
         entity_type: kind === "company" ? entityType || null : null,
         registry_status: kind === "company" ? optionalText(registryStatus) : null,
         registration_number: kind === "company" ? optionalText(registrationNumber) : null,
+        retail_category: asRetailCategory(retailCategory),
       })
       .select("id")
       .single()
     if (created.error || !created.data) {
       setPending(false)
-      setMessage(created.error?.message ?? (kind === "personal" ? "Couldn't add the independent business." : "Couldn't add the company."))
+      setMessage(created.error ? uniqueCompanyMessage(created.error) : (kind === "personal" ? "Couldn't add the independent business." : "Couldn't add the company."))
       return
     }
     const companyId = created.data.id
@@ -468,7 +512,7 @@ export function CompanyRegister({
     onOpenChange(false)
   }
 
-  function onContinue() {
+  async function onContinue() {
     if (pending) return
     if (step === "kind") {
       if (kind !== "personal" && kind !== "company") {
@@ -487,6 +531,20 @@ export function CompanyRegister({
       const detailsError = registrationError()
       if (detailsError) {
         setMessage(detailsError)
+        return
+      }
+      if (isRetailIndustry(industryOptions[0].label) && !retailCategory) {
+        setMessage("Choose a retail category.")
+        return
+      }
+      setPending(true)
+      const takenMessage = await takenIdentityMessage(
+        company.trim(),
+        kind === "company" ? optionalText(registrationNumber) : null
+      )
+      setPending(false)
+      if (takenMessage) {
+        setMessage(takenMessage)
         return
       }
       setMessage(null)
@@ -759,7 +817,7 @@ export function CompanyRegister({
                                     {[match.type, match.registration_number, match.status].filter(Boolean).join(" · ")}
                                   </p>
                                 </div>
-                                <Button type="button" variant="outline" size="sm" onClick={() => applyRegistry(match)}>Use this</Button>
+                                <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => void applyRegistry(match)}>Use this</Button>
                               </motion.div>
                             ))}
                           </AnimatePresence>
@@ -769,19 +827,32 @@ export function CompanyRegister({
                     </AnimatePresence>
                     <Field>
                       <FieldLabel htmlFor="register-industry">Industry</FieldLabel>
-                      <Select value={industryOptions[0].value} items={industryItems} onValueChange={() => undefined}>
-                        <SelectTrigger id="register-industry" className="h-9 w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent align="start" alignItemWithTrigger={false}>
-                          {industryOptions.map((option) => (
-                            <SelectItem key={option.value} value={option.value}>
-                              {option.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <Input id="register-industry" className="h-9" value={industryOptions[0].label} readOnly />
                     </Field>
+                    {isRetailIndustry(industryOptions[0].label) ? (
+                      <Field>
+                        <FieldLabel htmlFor="register-category">Category</FieldLabel>
+                        <Select
+                          value={retailCategory}
+                          items={retailCategoryItems}
+                          onValueChange={(value) => {
+                            setRetailCategory(value ?? "")
+                            setMessage(null)
+                          }}
+                        >
+                          <SelectTrigger id="register-category" className="h-9 w-full">
+                            <SelectValue placeholder="Choose a category" />
+                          </SelectTrigger>
+                          <SelectContent align="start" alignItemWithTrigger={false}>
+                            {retailCategoryOptions.map((option) => (
+                              <SelectItem key={`category-${option.value}`} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    ) : null}
                     <div className="grid gap-3 sm:grid-cols-2">
                       {kind === "company" ? (
                         <>
@@ -829,6 +900,7 @@ export function CompanyRegister({
                               onValueChange={(value) => {
                                 registryNumber.current = false
                                 setRegistrationNumber(value)
+                                setMessage(null)
                               }}
                             />
                             </FilledControl>
@@ -1009,7 +1081,7 @@ export function CompanyRegister({
                       Back
                     </Button>
                   ) : <span />}
-                  <Button type="button" disabled={pending} onClick={onContinue}>
+                  <Button type="button" disabled={pending} onClick={() => void onContinue()}>
                     {pending ? "Saving…" : lastStep ? (kind === "personal" ? "Create independent business" : "Create company") : "Next"}
                   </Button>
                 </>

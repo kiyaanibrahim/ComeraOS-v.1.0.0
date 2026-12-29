@@ -1,11 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
@@ -176,10 +175,23 @@ export function LineImeiRows({
 }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [failed, setFailed] = useState<Record<string, boolean>>({})
+  const [adding, setAdding] = useState(false)
+  const [addDraft, setAddDraft] = useState("")
+  const [addFailed, setAddFailed] = useState(false)
   const saving = useRef(new Map<string, string>())
   const queue = useRef(Promise.resolve())
   const inputs = useRef(new Map<string, HTMLInputElement>())
+  const addInput = useRef<HTMLInputElement>(null)
   const editable = new Set(openUnits(line).map((unit) => unit.id))
+  const missing = openUnits(line).filter((unit) => !unit.imei)
+  const nextUnit = missing[0]
+  const nextUnitId = nextUnit?.id
+  const visibleUnits = line.open ? line.units.filter((unit) => Boolean(unit.imei)) : line.units
+  const nextIndex = nextUnit ? line.units.findIndex((unit) => unit.id === nextUnit.id) : -1
+
+  useEffect(() => {
+    if (adding && nextUnitId) addInput.current?.focus()
+  }, [adding, nextUnitId])
 
   function clearDraft(id: string) {
     setDrafts((current) => {
@@ -190,36 +202,53 @@ export function LineImeiRows({
     setFailed((current) => (current[id] ? { ...current, [id]: false } : current))
   }
 
-  function save(unit: ShipmentUnit) {
-    const draft = drafts[unit.id]
+  function save(unit: ShipmentUnit, draft = drafts[unit.id], fromAdd = false) {
     if (draft === undefined) return
     const imei = parseImeis(draft)[0] ?? ""
     const saved = saving.current.get(unit.id) ?? unit.imei ?? ""
     if (imei === saved) {
-      if (!saving.current.has(unit.id)) clearDraft(unit.id)
+      if (!saving.current.has(unit.id)) {
+        if (fromAdd) {
+          setAddDraft("")
+          setAddFailed(false)
+        } else {
+          clearDraft(unit.id)
+        }
+      }
       return
     }
     if (!imei) {
       if (saved) toast.error("Enter an IMEI number.")
-      clearDraft(unit.id)
+      if (fromAdd) {
+        setAddDraft("")
+        setAddFailed(false)
+      } else {
+        clearDraft(unit.id)
+      }
       return
     }
     saving.current.set(unit.id, imei)
-    setFailed((current) => (current[unit.id] ? { ...current, [unit.id]: false } : current))
+    if (fromAdd) setAddFailed(false)
+    else setFailed((current) => (current[unit.id] ? { ...current, [unit.id]: false } : current))
     queue.current = queue.current.then(async () => {
       try {
         await callRpc(supabase, "assign_hold_imei", { p_unit_id: unit.id, p_imei: imei })
         await onChanged()
         if (saving.current.get(unit.id) === imei) {
-          setDrafts((current) => {
-            if ((parseImeis(current[unit.id] ?? "")[0] ?? "") !== imei) return current
-            const next = { ...current }
-            delete next[unit.id]
-            return next
-          })
+          if (fromAdd) {
+            setAddDraft((current) => ((parseImeis(current)[0] ?? "") !== imei ? current : ""))
+          } else {
+            setDrafts((current) => {
+              if ((parseImeis(current[unit.id] ?? "")[0] ?? "") !== imei) return current
+              const next = { ...current }
+              delete next[unit.id]
+              return next
+            })
+          }
         }
       } catch (error) {
-        setFailed((current) => ({ ...current, [unit.id]: true }))
+        if (fromAdd) setAddFailed(true)
+        else setFailed((current) => ({ ...current, [unit.id]: true }))
         toast.error(error instanceof Error ? error.message : "Could not save the IMEI number.")
       } finally {
         if (saving.current.get(unit.id) === imei) saving.current.delete(unit.id)
@@ -229,45 +258,90 @@ export function LineImeiRows({
 
   return (
     <>
-      {line.units.map((unit, index) => (
-        <TableRow key={unit.id} className="bg-muted/30 hover:bg-muted/40">
-          <TableCell className="w-px px-1" />
-          <TableCell className="pl-5 text-muted-foreground max-sm:pl-2">Unit {index + 1}</TableCell>
-          <TableCell className="max-sm:px-1">
-            {editable.has(unit.id) ? (
-              <Input
-                ref={(node) => {
-                  if (node) inputs.current.set(unit.id, node)
-                  else inputs.current.delete(unit.id)
-                }}
-                aria-label={`IMEI for ${productName} unit ${index + 1}`}
-                aria-invalid={failed[unit.id] || undefined}
-                inputMode="numeric"
-                className="h-7 w-44 tabular-nums max-sm:w-40 max-sm:px-2 max-sm:text-sm"
-                placeholder="Scan or type IMEI"
-                value={drafts[unit.id] ?? unit.imei ?? ""}
-                onValueChange={(value) => setDrafts((current) => ({ ...current, [unit.id]: value }))}
-                onBlur={() => save(unit)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
+      {visibleUnits.map((unit) => {
+        const index = line.units.findIndex((row) => row.id === unit.id)
+        return (
+          <TableRow key={unit.id} className="bg-muted/30 hover:bg-muted/40">
+            <TableCell className="w-px px-1" />
+            <TableCell className="pl-5 text-muted-foreground max-sm:pl-2">Unit {index + 1}</TableCell>
+            <TableCell className="max-sm:px-1">
+              {editable.has(unit.id) ? (
+                <Input
+                  ref={(node) => {
+                    if (node) inputs.current.set(unit.id, node)
+                    else inputs.current.delete(unit.id)
+                  }}
+                  aria-label={`IMEI for ${productName} unit ${index + 1}`}
+                  aria-invalid={failed[unit.id] || undefined}
+                  inputMode="numeric"
+                  className="h-7 w-44 tabular-nums max-sm:w-40 max-sm:px-2 max-sm:text-sm"
+                  placeholder="Scan or type IMEI"
+                  value={drafts[unit.id] ?? unit.imei ?? ""}
+                  onValueChange={(value) => setDrafts((current) => ({ ...current, [unit.id]: value }))}
+                  onBlur={() => save(unit)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault()
+                      clearDraft(unit.id)
+                      return
+                    }
+                    if (event.key !== "Enter") return
                     event.preventDefault()
-                    clearDraft(unit.id)
-                    return
-                  }
-                  if (event.key !== "Enter") return
+                    save(unit)
+                    const following = visibleUnits.find((row, rowIndex) => rowIndex > visibleUnits.indexOf(unit) && editable.has(row.id))
+                    if (following) inputs.current.get(following.id)?.focus()
+                    else if (adding) addInput.current?.focus()
+                  }}
+                />
+              ) : (
+                <span className="tabular-nums">{unit.imei ?? "—"}</span>
+              )}
+            </TableCell>
+            <TableCell colSpan={columns - 3} />
+          </TableRow>
+        )
+      })}
+      {line.open && nextUnit && adding ? (
+        <TableRow className="bg-muted/30 hover:bg-muted/40">
+          <TableCell className="w-px px-1" />
+          <TableCell className="pl-5 text-muted-foreground max-sm:pl-2">Unit {nextIndex + 1}</TableCell>
+          <TableCell className="max-sm:px-1">
+            <Input
+              ref={addInput}
+              aria-label={`IMEI for ${productName} unit ${nextIndex + 1}`}
+              aria-invalid={addFailed || undefined}
+              inputMode="numeric"
+              className="h-7 w-44 tabular-nums max-sm:w-40 max-sm:px-2 max-sm:text-sm"
+              placeholder="Scan or type IMEI"
+              value={addDraft}
+              onValueChange={setAddDraft}
+              onBlur={() => save(nextUnit, addDraft, true)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
                   event.preventDefault()
-                  save(unit)
-                  const following = line.units.slice(index + 1).find((row) => editable.has(row.id))
-                  if (following) inputs.current.get(following.id)?.focus()
-                }}
-              />
-            ) : (
-              <span className="tabular-nums">{unit.imei ?? "—"}</span>
-            )}
+                  setAddDraft("")
+                  setAddFailed(false)
+                  return
+                }
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                save(nextUnit, addDraft, true)
+              }}
+            />
           </TableCell>
           <TableCell colSpan={columns - 3} />
         </TableRow>
-      ))}
+      ) : null}
+      {line.open && nextUnit && !adding ? (
+        <TableRow className="bg-muted/30 hover:bg-muted/40">
+          <TableCell className="w-px px-1" />
+          <TableCell className="pl-5 max-sm:pl-2" colSpan={columns - 1}>
+            <Button type="button" size="sm" variant="outline" aria-label={`Add IMEI for ${productName}`} onClick={() => setAdding(true)}>
+              Add
+            </Button>
+          </TableCell>
+        </TableRow>
+      ) : null}
     </>
   )
 }
@@ -435,7 +509,8 @@ function Distribution({
   onChanged: () => Promise<void>
 }) {
   const [allocation, setAllocation] = useState<Record<string, string>>({})
-  const [picking, setPicking] = useState<string | null>(null)
+  const [scans, setScans] = useState<Record<string, string>>({})
+  const [scanFailed, setScanFailed] = useState<Record<string, boolean>>({})
   const [pending, setPending] = useState(false)
   const { units, transfers, locations } = data
   const names = useMemo(() => Object.fromEntries(locations.map((location) => [location.id, location.name])), [locations])
@@ -444,6 +519,17 @@ function Distribution({
     [locationId, locations],
   )
   const reserved = useMemo(() => new Set(data.reserved), [data.reserved])
+  const shipmentImeis = useMemo(() => {
+    const map = new Map<string, { productId: string; available: boolean }>()
+    for (const unit of units) {
+      if (!unit.imei) continue
+      map.set(unit.imei, {
+        productId: unit.product_id,
+        available: unit.status === "in_stock" && unit.location_id === locationId && !reserved.has(unit.imei),
+      })
+    }
+    return map
+  }, [locationId, reserved, units])
 
   const products = useMemo(() => {
     const byProduct = new Map<string, { id: string; name: string; sku: string; imeis: string[] }>()
@@ -463,26 +549,44 @@ function Distribution({
   const available = useMemo(() => new Set(products.flatMap((product) => product.imeis)), [products])
   const chosen = Object.entries(allocation).filter(([imei]) => available.has(imei))
 
-  function setCount(imeis: string[], storeId: string, raw: string) {
-    const target = Math.max(0, Math.floor(Number(raw) || 0))
-    setAllocation((current) => {
-      const next = { ...current }
-      const mine = imeis.filter((imei) => next[imei] === storeId)
-      if (target < mine.length) {
-        for (const imei of mine.slice(target)) delete next[imei]
-      } else {
-        const free = imeis.filter((imei) => !next[imei]).slice(0, target - mine.length)
-        for (const imei of free) next[imei] = storeId
-      }
-      return next
-    })
+  function scanImei(productId: string, storeId: string, raw: string) {
+    const key = `${productId}:${storeId}`
+    const imei = parseImeis(raw)[0] ?? ""
+    const reject = (message: string) => {
+      toast.error(message)
+      setScanFailed((current) => ({ ...current, [key]: true }))
+    }
+    if (!/^\d{15}$/.test(imei)) {
+      reject("IMEI must be 15 digits.")
+      return
+    }
+    if (reserved.has(imei)) {
+      reject(`IMEI ${imei} is already on an open transfer.`)
+      return
+    }
+    const known = shipmentImeis.get(imei)
+    if (!known || known.productId !== productId || !known.available) {
+      reject(`IMEI ${imei} is not available from this shipment.`)
+      return
+    }
+    const owner = allocation[imei]
+    if (owner === storeId) {
+      reject(`IMEI ${imei} is already scanned for this store.`)
+      return
+    }
+    if (owner) {
+      reject(`IMEI ${imei} is already scanned for ${names[owner] ?? "another store"}.`)
+      return
+    }
+    setAllocation((current) => ({ ...current, [imei]: storeId }))
+    setScans((current) => ({ ...current, [key]: "" }))
+    setScanFailed((current) => ({ ...current, [key]: false }))
   }
 
-  function toggle(imei: string, storeId: string, checked: boolean) {
+  function removeImei(imei: string) {
     setAllocation((current) => {
       const next = { ...current }
-      if (checked) next[imei] = storeId
-      else delete next[imei]
+      delete next[imei]
       return next
     })
   }
@@ -493,7 +597,7 @@ function Distribution({
       byStore.set(storeId, [...(byStore.get(storeId) ?? []), imei])
     }
     if (byStore.size === 0) {
-      toast.error("Choose how many units go to each store.")
+      toast.error("Scan at least one IMEI to send to a store.")
       return
     }
     setPending(true)
@@ -504,7 +608,8 @@ function Distribution({
       })
       toast.success(count === 1 ? "1 transfer requested." : `${count} transfers requested.`)
       setAllocation({})
-      setPicking(null)
+      setScans({})
+      setScanFailed({})
       await onChanged()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not request the transfers.")
@@ -541,41 +646,45 @@ function Distribution({
                 <div className="grid gap-2">
                   {stores.map((store) => {
                     const key = `${product.id}:${store.id}`
-                    const count = product.imeis.filter((imei) => allocation[imei] === store.id).length
-                    const open = picking === key
+                    const scanned = product.imeis.filter((imei) => allocation[imei] === store.id)
                     return (
                       <div key={store.id} className="grid gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <Label htmlFor={`dist-${key}`} className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                             {store.name}
                           </Label>
+                          <span className="text-sm text-muted-foreground tabular-nums">
+                            {quantity(scanned.length)} scanned
+                          </span>
                           <Input
                             id={`dist-${key}`}
-                            type="number"
-                            min="0"
-                            step="1"
-                            max={count + staying}
-                            className="w-24"
-                            value={count === 0 ? "" : String(count)}
-                            placeholder="0"
-                            onValueChange={(value) => setCount(product.imeis, store.id, value)}
+                            aria-label={`Scan IMEI for ${product.name} to ${store.name}`}
+                            aria-invalid={scanFailed[key] || undefined}
+                            inputMode="numeric"
+                            className="w-44 tabular-nums"
+                            placeholder="Scan or type IMEI"
+                            value={scans[key] ?? ""}
+                            onValueChange={(value) => {
+                              setScans((current) => ({ ...current, [key]: value }))
+                              setScanFailed((current) => (current[key] ? { ...current, [key]: false } : current))
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key !== "Enter") return
+                              event.preventDefault()
+                              scanImei(product.id, store.id, event.currentTarget.value)
+                            }}
                           />
-                          <Button type="button" size="sm" variant="outline" className="w-28" aria-expanded={open} onClick={() => setPicking(open ? null : key)}>
-                            {open ? "Done" : "Choose IMEIs"}
-                          </Button>
                         </div>
-                        {open ? (
-                          <div className="grid max-h-56 gap-1 overflow-y-auto rounded-lg bg-muted/40 p-2 sm:grid-cols-2">
-                            {product.imeis.map((imei) => {
-                              const owner = allocation[imei]
-                              return (
-                                <label key={imei} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm">
-                                  <Checkbox checked={owner === store.id} onCheckedChange={(checked) => toggle(imei, store.id, checked === true)} />
-                                  <span className="tabular-nums">{imei}</span>
-                                  {owner && owner !== store.id ? <span className="truncate text-xs text-muted-foreground">{names[owner]}</span> : null}
-                                </label>
-                              )
-                            })}
+                        {scanned.length > 0 ? (
+                          <div className="grid gap-1 rounded-lg bg-muted/40 p-2">
+                            {scanned.map((imei) => (
+                              <div key={imei} className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm">
+                                <span className="tabular-nums">{imei}</span>
+                                <Button type="button" size="xs" variant="ghost" aria-label={`Remove IMEI ${imei} from ${store.name}`} onClick={() => removeImei(imei)}>
+                                  Remove
+                                </Button>
+                              </div>
+                            ))}
                           </div>
                         ) : null}
                       </div>

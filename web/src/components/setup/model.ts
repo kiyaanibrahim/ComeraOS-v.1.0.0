@@ -9,6 +9,7 @@ export type SetupBusiness = {
   name: string
   slug: string
   industryId: string | null
+  retailCategory: string | null
   mapPosition: number
 }
 
@@ -74,7 +75,7 @@ export function isCashier(employee: Employee) {
 }
 
 export type SetupData = {
-  company: { id: string; name: string; kind: "personal" | "company"; ownerId: string }
+  company: { id: string; name: string; kind: "personal" | "company"; ownerId: string; retailCategory: string | null }
   ownerName: string
   isOwner: boolean
   industries: Industry[]
@@ -94,7 +95,6 @@ export type SetupAction =
   | { type: "company" }
   | { type: "industry"; id: string }
   | { type: "business"; id: string }
-  | { type: "add-industry" }
   | { type: "add-business"; industryId: string; side: "left" | "right" }
   | { type: "place"; id: string }
   | { type: "add-place"; businessId: string }

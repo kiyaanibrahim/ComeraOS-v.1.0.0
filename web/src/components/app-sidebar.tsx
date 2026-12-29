@@ -19,6 +19,7 @@ import { motion, useReducedMotion } from "motion/react"
 import { NavModule } from "@/components/nav-module"
 import { useShellData } from "@/components/shell/shell-data"
 import { EXTENSIONS_CHANGED, extensionModules, matchModule, moduleByTitle, navForShell } from "@/lib/nav"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { accountReturnHref } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
 import type { BusinessShellData } from "@/lib/shell-data"
@@ -86,6 +87,7 @@ function SidebarNav() {
   const shell = resolveShell(pathname)
   const shellData = useShellData()
   const listed = shellData.businesses
+  const category = categoryForBusiness(shell.businessId, listed, shellData.business?.record)
   const seededBusiness = matchingShellBusiness(shell.businessId, shellData.business)
   const [loaded, setLoaded] = React.useState<{ key: string; ids: Set<string> } | null>(null)
   const connected =
@@ -138,12 +140,12 @@ function SidebarNav() {
 
   const sections =
     shell.layer === "home" || shell.layer === "settings" || shell.layer === "admin"
-      ? navForShell(shell)
+      ? navForShell({ ...shell, retailCategory: category })
       : []
   const label =
     shell.layer === "settings" ? "Business settings" : shell.layer === "admin" ? "Admin" : "Home"
 
-  const routeModule = matchModule(pathname, shell.businessId)
+  const routeModule = matchModule(pathname, shell.businessId, category)
   const [trackedPath, setTrackedPath] = React.useState(pathname)
   const [pane, setPane] = React.useState<{ title: string } | "root" | null>(null)
   const [motionDirection, setMotionDirection] = React.useState<"idle" | "forward" | "back">("idle")
@@ -153,7 +155,7 @@ function SidebarNav() {
     setMotionDirection("idle")
   }
 
-  const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title) : null
+  const picked = pane && pane !== "root" ? moduleByTitle(shell.businessId, pane.title, category) : null
   const catalogueOpen = routeModule?.id === "apps"
   const displayed =
     pane === "root" ||
@@ -168,7 +170,7 @@ function SidebarNav() {
     setMotionDirection("forward")
     setPane({ title })
     if (title === "Products" || title === "Inventory") {
-      const href = moduleByTitle(shell.businessId, title)?.items[0]?.href
+      const href = moduleByTitle(shell.businessId, title, category)?.items[0]?.href
       if (href) router.push(href)
     }
   }

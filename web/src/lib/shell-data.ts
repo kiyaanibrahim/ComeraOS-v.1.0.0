@@ -36,7 +36,7 @@ export async function loadOsShell(): Promise<OsShellData> {
     userId
       ? supabase.from("profiles").select("display_name, email, phone").eq("id", userId).maybeSingle()
       : Promise.resolve({ data: null }),
-    supabase.from("businesses").select("name, slug, company_id, companies(name)").order("name"),
+    supabase.from("businesses").select("name, slug, company_id, retail_category, companies(name)").order("name"),
   ])
   const businesses = (businessResult.data ?? []).map((row) => {
     const company = Array.isArray(row.companies) ? row.companies[0] : row.companies
@@ -63,7 +63,7 @@ export async function loadOsShell(): Promise<OsShellData> {
 export async function loadBusinessShell(businessKey: string): Promise<BusinessShellData | null> {
   const supabase = await createClient()
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-  const query = supabase.from("businesses").select("id, name, slug, currency, timezone")
+  const query = supabase.from("businesses").select("id, name, slug, currency, timezone, retail_category")
   const lookup = uuidPattern.test(businessKey)
     ? await query.eq("id", businessKey).maybeSingle()
     : await query.eq("slug", businessKey).maybeSingle()

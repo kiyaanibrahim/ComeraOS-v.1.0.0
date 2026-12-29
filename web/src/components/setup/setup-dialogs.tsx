@@ -27,10 +27,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/sonner"
 import { pushIslandConfirm } from "@/lib/island-toast"
 import { slugFromName } from "@/lib/businesses"
+import { isNameTaken, uniqueBusinessMessage } from "@/lib/unique-name"
 import { readCompanyLocale } from "@/lib/business-locale"
-import { cafeIndustry } from "@/lib/industries"
+import { isRetailIndustry } from "@/lib/industries"
+import { asRetailCategory, categoryForWrite, retailCategoryOptions } from "@/lib/retail-category"
 import { createClient } from "@/lib/supabase/client"
-import { removeBusinessStorage } from "@/lib/storage"
+import { finishBusinessStorageWipe, removeBusinessStorage } from "@/lib/storage"
 import { ensureSetupInventory } from "@/components/setup/setup-writes"
 import {
   type Employee,
@@ -117,42 +119,11 @@ function DialogBody({
   async function finish(error: { message: string } | null, success: string) {
     setSaving(false)
     if (error) {
-      toast.error(error.message)
+      toast.error(uniqueBusinessMessage(error))
       return
     }
     toast.success(success)
     await onSaved()
-  }
-
-  if (action.type === "add-industry") {
-    return (
-      <>
-        <DialogHeader>
-          <DialogTitle>Add industry</DialogTitle>
-          <DialogDescription>Restaurants/Cafe is a placeholder. It appears on the map and cannot add businesses yet.</DialogDescription>
-        </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="setup-industry">Industry</FieldLabel>
-          <Input id="setup-industry" value={cafeIndustry.label} readOnly />
-        </Field>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-          <Button
-            type="button"
-            disabled={saving}
-            onClick={() => {
-              setSaving(true)
-              void supabase
-                .from("company_industries")
-                .insert({ company_id: data.company.id, name: cafeIndustry.label })
-                .then((result) => finish(result.error, "Industry added."))
-            }}
-          >
-            {saving ? "Saving…" : "Add industry"}
-          </Button>
-        </DialogFooter>
-      </>
-    )
   }
 
   if (action.type === "industry") {
@@ -226,10 +197,13 @@ function DialogBody({
   if (action.type === "add-business" || action.type === "business") {
     const current = action.type === "business" ? data.businesses.find((row) => row.id === action.id) : null
     const industryId = action.type === "add-business" ? action.industryId : current?.industryId ?? ""
+    const industryName = data.industries.find((row) => row.id === industryId)?.name ?? "Retail"
     return (
       <BusinessForm
         initialName={current?.name ?? ""}
         initialIndustry={industryId ?? ""}
+        initialIndustryName={industryName}
+        initialCategory={current?.retailCategory ?? "retail"}
         saving={saving}
         onClose={onClose}
         onDelete={current ? async () => {
@@ -247,14 +221,24 @@ function DialogBody({
                     return
                   }
                   const result = await supabase.rpc("delete_business", { p_business_id: current.id })
-                  finish(result.error, "Business deleted.")
+                  if (result.error) {
+                    finish(result.error, "Business deleted.")
+                    return
+                  }
+                  try {
+                    await finishBusinessStorageWipe(supabase, current.id)
+                  } catch (storageError) {
+                    finish(storageError instanceof Error ? storageError : { message: "Business deleted, but leftover files could not be removed." }, "Business deleted.")
+                    return
+                  }
+                  finish(null, "Business deleted.")
                 })()
               },
               { label: "Delete forever", destructive: true },
             )
           }, { label: "Continue" })
         } : undefined}
-        onSave={async (name, nextIndustry) => {
+        onSave={async (name, nextIndustry, retailCategory) => {
           setSaving(true)
           if (!current) {
             const { data: auth } = await supabase.auth.getUser()
@@ -263,7 +247,7 @@ function DialogBody({
               await finish({ message: "Sign in before making changes." }, "")
               return
             }
-            let error: { message: string } | null = { message: "That name is already in use." }
+            let error: { message: string } | null = { message: "That business name already exists." }
             const base = slugFromName(name)
             for (let attempt = 0; attempt < 6; attempt += 1) {
               const slug = attempt === 0 ? base : `${base}-${attempt + 1}`
@@ -272,12 +256,14 @@ function DialogBody({
               const side = action.type === "add-business" ? action.side : "right"
               const mapPosition = positions.length === 0 ? 0 : side === "left" ? Math.min(...positions) - 1 : Math.max(...positions) + 1
               const locale = readCompanyLocale(data.company.id)
+              const industry = data.industries.find((row) => row.id === nextIndustry)
               const result = await supabase.from("businesses").insert({
                 name,
                 slug,
                 owner_id: user.id,
                 company_id: data.company.id,
                 industry_id: nextIndustry,
+                retail_category: categoryForWrite(retailCategory, industry?.name),
                 map_position: mapPosition,
                 timezone: locale.timezone,
                 currency: locale.currency,
@@ -286,15 +272,22 @@ function DialogBody({
                 error = null
                 break
               }
-              error = result.error
-              if (result.error.code !== "23505") break
+              error = { message: uniqueBusinessMessage(result.error) }
+              if (result.error.code !== "23505" || isNameTaken(result.error)) break
             }
             await finish(error, "Business added.")
             return
           }
           const result = await supabase
             .from("businesses")
-            .update({ name, industry_id: nextIndustry })
+            .update({
+              name,
+              industry_id: nextIndustry,
+              retail_category: categoryForWrite(
+                retailCategory,
+                data.industries.find((row) => row.id === nextIndustry)?.name,
+              ),
+            })
             .eq("id", current.id)
           await finish(result.error, "Business saved.")
         }}
@@ -766,6 +759,8 @@ function NameForm({
 function BusinessForm({
   initialName,
   initialIndustry,
+  initialIndustryName,
+  initialCategory,
   saving,
   onClose,
   onDelete,
@@ -773,12 +768,20 @@ function BusinessForm({
 }: {
   initialName: string
   initialIndustry: string
+  initialIndustryName: string
+  initialCategory: string
   saving: boolean
   onClose: () => void
   onDelete?: () => void
-  onSave: (name: string, industryId: string) => Promise<void>
+  onSave: (name: string, industryId: string, retailCategory: string) => Promise<void>
 }) {
   const [name, setName] = useState(initialName)
+  const [retailCategory, setRetailCategory] = useState(asRetailCategory(initialCategory))
+  const showCategory = isRetailIndustry(initialIndustryName)
+  const categoryItems = retailCategoryOptions.map((option) => ({
+    value: option.value,
+    label: option.label,
+  }))
   return (
     <>
       <DialogHeader>
@@ -792,8 +795,29 @@ function BusinessForm({
         </Field>
         <Field>
           <FieldLabel htmlFor="setup-business-industry">Industry</FieldLabel>
-          <Input id="setup-business-industry" value="Retail" readOnly />
+          <Input id="setup-business-industry" value={initialIndustryName} readOnly />
         </Field>
+        {showCategory ? (
+          <Field>
+            <FieldLabel htmlFor="setup-business-category">Category</FieldLabel>
+            <Select
+              value={retailCategory}
+              items={categoryItems}
+              onValueChange={(value) => setRetailCategory(asRetailCategory(value))}
+            >
+              <SelectTrigger id="setup-business-category">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {retailCategoryOptions.map((option) => (
+                  <SelectItem key={`category-${option.value}`} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        ) : null}
       </FieldGroup>
       <DialogFooter>
         {onDelete ? (
@@ -805,7 +829,7 @@ function BusinessForm({
         <Button
           type="button"
           disabled={saving || name.trim() === "" || !initialIndustry}
-          onClick={() => void onSave(name.trim(), initialIndustry)}
+          onClick={() => void onSave(name.trim(), initialIndustry, retailCategory)}
         >
           {saving ? "Saving…" : "Save"}
         </Button>

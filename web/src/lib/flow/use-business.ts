@@ -13,6 +13,7 @@ export type BusinessRecord = {
   slug: string
   currency: string
   timezone: string
+  retail_category?: string | null
 }
 
 const uuidPattern =
@@ -57,7 +58,7 @@ export function useBusiness(key: string | null) {
       return
     }
 
-    const query = supabase.from("businesses").select("id, name, slug, currency, timezone")
+    const query = supabase.from("businesses").select("id, name, slug, currency, timezone, retail_category")
     const lookup = uuidPattern.test(key)
       ? await query.eq("id", key).maybeSingle()
       : await query.eq("slug", key).maybeSingle()

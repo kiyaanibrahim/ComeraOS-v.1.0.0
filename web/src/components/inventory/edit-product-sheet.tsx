@@ -456,7 +456,7 @@ export function EditProductSheet({
   return (
     <Sheet open={productId !== null} onOpenChange={onOpenChange}>
       <SheetContent
-        overlayClassName="top-12! bottom-0! h-auto! max-h-none!"
+        overlayClassName="top-12! bottom-0! h-auto! max-h-none! z-[55]!"
         className="top-12! bottom-0! h-auto! max-h-none! w-full gap-0 overflow-hidden sm:max-w-3xl data-[side=right]:sm:max-w-3xl"
         style={{ maxHeight: "none", height: "auto" }}
       >

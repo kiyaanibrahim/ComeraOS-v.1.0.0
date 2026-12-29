@@ -5,6 +5,7 @@ import { Check } from "lucide-react"
 import { cn } from "cn"
 
 import { isRetailIndustry } from "@/lib/industries"
+import { retailCategoryLabel } from "@/lib/retail-category"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "@/components/ui/sonner"
 import { Button } from "@/components/ui/button"
@@ -159,6 +160,12 @@ export function SetupQuestions({
       <div className="flex flex-col gap-3" aria-label="Completed setup">
         {data.company.kind === "personal" ? null : <CompletedRow label="Company" detail={data.company.name} />}
         <CompletedRow label="Industry" detail={industry?.name ?? "Retail"} />
+        {isRetailIndustry(industry?.name ?? "Retail") ? (
+          <CompletedRow
+            label="Category"
+            detail={retailCategoryLabel(business?.retailCategory ?? data.company.retailCategory)}
+          />
+        ) : null}
         {business ? <CompletedRow label="Business" detail={business.name} /> : null}
         {store && warehouse ? (
           <CompletedRow

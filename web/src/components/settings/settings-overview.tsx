@@ -15,7 +15,7 @@ import { CompanySettings } from "@/components/company-settings"
 import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { settingsItems } from "@/lib/nav"
 import { useBusiness } from "@/lib/flow/use-business"
-import { removeBusinessStorage } from "@/lib/storage"
+import { finishBusinessStorageWipe, removeBusinessStorage } from "@/lib/storage"
 
 const descriptions: Record<string, string> = {
   "Business config": "Name, currency, locale, and timezone.",
@@ -141,6 +141,13 @@ export function SettingsOverview({ businessKey }: { businessKey: string }) {
             const { error: deleteError } = await supabase.rpc("delete_business", { p_business_id: business.id })
             if (deleteError) {
               pushIslandToast(deleteError.message, "error")
+              return
+            }
+            try {
+              await finishBusinessStorageWipe(supabase, business.id)
+            } catch (storageError) {
+              pushIslandToast(storageError instanceof Error ? storageError.message : "Business deleted, but leftover files could not be removed.", "error")
+              router.push("/app")
               return
             }
             pushIslandToast(`${title} deleted.`, "success")

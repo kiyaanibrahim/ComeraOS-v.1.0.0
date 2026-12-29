@@ -73,6 +73,7 @@ import {
 } from "@/lib/flow/procurement"
 import { callRpc } from "@/lib/flow/rpc"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { capabilitiesFor } from "@/lib/retail-category"
 import { formatInZone } from "@/lib/zoned-time"
 
 type Shipment = {
@@ -116,6 +117,7 @@ type Line = {
   line_landing_total: number
   unit_weight_grams: number
   batch_reference: string | null
+  expires_on: string | null
   position: number
 }
 
@@ -257,11 +259,21 @@ function Detail({
   const [locationName, setLocationName] = useState("")
   const [supplierName, setSupplierName] = useState("")
   const [imeiProducts, setImeiProducts] = useState<string[]>([])
-  const imeiHold = imeiProducts.length > 0
+  const [expiryProducts, setExpiryProducts] = useState<string[]>([])
+  const [packSizes, setPackSizes] = useState<Record<string, string>>({})
+  const capabilities = capabilitiesFor(business.retail_category)
+  const electronics = capabilities.imei
+  const foodBeverage = capabilities.expiry
+  const imeiHold = electronics && imeiProducts.length > 0
+  const showUnitWeight = capabilities.weight
+  const showFlavor = capabilities.packSize
+  const showBatches = capabilities.batches
+  const showExpiry = capabilities.expiry && expiryProducts.length > 0
   const [imeiRows, setImeiRows] = useState<string[] | null>(null)
   const [imeiData, setImeiData] = useState<ShipmentImeiData>(emptyShipmentImeis)
   const [receiveQty, setReceiveQty] = useState<Record<string, string>>({})
   const [batchRefs, setBatchRefs] = useState<Record<string, string>>({})
+  const [expiries, setExpiries] = useState<Record<string, string>>({})
   const [packageCount, setPackageCount] = useState("")
   const [chargeable, setChargeable] = useState("")
   const [freightRate, setFreightRate] = useState("")
@@ -302,7 +314,7 @@ function Detail({
       supabase
         .from("shipment_lines")
         .select(
-          "id, product_id, sku, name, quantity, unit_cost, sell_price, quantity_received, allocated_charge, unit_landing_cost, line_landing_total, unit_weight_grams, batch_reference, position",
+          "id, product_id, sku, name, quantity, unit_cost, sell_price, quantity_received, allocated_charge, unit_landing_cost, line_landing_total, unit_weight_grams, batch_reference, expires_on, position",
         )
         .eq("shipment_id", shipmentId)
         .order("position"),
@@ -321,10 +333,12 @@ function Detail({
       row.supplier_id
         ? supabase.from("suppliers").select("name").eq("id", row.supplier_id).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
-      loadShipmentImeis(supabase, business.id, shipmentId).catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : "Could not load IMEI numbers")
-        return emptyShipmentImeis
-      }),
+      electronics
+        ? loadShipmentImeis(supabase, business.id, shipmentId).catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : "Could not load IMEI numbers")
+            return emptyShipmentImeis
+          })
+        : Promise.resolve(emptyShipmentImeis),
       loadConfirmedDuty(supabase, shipmentId).catch((error: unknown) => {
         toast.error(error instanceof Error ? error.message : "Could not load the duty calculation")
         return null
@@ -332,10 +346,21 @@ function Detail({
     ])
     const productIds = [...new Set((lineRes.data ?? []).map((line) => line.product_id))]
     if (productIds.length > 0) {
-      const productRes = await supabase.from("products").select("id, track_imei").in("id", productIds)
-      setImeiProducts((productRes.data ?? []).filter((product) => product.track_imei).map((product) => product.id))
+      const productRes = await supabase.from("products").select("id, track_imei, track_expiry, pack_size").in("id", productIds)
+      const rows = productRes.data ?? []
+      setImeiProducts(electronics ? rows.filter((product) => product.track_imei).map((product) => product.id) : [])
+      setExpiryProducts(foodBeverage ? rows.filter((product) => product.track_expiry).map((product) => product.id) : [])
+      setPackSizes(
+        Object.fromEntries(
+          rows
+            .filter((product) => product.pack_size)
+            .map((product) => [product.id, product.pack_size as string]),
+        ),
+      )
     } else {
       setImeiProducts([])
+      setExpiryProducts([])
+      setPackSizes({})
     }
     setShipment(row)
     setConfirmedDuty(dutyRes)
@@ -399,6 +424,9 @@ function Detail({
     const nextBatches = Object.fromEntries(
       (lineRes.data ?? []).map((line) => [line.id, line.batch_reference?.trim() || autoBatchReference(line.id)]),
     )
+    const nextExpiries = Object.fromEntries(
+      (lineRes.data ?? []).map((line) => [line.id, line.expires_on ?? ""]),
+    )
     setPackageCount(nextPackages)
     setChargeable(nextChargeable)
     setAssumedFreight(assumedRate)
@@ -406,12 +434,14 @@ function Detail({
     setFreightSource(nextFreightSource)
     setDraftCharges(drafts)
     setBatchRefs(nextBatches)
+    setExpiries(nextExpiries)
     savedSnapshot.current = JSON.stringify({
       packageCount: nextPackages,
       chargeable: nextChargeable,
       freightRate: nextFreight,
       charges: drafts,
       batches: nextBatches,
+      expiries: nextExpiries,
     })
     setReceiveQty((current) => {
       const next = { ...current }
@@ -421,7 +451,7 @@ function Detail({
       }
       return next
     })
-  }, [business.id, shipmentId, supabase])
+  }, [business.id, electronics, foodBeverage, shipmentId, supabase])
 
   useEffect(() => {
     void load()
@@ -430,6 +460,10 @@ function Detail({
   const lineImeis = useMemo(() => imeisByLine(imeiData), [imeiData])
 
   const reloadImeis = useCallback(async () => {
+    if (!electronics) {
+      setImeiData(emptyShipmentImeis)
+      return
+    }
     const [next, shipmentRes, eventRes] = await Promise.all([
       loadShipmentImeis(supabase, business.id, shipmentId),
       supabase.from("shipments").select("stage").eq("id", shipmentId).maybeSingle(),
@@ -439,7 +473,7 @@ function Detail({
     const stage = shipmentRes.data?.stage
     if (stage) setShipment((current) => (current ? { ...current, stage } : current))
     if (eventRes.data) setEvents(eventRes.data)
-  }, [business.id, shipmentId, supabase])
+  }, [business.id, electronics, shipmentId, supabase])
 
   const applyDuty = useCallback(
     async (charges?: number) => {
@@ -477,10 +511,13 @@ function Detail({
         freightRate,
         charges: draftCharges,
         batches: batchRefs,
+        expiries,
       })
-  const batchesDirty = lines.some(
-    (line) => (batchRefs[line.id] ?? "") !== (line.batch_reference?.trim() || autoBatchReference(line.id)),
-  )
+  const batchesDirty =
+    lines.some(
+      (line) => (batchRefs[line.id] ?? "") !== (line.batch_reference?.trim() || autoBatchReference(line.id)),
+    ) ||
+    lines.some((line) => (expiries[line.id] ?? "") !== (line.expires_on ?? ""))
   const unsaved = useUnsavedChanges(detailDirty)
   const weightGrams = lines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.unit_weight_grams), 0)
   const units = lines.reduce((sum, line) => sum + Number(line.quantity), 0)
@@ -513,11 +550,14 @@ function Detail({
         next.push(`${charge.description} needs a number. Zero is allowed.`)
       }
     }
-    if (shipment.allocation_method === "weight" && lines.some((line) => Number(line.unit_weight_grams) <= 0)) {
+    if (shipment.allocation_method === "weight" && lines.some((line) => !imeiProducts.includes(line.product_id) && Number(line.unit_weight_grams) <= 0)) {
       next.push("A line is missing unit weight.")
     }
+    if (foodBeverage && lines.some((line) => expiryProducts.includes(line.product_id) && !expiries[line.id])) {
+      next.push("Enter an expiry date for each tracked lot.")
+    }
     return next
-  }, [draftCharges, freightSource, lines, packageCount, shipment])
+  }, [draftCharges, expiryProducts, expiries, foodBeverage, freightSource, imeiProducts, lines, packageCount, shipment])
 
   async function run(action: () => Promise<void>, success = "Shipment updated.") {
     setPending(true)
@@ -541,6 +581,7 @@ function Detail({
       p_batch_references: lines.map((line) => ({
         line_id: line.id,
         batch_reference: (batchRefs[line.id] || "").trim() || autoBatchReference(line.id),
+        expires_on: expiries[line.id] || null,
       })),
       p_charges: draftCharges
         .filter((charge) => charge.amount.trim() !== "")
@@ -595,7 +636,15 @@ function Detail({
       break
     }
   }
-  const showImei = (imeiHold || imeiData.holds.length > 0) && !draft && shipment.status !== "cancelled"
+  const showImei = electronics && (imeiHold || imeiData.holds.length > 0) && !draft && shipment.status !== "cancelled"
+  const lineColumns =
+    (showImei ? 3 : 1) +
+    (showFlavor ? 1 : 0) +
+    1 +
+    (showUnitWeight ? 2 : 0) +
+    1 +
+    (showBatches ? 1 : 0) +
+    (showExpiry ? 1 : 0)
   const openHolds = imeiData.holds.filter((hold) => hold.status !== "received").length
   const imeiTotals = imeiProgress(imeiData)
   const defaultImeiRow = lines.find((line) => {
@@ -883,7 +932,8 @@ function Detail({
               <p className="text-xs font-medium tracking-[0.14em] text-muted-foreground">Shipment composition</p>
               <CardTitle>Shipment Lines</CardTitle>
               <CardDescription>
-                {quantity(units)} units · {lines.length} SKUs · {quantity(weightGrams / 1000)} kg
+                {quantity(units)} units · {lines.length} SKUs
+                {showUnitWeight ? ` · ${quantity(weightGrams / 1000)} kg` : chargeable.trim() !== "" ? ` · ${quantity(Number(chargeable) || 0)} kg` : ""}
                 {showImei && imeiTotals.open ? ` · ${imeiTotals.assigned} of ${imeiTotals.total} IMEIs assigned` : null}
                 {showImei && !imeiTotals.open && imeiData.holds.length > 0 ? " · IMEIs in inventory" : null}
               </CardDescription>
@@ -902,12 +952,13 @@ function Detail({
                     {showImei ? <TableHead className="w-px px-1" /> : null}
                     <TableHead>SKU / Product</TableHead>
                     {showImei ? <TableHead>IMEI</TableHead> : null}
-                    <TableHead>Flavor</TableHead>
+                    {showFlavor ? <TableHead>Pack size</TableHead> : null}
                     <TableHead>Qty</TableHead>
-                    <TableHead>Unit Weight</TableHead>
-                    <TableHead>Line Weight</TableHead>
+                    {showUnitWeight ? <TableHead>Unit Weight</TableHead> : null}
+                    {showUnitWeight ? <TableHead>Line Weight</TableHead> : null}
                     <TableHead>Landed Cost / Unit</TableHead>
-                    <TableHead>Batch Reference</TableHead>
+                    {showBatches ? <TableHead>Lot</TableHead> : null}
+                    {showExpiry ? <TableHead>Expiry</TableHead> : null}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -955,16 +1006,19 @@ function Detail({
                           )}
                         </TableCell>
                       ) : null}
-                      <TableCell className="text-muted-foreground">—</TableCell>
+                      {showFlavor ? (
+                        <TableCell className="text-muted-foreground">{packSizes[line.product_id] || "—"}</TableCell>
+                      ) : null}
                       <TableCell>{quantity(Number(line.quantity))}</TableCell>
-                      <TableCell>{quantity(Number(line.unit_weight_grams))} g</TableCell>
-                      <TableCell>{quantity(Number(line.quantity) * Number(line.unit_weight_grams))} g</TableCell>
+                      {showUnitWeight ? <TableCell>{quantity(Number(line.unit_weight_grams))} g</TableCell> : null}
+                      {showUnitWeight ? <TableCell>{quantity(Number(line.quantity) * Number(line.unit_weight_grams))} g</TableCell> : null}
                       <TableCell>{money(Number(line.unit_landing_cost), business.currency)}</TableCell>
+                      {showBatches ? (
                       <TableCell>
                         <Input
                           className="w-36"
                           value={batchRefs[line.id] || autoBatchReference(line.id)}
-                          disabled={locked || receivedAny}
+                          disabled={locked || Number(line.quantity_received) >= Number(line.quantity)}
                           onChange={(event) =>
                             setBatchRefs((current) => ({
                               ...current,
@@ -976,13 +1030,34 @@ function Detail({
                           }
                         />
                       </TableCell>
+                      ) : null}
+                      {showExpiry ? (
+                        <TableCell>
+                          {expiryProducts.includes(line.product_id) ? (
+                            <Input
+                              className="w-36"
+                              type="date"
+                              value={expiries[line.id] ?? ""}
+                              disabled={locked || Number(line.quantity_received) >= Number(line.quantity)}
+                              onValueChange={(value) =>
+                                setExpiries((current) => ({
+                                  ...current,
+                                  [line.id]: value,
+                                }))
+                              }
+                            />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      ) : null}
                     </TableRow>
                     {expanded && imeis ? (
                       <LineImeiRows
                         supabase={supabase}
                         line={imeis}
                         productName={line.name}
-                        columns={9}
+                        columns={lineColumns}
                         onChanged={async () => {
                           setImeiRows((current) => current ?? expandedImeiRows)
                           await reloadImeis()
@@ -995,7 +1070,7 @@ function Detail({
                 </TableBody>
               </Table>
             </div>
-            {batchesDirty && canSave && !locked ? (
+            {batchesDirty && canSave && !locked && !receivedAny ? (
               <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
                 <p className="text-sm text-muted-foreground">Batch references have unsaved changes.</p>
                 <Button type="button" disabled={pending} onClick={saveDetails}>
@@ -1102,7 +1177,10 @@ function Detail({
                     <FieldGrid>
                       {group === "freight" ? (
                         <>
-                          <ValueCard label="Calculated Shipment Weight" value={`${quantity(weightGrams / 1000)} kg`} />
+                          <ValueCard
+                            label="Calculated Shipment Weight"
+                            value={`${quantity(showUnitWeight ? weightGrams / 1000 : chargeable.trim() === "" ? 0 : Number(chargeable) || 0)} kg`}
+                          />
                           <ValueCard
                             label="Chargeable Weight Used"
                             value={`${quantity(chargeable.trim() === "" ? weightGrams / 1000 : Number(chargeable) || 0)} kg`}
@@ -1247,19 +1325,28 @@ function Detail({
                   <CardTitle>Line-level batch cost</CardTitle>
                   <CardDescription>
                     {lineDuty
-                      ? "Duty and revenue fees are applied per product. Other landing costs are shared by shipment weight."
-                      : "Line costs allocate shared landing cost by shipment weight."}
+                      ? `Duty and revenue fees are applied per product. Other landing costs are shared by ${shipment?.allocation_method === "quantity" ? "quantity" : shipment?.allocation_method === "value" ? "merchandise value" : "shipment weight"}.`
+                      : `Line costs allocate shared landing cost by ${shipment?.allocation_method === "quantity" ? "quantity" : shipment?.allocation_method === "value" ? "merchandise value" : "shipment weight"}.`}
                   </CardDescription>
                 </div>
-                <Badge variant="secondary">Weight-allocated</Badge>
+                <Badge variant="secondary">
+                  {shipment?.allocation_method === "quantity"
+                    ? "Quantity-allocated"
+                    : shipment?.allocation_method === "value"
+                      ? "Value-allocated"
+                      : "Weight-allocated"}
+                </Badge>
               </div>
             </CardHeader>
             <CardContent className="grid gap-2.5 md:grid-cols-2">
           {lines.map((line) => {
             const lineWeight = Number(line.quantity) * Number(line.unit_weight_grams)
-            const share = weightGrams > 0 ? (lineWeight / weightGrams) * 100 : 0
+            const quantityShare = units > 0 ? (Number(line.quantity) / units) * 100 : 0
+            const share = shipment?.allocation_method === "quantity"
+              ? quantityShare
+              : weightGrams > 0 ? (lineWeight / weightGrams) * 100 : 0
             const purchase = Number(line.quantity) * Number(line.unit_cost)
-            const allocated = weightGrams > 0 ? sharedLanding * (lineWeight / weightGrams) : 0
+            const allocated = Number(line.allocated_charge) - (lineDuty?.lines[line.id] ?? 0)
             const duty = lineDuty?.lines[line.id] ?? 0
             const finalLine = purchase + allocated + duty
             const finalUnit = Number(line.quantity) > 0 ? finalLine / Number(line.quantity) : 0
@@ -1276,7 +1363,7 @@ function Detail({
                   <Summary quiet label="Purchase cost subtotal" value={money(purchase, business.currency)} />
                   <Summary quiet label="Allocated landing cost" value={money(allocated, business.currency)} />
                   {lineDuty ? <Summary quiet label="Duty and revenue fee" value={money(duty, business.currency)} /> : null}
-                  <Summary quiet label="Weight share" value={`${share.toFixed(2)}%`} />
+                  <Summary quiet label={shipment?.allocation_method === "quantity" ? "Quantity share" : "Weight share"} value={`${share.toFixed(2)}%`} />
                 </div>
                 <div className="flex flex-col gap-1.5 border-t pt-3">
                   <Summary emphasis label="Final line batch cost" value={money(finalLine, business.currency)} />
@@ -1337,7 +1424,12 @@ function Detail({
                       outstanding: Number(line.quantity) - Number(line.quantity_received),
                     }))
                     .filter((line) => line.quantity > 0 && line.quantity < line.outstanding)
-                    .map(({ line_id, quantity: qty }) => ({ line_id, quantity: qty }))
+                    .map(({ line_id, quantity: qty }) => ({
+                      line_id,
+                      quantity: qty,
+                      expires_on: expiries[line_id] || null,
+                      lot_code: (batchRefs[line_id] || "").trim() || autoBatchReference(line_id),
+                    }))
                   if (payload.length === 0) {
                     throw new Error(
                       imeiHold

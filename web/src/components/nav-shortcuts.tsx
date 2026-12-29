@@ -40,7 +40,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/sonner"
-import { useShellShortcuts } from "@/components/shell/shell-data"
+import { useShellData, useShellShortcuts } from "@/components/shell/shell-data"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { coreNav } from "@/lib/nav"
 import { createClient } from "@/lib/supabase/client"
 
@@ -77,11 +78,13 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   const pathname = usePathname()
   const { isMobile } = useSidebar()
   const seeded = useShellShortcuts(businessKey)
+  const shellData = useShellData()
+  const category = categoryForBusiness(businessKey, shellData.businesses, shellData.business?.record)
   const [businessId, setBusinessId] = useState<string | null>(seeded.businessId)
   const [saved, setSaved] = useState<Shortcut[] | null>(seeded.customized ? seeded.shortcuts : [])
   const [customized, setCustomized] = useState(seeded.customized)
   const visible = customized ? (saved ?? []).filter((item) => item.path) : defaults
-  const pages = coreNav(businessKey).flatMap((section) =>
+  const pages = coreNav(businessKey, category).flatMap((section) =>
     section.items.flatMap((item) => {
       const prefix = `/app/${businessKey}/`
       if (!item.href.startsWith(prefix)) return []

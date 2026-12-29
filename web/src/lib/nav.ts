@@ -1,3 +1,4 @@
+import { capabilitiesFor } from "@/lib/retail-category"
 import type { ShellLayer } from "@/lib/shell"
 
 export type NavItem = {
@@ -19,14 +20,14 @@ export type NavModule = {
   items: NavItem[]
 }
 
-export function coreNav(businessId: string): NavSection[] {
+export function coreNav(businessId: string, retailCategory?: string | null): NavSection[] {
   const base = `/app/${businessId}`
   return [
     {
       title: "Home",
       items: [{ label: "Overview", href: base }],
     },
-    ...businessModules(businessId).map((module) => ({
+    ...businessModules(businessId, retailCategory).map((module) => ({
       title: module.title,
       drill: module.drill !== false,
       keywords: module.keywords,
@@ -83,8 +84,9 @@ export const accountNav: NavSection[] = [
 export function navForShell(shell: {
   layer: ShellLayer
   businessId: string | null
+  retailCategory?: string | null
 }): NavSection[] {
-  if (shell.layer === "home" && shell.businessId) return coreNav(shell.businessId)
+  if (shell.layer === "home" && shell.businessId) return coreNav(shell.businessId, shell.retailCategory)
   if (shell.layer === "admin") return adminNav
   if (shell.layer === "account") return accountNav
   return []
@@ -115,8 +117,9 @@ export type ExtensionModule = NavModuleMatch & { keys: string[]; detail: string 
 
 export const EXTENSIONS_CHANGED = "comera-extensions"
 
-function businessModules(businessId: string): NavModuleMatch[] {
+function businessModules(businessId: string, retailCategory?: string | null): NavModuleMatch[] {
   const base = `/app/${businessId}`
+  const batches = capabilitiesFor(retailCategory).batches
   return [
     {
       id: "pos",
@@ -167,7 +170,7 @@ function businessModules(businessId: string): NavModuleMatch[] {
         { label: "Stock counts", href: `${base}/inventory/counts` },
         { label: "Adjustments", href: `${base}/inventory/adjustments` },
         { label: "Transfers", href: `${base}/inventory/transfers` },
-        { label: "Batches", href: `${base}/batches` },
+        ...(batches ? [{ label: "Batches", href: `${base}/batches` }] : []),
       ],
     },
     {
@@ -257,13 +260,19 @@ export type FloorApp = {
   keys: string[] | null
 }
 
-export function floorApps(businessId: string): FloorApp[] {
+export function floorApps(businessId: string, retailCategory?: string | null): FloorApp[] {
   const base = `/app/${businessId}`
   const core: FloorApp[] = [
     { id: "pos", title: "POS", href: `${base}/pos`, detail: "Sell at the register.", keys: null },
     { id: "customers", title: "Customers", href: `${base}/crm`, detail: "People who buy from this business.", keys: null },
     { id: "products", title: "Products", href: `${base}/products`, detail: "The catalog on this floor.", keys: null },
-    { id: "inventory", title: "Inventory", href: `${base}/inventory`, detail: "On-hand stock and batches.", keys: null },
+    {
+      id: "inventory",
+      title: "Inventory",
+      href: `${base}/inventory`,
+      detail: capabilitiesFor(retailCategory).batches ? "On-hand stock and batches." : "On-hand stock.",
+      keys: null,
+    },
     { id: "settings", title: "Settings", href: `${base}/settings`, detail: "Config, taxes, staff, and registers.", keys: null },
   ]
   const optional = extensionModules(businessId).map((module) => ({
@@ -276,9 +285,9 @@ export function floorApps(businessId: string): FloorApp[] {
   return [...core, ...optional]
 }
 
-export function homeApps(businessId: string, enabled: Iterable<string>): FloorApp[] {
+export function homeApps(businessId: string, enabled: Iterable<string>, retailCategory?: string | null): FloorApp[] {
   const on = new Set(enabled)
-  const installed = floorApps(businessId).filter((app) => app.keys == null || app.keys.every((key) => on.has(key)))
+  const installed = floorApps(businessId, retailCategory).filter((app) => app.keys == null || app.keys.every((key) => on.has(key)))
   const settings = installed.filter((app) => app.id === "settings")
   const rest = installed.filter((app) => app.id !== "settings")
   return [
@@ -307,8 +316,8 @@ function catalogueModule(businessId: string): NavModuleMatch {
   }
 }
 
-function matchedModules(businessId: string): NavModuleMatch[] {
-  return [...businessModules(businessId), ...extensionModules(businessId), catalogueModule(businessId)]
+function matchedModules(businessId: string, retailCategory?: string | null): NavModuleMatch[] {
+  return [...businessModules(businessId, retailCategory), ...extensionModules(businessId), catalogueModule(businessId)]
 }
 
 function platformModules(): NavModuleMatch[] {
@@ -332,14 +341,14 @@ function platformModules(): NavModuleMatch[] {
   ]
 }
 
-export function moduleByTitle(businessId: string | null, title: string) {
-  const modules = [...(businessId ? matchedModules(businessId) : []), ...platformModules()]
+export function moduleByTitle(businessId: string | null, title: string, retailCategory?: string | null) {
+  const modules = [...(businessId ? matchedModules(businessId, retailCategory) : []), ...platformModules()]
   return modules.find((module) => module.title === title) ?? null
 }
 
-export function matchModule(pathname: string, businessId: string | null) {
+export function matchModule(pathname: string, businessId: string | null, retailCategory?: string | null) {
   const path = pathOnly(pathname)
-  const modules = [...(businessId ? matchedModules(businessId) : []), ...platformModules()]
+  const modules = [...(businessId ? matchedModules(businessId, retailCategory) : []), ...platformModules()]
   let match: { module: NavModule; length: number } | null = null
   for (const module of modules) {
     for (const root of module.roots) {

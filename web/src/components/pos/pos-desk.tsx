@@ -52,9 +52,11 @@ type ProductRow = {
   tax_mode: string
   tax_rate: number | null
   track_imei: boolean
+  track_expiry: boolean
 }
 type BundleComponent = { bundle_id: string; component_id: string; quantity: number }
 type Balance = { product_id: string; location_id: string; quantity: number }
+type BatchRow = { product_id: string; location_id: string; quantity: number; expires_on: string | null }
 type LocationRow = { id: string; name: string; kind: string; parent_store_id?: string | null }
 type RegisterRow = {
   id: string
@@ -201,6 +203,7 @@ function Desk({
 }) {
   const [products, setProducts] = useState<ProductRow[]>(initial?.products ?? [])
   const [imeis, setImeis] = useState<ImeiRow[]>(initial?.imeis ?? [])
+  const [batches, setBatches] = useState<BatchRow[]>(initial?.batches ?? [])
   const [imeiProduct, setImeiProduct] = useState<ProductRow | null>(null)
   const [imeiScan, setImeiScan] = useState("")
   const [scanError, setScanError] = useState("")
@@ -279,11 +282,11 @@ function Desk({
   draftsRef.current = drafts
 
   const load = useCallback(async () => {
-    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes] =
+    const [productRes, categoryRes, balanceRes, locationRes, registerRes, customerRes, settingsRes, bundleRes, saleRes, imeiRes, batchRes] =
       await Promise.all([
       supabase
         .from("products")
-        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei")
+        .select("id, sku, barcode, name, price, status, category_id, product_type, parent_id, tax_mode, tax_rate, track_imei, track_expiry")
         .eq("business_id", business.id)
         .eq("status", "active")
         .order("name"),
@@ -316,6 +319,7 @@ function Desk({
         .eq("business_id", business.id)
         .eq("applicable", false),
       supabase.from("product_imeis").select("product_id, location_id, imei, status").eq("business_id", business.id).eq("status", "in_stock"),
+      supabase.from("batches").select("product_id, location_id, quantity, expires_on").eq("business_id", business.id).gt("quantity", 0),
     ])
     const error =
       productRes.error ||
@@ -327,13 +331,15 @@ function Desk({
       settingsRes.error ||
       bundleRes.error ||
       saleRes.error ||
-      imeiRes.error
+      imeiRes.error ||
+      batchRes.error
     if (error) {
       const cached = readCatalog(business.id)
       if (cached) {
         setProducts(cached.products as ProductRow[])
         setCustomers(cached.customers as CustomerRow[])
         setBalances(cached.balances as Balance[])
+        setBatches((cached.batches as BatchRow[] | undefined) ?? [])
         setCategories(cached.categories as { id: string; name: string }[])
         setLocations(cached.locations as LocationRow[])
         setRegisters((cached.registers as RegisterRow[]).filter((row) => row.location_id && row.warehouse_id))
@@ -356,8 +362,13 @@ function Desk({
     const tills = (registerRes.data ?? []).filter(
       (row): row is RegisterRow => Boolean(row.location_id && row.warehouse_id),
     )
-    setProducts((productRes.data as ProductRow[] | null) ?? [])
+    setProducts(((productRes.data as ProductRow[] | null) ?? []).map((row) => ({
+      ...row,
+      track_imei: Boolean(row.track_imei),
+      track_expiry: Boolean(row.track_expiry),
+    })))
     setImeis((imeiRes.data as ImeiRow[] | null) ?? [])
+    setBatches(((batchRes.data as BatchRow[] | null) ?? []).map((row) => ({ ...row, quantity: Number(row.quantity) })))
     setBundleComponents((bundleRes.data as BundleComponent[] | null) ?? [])
     setCategories(categoryRes.data ?? [])
     setBalances(balanceRes.data ?? [])
@@ -378,6 +389,7 @@ function Desk({
       products: productRes.data ?? [],
       customers: customerRes.data ?? [],
       balances: balanceRes.data ?? [],
+      batches: batchRes.data ?? [],
       categories: categoryRes.data ?? [],
       registers: tills,
       locations: locationRes.data ?? [],
@@ -562,14 +574,31 @@ function Desk({
       if (row.location_id === selected?.warehouse_id) map.set(row.product_id, Number(row.quantity))
     }
     for (const product of products) {
-      if (!product.track_imei) continue
+      if (product.track_imei) {
+        map.set(
+          product.id,
+          imeis.filter((unit) => unit.product_id === product.id && unit.location_id === selected?.warehouse_id && unit.imei).length,
+        )
+        continue
+      }
+      if (!product.track_expiry) continue
+      const today = new Date().toISOString().slice(0, 10)
       map.set(
         product.id,
-        imeis.filter((unit) => unit.product_id === product.id && unit.location_id === selected?.warehouse_id && unit.imei).length,
+        batches
+          .filter(
+            (batch) =>
+              batch.product_id === product.id &&
+              batch.location_id === selected?.warehouse_id &&
+              Number(batch.quantity) > 0 &&
+              Boolean(batch.expires_on) &&
+              (batch.expires_on as string) >= today,
+          )
+          .reduce((sum, batch) => sum + Number(batch.quantity), 0),
       )
     }
     return map
-  }, [balances, imeis, products, selected?.warehouse_id])
+  }, [balances, batches, imeis, products, selected?.warehouse_id])
 
   useEffect(() => {
     if (!quoteId || loadedQuote.current === quoteId || products.length === 0) return

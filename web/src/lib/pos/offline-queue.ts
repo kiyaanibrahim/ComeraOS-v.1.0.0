@@ -58,6 +58,7 @@ export type CatalogCache = {
   registers: unknown[]
   locations: unknown[]
   bundles: unknown[]
+  batches?: unknown[]
   taxRate: number
   sellBelowZero: boolean
   acceptCash: boolean

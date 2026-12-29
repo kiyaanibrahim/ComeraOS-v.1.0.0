@@ -11,11 +11,13 @@ import { useListReady } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/sonner"
 import { formatInZone } from "@/lib/zoned-time"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
+import { capabilitiesFor } from "@/lib/retail-category"
 
 type CategoryRow = {
   id: string
   name: string
   slug: string
+  tracks_imei: boolean
   created_at: string
 }
 
@@ -39,7 +41,7 @@ function CategoryTable({ business, supabase }: { business: BusinessRecord; supab
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("categories")
-      .select("id, name, slug, created_at")
+      .select("id, name, slug, tracks_imei, created_at")
       .eq("business_id", business.id)
       .order("name")
     if (error) toast.error(error.message)
@@ -67,13 +69,22 @@ function CategoryTable({ business, supabase }: { business: BusinessRecord; supab
         accessorKey: "slug",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Slug" />,
       },
+      ...(capabilitiesFor(business.retail_category).imei
+        ? [
+            {
+              accessorKey: "tracks_imei",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="IMEI" />,
+              cell: ({ row }) => (row.original.tracks_imei ? "Tracks IMEI" : "—"),
+            } satisfies ColumnDef<DataTableFeatures, CategoryRow>,
+          ]
+        : []),
       {
         accessorKey: "created_at",
         header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
         cell: ({ row }) => formatInZone(row.original.created_at, business.timezone),
       },
     ],
-    [business.timezone],
+    [business.retail_category, business.timezone],
   )
 
   return (

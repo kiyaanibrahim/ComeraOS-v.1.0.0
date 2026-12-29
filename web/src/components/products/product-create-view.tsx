@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { parseImeis } from "@/lib/imei"
+import { capabilitiesFor } from "@/lib/retail-category"
 import { findByCode, includesCode, stopScanSubmit } from "@/lib/scan"
 import { stockLocations } from "@/lib/locations"
 import { autoSku } from "@/lib/flow/codes"
@@ -108,7 +109,7 @@ export function ProductCreateView({
   business: BusinessRecord
   supabase: FlowClient
   brands: { id: string; name: string }[]
-  categories: { id: string; name: string; tracks_imei?: boolean }[]
+  categories: { id: string; name: string; parent_id?: string | null; tracks_imei?: boolean }[]
   stockable: CatalogRow[]
   onCancel: () => void
   onCreated: () => Promise<void>
@@ -130,9 +131,18 @@ export function ProductCreateView({
   const [categoryId, setCategoryId] = useState("")
   const [supplierId, setSupplierId] = useState("")
   const [track, setTrack] = useState(true)
+  const [trackImei, setTrackImei] = useState(false)
+  const [trackExpiry, setTrackExpiry] = useState(false)
+  const capabilities = capabilitiesFor(business.retail_category)
+  const electronics = capabilities.imei
+  const foodBeverage = capabilities.expiry
   const [openingQty, setOpeningQty] = useState("")
   const [openingLocation, setOpeningLocation] = useState("")
   const [openingImeis, setOpeningImeis] = useState("")
+  const [openingLot, setOpeningLot] = useState("")
+  const [openingExpiry, setOpeningExpiry] = useState("")
+  const [weightGrams, setWeightGrams] = useState("")
+  const [packSize, setPackSize] = useState("")
   const [reorder, setReorder] = useState("0")
   const [companyReorder, setCompanyReorder] = useState("0")
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([])
@@ -491,6 +501,23 @@ export function ProductCreateView({
       return
     }
     const base = namedUnits.find((unit) => unit.isBase)!
+    const opening = Number(openingQty) || 0
+    const imeis = parseImeis(openingImeis)
+    const lot = openingLot.trim()
+    if (productType === "standard" && track && opening > 0 && openingLocation && electronics && trackImei && imeis.length !== opening) {
+      toast.error("Enter one IMEI for each opening unit.")
+      return
+    }
+    if (productType === "standard" && track && opening > 0 && openingLocation && foodBeverage && trackExpiry) {
+      if (!lot) {
+        toast.error("Enter a lot code for opening stock.")
+        return
+      }
+      if (!openingExpiry) {
+        toast.error("Enter an expiry date for opening stock.")
+        return
+      }
+    }
     setPending(true)
     try {
       await callRpc(supabase, "save_product", {
@@ -504,10 +531,12 @@ export function ProductCreateView({
           description: description.trim() || null,
           price: Number(price) || 0,
           cost: productType === "bundle" ? bundleCost : Number(cost) || 0,
-          weight_grams: null,
+          weight_grams: capabilities.weight && weightGrams.trim() !== "" ? Number(weightGrams) : null,
           supplier_sku: sku.trim() || autoSku(productId),
-          pack_size: null,
+          pack_size: capabilities.packSize ? packSize.trim() || null : null,
           track_inventory: productType === "standard" ? track : false,
+          track_imei: productType === "standard" && electronics && trackImei,
+          track_expiry: productType === "standard" && foodBeverage && trackExpiry,
           is_visible: true,
           sort_order: 0,
           status: "active",
@@ -547,20 +576,17 @@ export function ProductCreateView({
         },
       })
       await persistCatalogue(namedUnits, base)
-      const opening = Number(openingQty) || 0
-      const imeiCategory = Boolean(categoryOptions.find((category) => category.id === categoryId)?.tracks_imei)
-      const imeis = parseImeis(openingImeis)
       if (productType === "standard" && track && opening > 0 && openingLocation) {
-        if (imeiCategory && imeis.length !== opening) {
-          throw new Error("Enter one IMEI for each opening unit.")
-        }
         await callRpc(supabase, "adjust_inventory", {
           p_business_id: business.id,
           p_product_id: productId,
           p_location_id: openingLocation,
           p_quantity: opening,
           p_reason: "opening",
-          ...(imeiCategory ? { p_imeis: imeis } : {}),
+          ...(electronics && trackImei ? { p_imeis: imeis } : {}),
+          ...(foodBeverage && trackExpiry
+            ? { p_lot_code: lot, p_expires_on: openingExpiry }
+            : {}),
         })
       }
       toast.success("Product saved.")
@@ -572,7 +598,10 @@ export function ProductCreateView({
     }
   }
 
-  const unusedPresets = OPTION_PRESETS.filter(
+  const packPresets = capabilities.flavourWeightPresets
+    ? OPTION_PRESETS
+    : OPTION_PRESETS.filter((preset) => preset !== "Flavour" && preset !== "Weight")
+  const unusedPresets = packPresets.filter(
     (preset) => !options.some((option) => option.name.toLowerCase() === preset.toLowerCase()),
   )
 
@@ -930,10 +959,36 @@ export function ProductCreateView({
                   <Section
                     title="Inventory"
                     description="Track quantity when this product is received and sold."
-                    action={<Switch checked={track} onCheckedChange={setTrack} aria-label="Track inventory" />}
+                    action={<Switch checked={track} onCheckedChange={(checked) => {
+                      setTrack(checked)
+                      if (!checked) {
+                        setTrackImei(false)
+                        setTrackExpiry(false)
+                      }
+                    }} aria-label="Track inventory" />}
                   >
                     {productType === "standard" && track ? (
                       <div className="grid items-start gap-4 sm:grid-cols-2">
+                        {electronics ? (
+                          <Field label="Track IMEI" htmlFor="create-track-imei">
+                            <Switch
+                              id="create-track-imei"
+                              checked={trackImei}
+                              onCheckedChange={setTrackImei}
+                              aria-label="Track IMEI"
+                            />
+                          </Field>
+                        ) : null}
+                        {foodBeverage ? (
+                          <Field label="Track expiry" htmlFor="create-track-expiry">
+                            <Switch
+                              id="create-track-expiry"
+                              checked={trackExpiry}
+                              onCheckedChange={setTrackExpiry}
+                              aria-label="Track expiry"
+                            />
+                          </Field>
+                        ) : null}
                         <Field label="Opening quantity" htmlFor="create-opening">
                           <Input id="create-opening" type="number" min="0" step="1" value={openingQty} onValueChange={setOpeningQty} />
                         </Field>
@@ -955,7 +1010,7 @@ export function ProductCreateView({
                             </SelectContent>
                           </Select>
                         </Field>
-                        {categoryOptions.find((category) => category.id === categoryId)?.tracks_imei ? (
+                        {electronics && trackImei ? (
                           <Field label="Opening IMEI numbers" htmlFor="create-opening-imei">
                             <textarea
                               id="create-opening-imei"
@@ -965,6 +1020,16 @@ export function ProductCreateView({
                               placeholder="One IMEI per opening unit"
                             />
                           </Field>
+                        ) : null}
+                        {foodBeverage && trackExpiry ? (
+                          <>
+                            <Field label="Opening lot" htmlFor="create-opening-lot">
+                              <Input id="create-opening-lot" value={openingLot} onValueChange={setOpeningLot} placeholder="Lot code" />
+                            </Field>
+                            <Field label="Expiry date" htmlFor="create-opening-expiry">
+                              <Input id="create-opening-expiry" type="date" value={openingExpiry} onValueChange={setOpeningExpiry} />
+                            </Field>
+                          </>
                         ) : null}
                       </div>
                     ) : null}
@@ -986,6 +1051,16 @@ export function ProductCreateView({
                       <Field label={`Company reorder limit (${baseName})`} htmlFor="create-company-reorder">
                         <Input id="create-company-reorder" type="number" min="0" value={companyReorder} onValueChange={setCompanyReorder} />
                       </Field>
+                      {capabilities.weight ? (
+                        <Field label="Unit weight (g)" htmlFor="create-weight">
+                          <Input id="create-weight" type="number" min="0" step="1" value={weightGrams} onValueChange={setWeightGrams} />
+                        </Field>
+                      ) : null}
+                      {capabilities.packSize ? (
+                        <Field label="Pack size" htmlFor="create-pack-size">
+                          <Input id="create-pack-size" value={packSize} onValueChange={setPackSize} placeholder="e.g. 30 ml" />
+                        </Field>
+                      ) : null}
                     </div>
                   </Section>
                   <Section title="Images" description={productType === "variable" ? "Upload pictures here, then assign one to each variant." : undefined}>

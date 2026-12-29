@@ -57,7 +57,8 @@ import { pushIslandConfirm, pushIslandToast } from "@/lib/island-toast"
 import { percentChange } from "@/lib/stat-series"
 import { parsePortfolioSnapshot, type PortfolioSnapshot } from "@/lib/portfolio-snapshot"
 import { createClient } from "@/lib/supabase/client"
-import { removeBusinessStorage } from "@/lib/storage"
+import { finishBusinessStorageWipe, removeBusinessStorage } from "@/lib/storage"
+import { isNameTaken, uniqueBusinessMessage } from "@/lib/unique-name"
 
 type BusinessRow = {
   id: string
@@ -944,6 +945,15 @@ export function BusinessPortfolio({
       pushIslandToast(error.message, "error")
       return
     }
+    try {
+      for (const business of businesses.data ?? []) {
+        await finishBusinessStorageWipe(supabase, business.id)
+      }
+    } catch (storageError) {
+      pushIslandToast(storageError instanceof Error ? storageError.message : "Company deleted, but leftover files could not be removed.", "error")
+      await load()
+      return
+    }
     pushIslandToast(`${title} deleted.`, "success")
     await load()
   }
@@ -995,9 +1005,9 @@ export function BusinessPortfolio({
         currency: locale.currency,
       })
       if (!error) return null
-      if (error.code !== "23505") return error.message
+      if (error.code !== "23505" || isNameTaken(error)) return uniqueBusinessMessage(error)
     }
-    return "That name is already in use."
+    return "That business name already exists."
   }
 
   const visibleCompanies = scopedCompanies(companies, companyId, businessId)

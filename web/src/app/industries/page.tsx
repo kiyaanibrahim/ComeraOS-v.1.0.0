@@ -3,7 +3,7 @@ import { Suspense } from "react"
 
 import { MarketingPage } from "@/components/landing/marketing-page"
 import { currentDeskPath } from "@/lib/auth/session"
-import { cafeIndustry, retailIndustry } from "@/lib/industries"
+import { retailIndustry } from "@/lib/industries"
 
 export const metadata: Metadata = {
   title: "Industries · ComeraOS",
@@ -32,10 +32,6 @@ async function IndustriesContent() {
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
             Sell from stock on hand, receive shipments, and keep the books with the same desk.
           </p>
-        </li>
-        <li className="rounded-3xl border border-border bg-card p-6">
-          <p className="text-lg font-medium">{cafeIndustry.label}</p>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">Coming later.</p>
         </li>
       </ul>
     </MarketingPage>

@@ -5,7 +5,7 @@ import Link from "next/link"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import { ArrowDown, Ellipsis, Plus } from "lucide-react"
 
-import { isRetailIndustry, cafeIndustry } from "@/lib/industries"
+import { isRetailIndustry } from "@/lib/industries"
 import { sells, type FlowStaffRow, type SetupAction, type SetupData } from "@/components/setup/model"
 import type { FlowTone } from "@/components/setup/model"
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
@@ -129,39 +129,19 @@ export function menuFor(node: SetupNodeData, data: SetupData | null): MenuEntry[
   if (!data) return []
   const action = node.action
   if (action.type === "company") {
-    const exists = data.industries.some((industry) => industry.name.trim().toLowerCase() === cafeIndustry.label.toLowerCase())
-    if (exists) return []
-    return [
-      {
-        label: "Add industry",
-        action: { type: "add-industry" },
-        disabled: !data.isOwner,
-        reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add an industry." : "Only the company owner can add an industry.",
-      },
-    ]
+    return []
   }
   if (action.type === "industry") {
     const industry = data.industries.find((row) => row.id === action.id)
     if (!industry || !isRetailIndustry(industry.name)) return []
-    const entries: MenuEntry[] = []
-    if (data.company.kind === "personal") {
-      const exists = data.industries.some((row) => row.name.trim().toLowerCase() === cafeIndustry.label.toLowerCase())
-      if (!exists) {
-        entries.push({
-          label: "Add industry",
-          action: { type: "add-industry" },
-          disabled: !data.isOwner,
-          reason: data.isOwner ? undefined : "Only the owner can add an industry.",
-        })
-      }
-    }
-    entries.push({
-      label: "Add business",
-      action: { type: "add-business", industryId: industry.id, side: "right" },
-      disabled: !data.isOwner,
-      reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add a business." : "Only the company owner can add a business.",
-    })
-    return entries
+    return [
+      {
+        label: "Add business",
+        action: { type: "add-business", industryId: industry.id, side: "right" },
+        disabled: !data.isOwner,
+        reason: data.isOwner ? undefined : data.company.kind === "personal" ? "Only the owner can add a business." : "Only the company owner can add a business.",
+      },
+    ]
   }
   if (action.type === "business") {
     const entries: MenuEntry[] = [

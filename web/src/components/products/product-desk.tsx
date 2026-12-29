@@ -65,7 +65,7 @@ type ProductRow = {
 }
 
 type BrandRow = { id: string; name: string }
-type CategoryRow = { id: string; name: string; tracks_imei?: boolean }
+type CategoryRow = { id: string; name: string; parent_id?: string | null; tracks_imei?: boolean }
 
 const TYPE_LABEL: Record<string, string> = {
   standard: "Standard",
@@ -173,7 +173,7 @@ function ProductEditor({
         .order("sort_order")
         .order("name"),
       supabase.from("brands").select("id, name").eq("business_id", business.id).order("name"),
-      supabase.from("categories").select("id, name, tracks_imei").eq("business_id", business.id).order("name"),
+      supabase.from("categories").select("id, name, parent_id, tracks_imei").eq("business_id", business.id).order("name"),
       supabase.from("product_images").select("product_id, path, is_primary, sort_order").eq("business_id", business.id),
       supabase
         .from("locations")

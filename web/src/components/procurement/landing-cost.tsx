@@ -180,7 +180,7 @@ function ShipmentSheet({
       <CardHeader>
         <CardTitle>{shipment.name || shipment.reference || "Shipment"}</CardTitle>
         <CardDescription>
-          Total weight {quantity(weightGrams / 1000)} kg · shipping pool {money(sheet.shipping, currency)} · clearance
+          {method === "quantity" ? "Quantity split" : `Total weight ${quantity(weightGrams / 1000)} kg`} · shipping pool {money(sheet.shipping, currency)} · clearance
           pool {money(sheet.clearance, currency)}
         </CardDescription>
       </CardHeader>
@@ -191,7 +191,7 @@ function ShipmentSheet({
             <TableRow>
               <TableHead>SKU</TableHead>
               <TableHead>Quantity</TableHead>
-              <TableHead>Weight</TableHead>
+              {method === "weight" ? <TableHead>Weight</TableHead> : null}
               <TableHead>Base cost</TableHead>
               <TableHead>Shipping allocation</TableHead>
               <TableHead>Clearance cost</TableHead>
@@ -209,7 +209,7 @@ function ShipmentSheet({
                     <div className="text-muted-foreground">{line.sku}</div>
                   </TableCell>
                   <TableCell>{quantity(Number(line.quantity))}</TableCell>
-                  <TableCell>{quantity((Number(line.quantity) * Number(line.unit_weight_grams)) / 1000)} kg</TableCell>
+                  {method === "weight" ? <TableCell>{quantity((Number(line.quantity) * Number(line.unit_weight_grams)) / 1000)} kg</TableCell> : null}
                   <TableCell>{money(Number(line.quantity) * Number(line.unit_cost), currency)}</TableCell>
                   <TableCell>{money(shippingLine?.allocated ?? 0, currency)}</TableCell>
                   <TableCell>{money(clearanceLine?.allocated ?? 0, currency)}</TableCell>

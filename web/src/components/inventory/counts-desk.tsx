@@ -1,5 +1,6 @@
 "use client"
 
+import { ChevronRight } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
 
@@ -7,6 +8,7 @@ import { DataTable } from "@/components/data-table/data-table"
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header"
 import type { DataTableFeatures } from "@/components/data-table/data-table-features"
 import { FlowFrame } from "@/components/flow/flow-frame"
+import { CountSheet } from "@/components/inventory/count-sheet"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -78,6 +80,8 @@ function Counts({ business, supabase }: { business: BusinessRecord; supabase: Fl
   const [creating, setCreating] = useState(false)
   const [newLocation, setNewLocation] = useState("")
   const [openId, setOpenId] = useState<string | null>(null)
+  const [viewing, setViewing] = useState<CountRow | null>(null)
+  const [viewVersion, setViewVersion] = useState(0)
   const [lines, setLines] = useState<LineRow[]>([])
   const [pending, setPending] = useState(false)
   const [scan, setScan] = useState("")
@@ -116,9 +120,16 @@ function Counts({ business, supabase }: { business: BusinessRecord; supabase: Fl
         id: "open",
         header: () => <span className="sr-only">Open</span>,
         cell: ({ row }) => (
-          <Button variant="outline" size="sm" onClick={() => void openCount(row.original.id)}>
-            Open
-          </Button>
+          <div className="flex items-center justify-end gap-2">
+            {["counting", "to_review"].includes(row.original.status) ? (
+              <div onClick={(event) => event.stopPropagation()}>
+                <Button variant="outline" size="sm" onClick={() => void openCount(row.original.id)}>
+                  Open
+                </Button>
+              </div>
+            ) : null}
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </div>
         ),
       },
     ],
@@ -220,6 +231,7 @@ function Counts({ business, supabase }: { business: BusinessRecord; supabase: Fl
       toast.success(finish ? "Count posted." : "Count saved.")
       setOpenId(null)
       await load()
+      setViewVersion((current) => current + 1)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the count")
     } finally {
@@ -251,7 +263,32 @@ function Counts({ business, supabase }: { business: BusinessRecord; supabase: Fl
         <Button className="ml-auto" disabled={!canManage} onClick={() => setCreating(true)}>New count</Button>
       </div>
       {ready ? (
-        <DataTable columns={columns} data={visible} filterColumn="number" filterPlaceholder="Search count number" empty="No stock counts yet." getRowId={(row) => row.id} />
+        <>
+          <DataTable
+            columns={columns}
+            data={visible}
+            filterColumn="number"
+            filterPlaceholder="Search count number"
+            empty="No stock counts yet."
+            getRowId={(row) => row.id}
+            onRowClick={(row) => setViewing(row)}
+            isRowSelected={(row) => row.id === viewing?.id}
+          />
+          <CountSheet
+            business={business}
+            supabase={supabase}
+            count={viewing}
+            locations={locations}
+            version={viewVersion}
+            onOpenChange={(next) => {
+              if (!next) setViewing(null)
+            }}
+            onContinue={(row) => {
+              setViewing(null)
+              void openCount(row.id)
+            }}
+          />
+        </>
       ) : (
         <TableSkeleton />
       )}

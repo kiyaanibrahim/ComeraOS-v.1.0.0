@@ -63,6 +63,7 @@ import { ThermalReceipt } from "@/components/print/thermal-receipt"
 import { money } from "@/lib/flow/format"
 import { printReceiptNow } from "@/lib/print/receipt"
 import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { profileUpdatedEvent } from "@/lib/profile"
 import { rememberAccountReturn } from "@/lib/account-return"
 import { resolveShell } from "@/lib/shell"
@@ -390,19 +391,19 @@ function NoticeRow({ item, onRead }: { item: HeaderNotice; onRead: () => void })
 function HeaderBreadcrumb() {
   const pathname = usePathname()
   const shell = resolveShell(pathname)
-  const module = matchModule(pathname, shell.businessId)
+  const shellData = useShellData()
+  const category = categoryForBusiness(shell.businessId, shellData.businesses, shellData.business?.record)
+  const module = matchModule(pathname, shell.businessId, category)
   const moduleHref = module?.items.map((item) => item.href) ?? []
   const moduleItem = module?.items
     .filter((item) => isNavActive(pathname, item.href, moduleHref))
     .sort((a, b) => b.href.length - a.href.length)[0]
-  const match = module ? null : matchNav(pathname, navForShell(shell))
+  const match = module ? null : matchNav(pathname, navForShell({ ...shell, retailCategory: category }))
 
   const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
   const homePath = Boolean(shell.businessId && path === `/app/${shell.businessId}`)
   const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string } | null>(null)
   const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
-
-  const shellData = useShellData()
   React.useEffect(() => {
     if (!homePath || !shell.businessId) return
     const listed = shellData.businesses.find((item) => item.id === shell.businessId)
@@ -500,9 +501,9 @@ function backHref(pathname: string) {
   return null
 }
 
-function destinations(pathname: string) {
+function destinations(pathname: string, retailCategory?: string | null) {
   const shell = resolveShell(pathname)
-  const items = navForShell(shell).flatMap((section) =>
+  const items = navForShell({ ...shell, retailCategory }).flatMap((section) =>
     section.items.map((item) => ({
       label: item.label,
       href: item.href,
@@ -534,7 +535,10 @@ export function AppHeader() {
   const focusSearch = React.useRef(false)
   const shellData = useShellData()
   const businesses = shellData.businesses.map((business) => ({ name: business.name, slug: business.id }))
-  const links = destinations(pathname)
+  const links = destinations(
+    pathname,
+    categoryForBusiness(resolveShell(pathname).businessId, shellData.businesses, shellData.business?.record),
+  )
   const needle = query.trim().toLowerCase()
   const pageHits = needle
     ? links

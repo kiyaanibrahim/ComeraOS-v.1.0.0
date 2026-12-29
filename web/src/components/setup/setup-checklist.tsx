@@ -44,7 +44,7 @@ export function setupChecklist(data: SetupData | null): SetupCheckItem[] {
       detail: industry?.name ?? "Retail",
       done: Boolean(industry),
       ready: Boolean(data),
-      action: industry ? { type: "industry", id: industry.id } : { type: "add-industry" },
+      action: industry ? { type: "industry", id: industry.id } : null,
     },
     {
       id: "business",

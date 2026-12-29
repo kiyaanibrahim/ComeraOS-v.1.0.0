@@ -536,6 +536,7 @@ export type Database = {
       }
       business_members: {
         Row: {
+          access_source: string
           business_id: string
           created_at: string
           id: string
@@ -547,6 +548,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          access_source?: string
           business_id: string
           created_at?: string
           id?: string
@@ -557,6 +559,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          access_source?: string
           business_id?: string
           created_at?: string
           id?: string
@@ -646,6 +649,25 @@ export type Database = {
           },
         ]
       }
+      business_storage_wipes: {
+        Row: {
+          created_at: string
+          requested_by: string
+          wiped_business_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          requested_by: string
+          wiped_business_id: string
+        }
+        Update: {
+          created_at?: string
+          requested_by?: string
+          wiped_business_id?: string
+        }
+        Relationships: []
+      }
       business_taxes: {
         Row: {
           business_id: string
@@ -703,6 +725,7 @@ export type Database = {
           name: string
           owner_id: string
           portfolio_id: string | null
+          retail_category: string | null
           slug: string
           status: string
           timezone: string
@@ -720,6 +743,7 @@ export type Database = {
           name: string
           owner_id: string
           portfolio_id?: string | null
+          retail_category?: string | null
           slug: string
           status?: string
           timezone?: string
@@ -736,6 +760,7 @@ export type Database = {
           name?: string
           owner_id?: string
           portfolio_id?: string | null
+          retail_category?: string | null
           slug?: string
           status?: string
           timezone?: string
@@ -898,6 +923,7 @@ export type Database = {
           plan_id: string
           registration_number: string | null
           registry_status: string | null
+          retail_category: string
           updated_at: string
         }
         ComputedFields: never
@@ -911,6 +937,7 @@ export type Database = {
           plan_id: string
           registration_number?: string | null
           registry_status?: string | null
+          retail_category?: string
           updated_at?: string
         }
         Update: {
@@ -923,6 +950,7 @@ export type Database = {
           plan_id?: string
           registration_number?: string | null
           registry_status?: string | null
+          retail_category?: string
           updated_at?: string
         }
         Relationships: [
@@ -3689,6 +3717,7 @@ export type Database = {
           supplier_sku: string | null
           tax_mode: string
           tax_rate: number | null
+          track_expiry: boolean
           track_imei: boolean
           track_inventory: boolean
           unit: string
@@ -3721,6 +3750,7 @@ export type Database = {
           supplier_sku?: string | null
           tax_mode?: string
           tax_rate?: number | null
+          track_expiry?: boolean
           track_imei?: boolean
           track_inventory?: boolean
           unit?: string
@@ -3752,6 +3782,7 @@ export type Database = {
           supplier_sku?: string | null
           tax_mode?: string
           tax_rate?: number | null
+          track_expiry?: boolean
           track_imei?: boolean
           track_inventory?: boolean
           unit?: string
@@ -4754,6 +4785,7 @@ export type Database = {
           catalog_cost: number
           created_at: string
           description: string | null
+          expires_on: string | null
           id: string
           line_landing_total: number
           name: string
@@ -4778,6 +4810,7 @@ export type Database = {
           catalog_cost?: number
           created_at?: string
           description?: string | null
+          expires_on?: string | null
           id?: string
           line_landing_total?: number
           name: string
@@ -4801,6 +4834,7 @@ export type Database = {
           catalog_cost?: number
           created_at?: string
           description?: string | null
+          expires_on?: string | null
           id?: string
           line_landing_total?: number
           name?: string
@@ -5632,31 +5666,64 @@ export type Database = {
       }
       suppliers: {
         Row: {
+          address_line1: string | null
+          address_line2: string | null
           business_id: string
+          city: string | null
+          contact_job_title: string | null
+          contact_name: string | null
+          country: string | null
           created_at: string
+          created_by: string | null
           email: string | null
           id: string
           name: string
+          note: string | null
           phone: string | null
+          postcode: string | null
+          state: string | null
+          tax_number: string | null
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          address_line1?: string | null
+          address_line2?: string | null
           business_id: string
+          city?: string | null
+          contact_job_title?: string | null
+          contact_name?: string | null
+          country?: string | null
           created_at?: string
+          created_by?: string | null
           email?: string | null
           id?: string
           name: string
+          note?: string | null
           phone?: string | null
+          postcode?: string | null
+          state?: string | null
+          tax_number?: string | null
           updated_at?: string
         }
         Update: {
+          address_line1?: string | null
+          address_line2?: string | null
           business_id?: string
+          city?: string | null
+          contact_job_title?: string | null
+          contact_name?: string | null
+          country?: string | null
           created_at?: string
+          created_by?: string | null
           email?: string | null
           id?: string
           name?: string
+          note?: string | null
           phone?: string | null
+          postcode?: string | null
+          state?: string | null
+          tax_number?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -5727,8 +5794,10 @@ export type Database = {
       adjust_inventory: {
         Args: {
           p_business_id: string
+          p_expires_on?: string
           p_imeis?: string[]
           p_location_id: string
+          p_lot_code?: string
           p_product_id: string
           p_quantity: number
           p_reason?: string
@@ -5926,6 +5995,13 @@ export type Database = {
           p_session_id: string
         }
         Returns: Json
+      }
+      company_identity_taken: {
+        Args: { p_name: string; p_registration_number?: string }
+        Returns: {
+          name_taken: boolean
+          registration_taken: boolean
+        }[]
       }
       complete_pos_sale: {
         Args: {
@@ -6265,6 +6341,10 @@ export type Database = {
       return_pos_sale: {
         Args: { p_bill_id: string; p_business_id: string; p_lines: Json }
         Returns: Json
+      }
+      revoke_staff_membership: {
+        Args: { p_business_id: string; p_employee_id: string }
+        Returns: undefined
       }
       save_pos_draft: {
         Args: {

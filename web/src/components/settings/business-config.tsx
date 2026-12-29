@@ -27,6 +27,7 @@ import { toast } from "@/components/ui/sonner"
 import { useCanManage } from "@/lib/access"
 import { ensureRetailIndustry } from "@/lib/industries"
 import { slugFromName } from "@/lib/businesses"
+import { uniqueBusinessMessage } from "@/lib/unique-name"
 import { defaultBusinessCurrency, defaultBusinessTimezone } from "@/lib/business-locale"
 import { useBusiness } from "@/lib/flow/use-business"
 
@@ -169,7 +170,7 @@ export function BusinessConfig({ businessKey }: { businessKey: string }) {
       .eq("id", business.id)
     setSaving(false)
     if (businessResult.error) {
-      toast.error(businessResult.error.message)
+      toast.error(uniqueBusinessMessage(businessResult.error))
       return
     }
     setBaseline(current)

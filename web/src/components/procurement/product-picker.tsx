@@ -37,6 +37,7 @@ export type CatalogProduct = {
   weight_grams: number | null
   supplier_sku: string | null
   pack_size: string | null
+  track_imei?: boolean
 }
 
 export function catalogGaps(cost: number) {
@@ -52,6 +53,7 @@ export function ProductPicker({
   currency,
   onAdd,
   onWeight,
+  foodBeverage = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -61,6 +63,7 @@ export function ProductPicker({
   currency: string
   onAdd: (products: CatalogProduct[]) => void
   onWeight: (productId: string, grams: number | null) => Promise<void>
+  foodBeverage?: boolean
 }) {
   const [query, setQuery] = useState("")
   const [scanNote, setScanNote] = useState<{ text: string; failed: boolean } | null>(null)
@@ -175,7 +178,7 @@ export function ProductPicker({
                 <TableHead className="w-10" />
                 <TableHead>Product</TableHead>
                 <TableHead>SKU code</TableHead>
-                <TableHead>Unit weight</TableHead>
+                {foodBeverage ? <TableHead>Unit weight</TableHead> : null}
                 <TableHead>Category</TableHead>
                 <TableHead>Supplier SKU</TableHead>
                 <TableHead>Default supplier cost</TableHead>
@@ -185,7 +188,7 @@ export function ProductPicker({
             <TableBody>
               {visible.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="h-16 text-center text-muted-foreground">
+                    <TableCell colSpan={foodBeverage ? 8 : 7} className="h-16 text-center text-muted-foreground">
                     No matching products.
                   </TableCell>
                 </TableRow>
@@ -204,7 +207,9 @@ export function ProductPicker({
                       </TableCell>
                       <TableCell>
                         <div className="font-medium">{product.name}</div>
-                        <div className="text-muted-foreground">{product.pack_size || "No pack size"}</div>
+                        {foodBeverage ? (
+                          <div className="text-muted-foreground">{product.pack_size || "No pack size"}</div>
+                        ) : null}
                         {gaps.map((gap) => (
                           <div key={gap} className="text-destructive">
                             {gap}
@@ -212,7 +217,11 @@ export function ProductPicker({
                         ))}
                       </TableCell>
                       <TableCell>{product.sku}</TableCell>
+                      {foodBeverage ? (
                       <TableCell>
+                        {product.track_imei ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : (
                         <Input
                           className="w-24"
                           type="number"
@@ -226,7 +235,9 @@ export function ProductPicker({
                             queueWeight(product.id, value, product.weight_grams)
                           }}
                         />
+                        )}
                       </TableCell>
+                      ) : null}
                       <TableCell>
                         {product.category_id ? categories[product.category_id] || "—" : "—"}
                       </TableCell>

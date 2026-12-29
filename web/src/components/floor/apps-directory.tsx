@@ -5,14 +5,18 @@ import { useEffect, useMemo, useState } from "react"
 import { AppMark } from "@/components/floor/app-mark"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { useShellData } from "@/components/shell/shell-data"
 import { EXTENSIONS_CHANGED, extensionModules, floorApps } from "@/lib/nav"
+import { categoryForBusiness } from "@/lib/retail-category"
 import { createClient } from "@/lib/supabase/client"
 
 const later = [{ name: "Human Resources", detail: "Attendance, payroll, leave, and employee management." }]
 
 export function AppsDirectory({ businessKey }: { businessKey: string }) {
   const supabase = useMemo(() => createClient(), [])
-  const apps = floorApps(businessKey)
+  const shellData = useShellData()
+  const category = categoryForBusiness(businessKey, shellData.businesses, shellData.business?.record)
+  const apps = floorApps(businessKey, category)
   const optional = extensionModules(businessKey)
   const [businessId, setBusinessId] = useState<string | null>(null)
   const [enabled, setEnabled] = useState<Set<string>>(new Set())
