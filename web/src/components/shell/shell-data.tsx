@@ -18,6 +18,13 @@ const ShellDataContext = React.createContext<ShellDataValue>({
   business: null,
 })
 
+const noShortcuts: ShellShortcut[] = []
+const missingShortcuts = {
+  businessId: null,
+  shortcuts: noShortcuts,
+  customized: false,
+}
+
 export function ShellDataProvider({
   profile,
   businesses,
@@ -58,13 +65,15 @@ export function useShellShortcuts(businessKey: string | null): {
   customized: boolean
 } {
   const { business } = useShellData()
-  if (!businessKey || !business) return { businessId: null, shortcuts: [], customized: false }
-  if (business.record.slug !== businessKey && business.record.id !== businessKey) {
-    return { businessId: null, shortcuts: [], customized: false }
-  }
-  return {
-    businessId: business.record.id,
-    shortcuts: business.shortcuts,
-    customized: business.shortcutsCustomized,
-  }
+  return React.useMemo(() => {
+    if (!businessKey || !business) return missingShortcuts
+    if (business.record.slug !== businessKey && business.record.id !== businessKey) {
+      return missingShortcuts
+    }
+    return {
+      businessId: business.record.id,
+      shortcuts: business.shortcuts,
+      customized: business.shortcutsCustomized,
+    }
+  }, [business, businessKey])
 }

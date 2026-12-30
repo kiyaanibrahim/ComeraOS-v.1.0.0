@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
@@ -80,10 +80,17 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   const seeded = useShellShortcuts(businessKey)
   const shellData = useShellData()
   const category = categoryForBusiness(businessKey, shellData.businesses, shellData.business?.record)
-  const [businessId, setBusinessId] = useState<string | null>(seeded.businessId)
-  const [saved, setSaved] = useState<Shortcut[] | null>(seeded.customized ? seeded.shortcuts : [])
-  const [customized, setCustomized] = useState(seeded.customized)
-  const visible = customized ? (saved ?? []).filter((item) => item.path) : defaults
+  const [loaded, setLoaded] = useState<{
+    key: string
+    businessId: string | null
+    shortcuts: Shortcut[]
+    customized: boolean
+  } | null>(null)
+  const current = loaded?.key === businessKey ? loaded : null
+  const businessId = current?.businessId ?? seeded.businessId
+  const customized = current?.customized ?? seeded.customized
+  const saved = current?.shortcuts ?? (seeded.customized ? seeded.shortcuts : [])
+  const visible = customized ? saved.filter((item) => item.path) : defaults
   const pages = coreNav(businessKey, category).flatMap((section) =>
     section.items.flatMap((item) => {
       const prefix = `/app/${businessKey}/`
@@ -95,40 +102,39 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   )
   const groups = [...new Set(pages.map((page) => page.section))]
 
-  const load = useCallback(async () => {
-    const supabase = createClient()
-    const business = await supabase.from("businesses").select("id").eq("slug", businessKey).maybeSingle()
-    if (business.error || !business.data) {
-      setBusinessId(null)
-      setSaved([])
-      setCustomized(false)
-      return
-    }
-    setBusinessId(business.data.id)
-    const rows = await supabase
-      .from("nav_shortcuts")
-      .select("label, path, position")
-      .eq("business_id", business.data.id)
-      .order("position")
-    if (rows.error) {
-      toast.error(rows.error.message)
-      setSaved([])
-      setCustomized(false)
-      return
-    }
-    setCustomized((rows.data ?? []).length > 0)
-    setSaved((rows.data ?? []).filter((row) => row.path).map((row) => ({ label: row.label, path: row.path })))
-  }, [businessKey])
-
   useEffect(() => {
-    if (seeded.businessId) {
-      setBusinessId(seeded.businessId)
-      setCustomized(seeded.customized)
-      setSaved(seeded.customized ? seeded.shortcuts : [])
-      return
+    if (seeded.businessId) return
+    let cancelled = false
+    const supabase = createClient()
+    void (async () => {
+      const business = await supabase.from("businesses").select("id").eq("slug", businessKey).maybeSingle()
+      if (cancelled) return
+      if (business.error || !business.data) {
+        setLoaded({ key: businessKey, businessId: null, shortcuts: [], customized: false })
+        return
+      }
+      const rows = await supabase
+        .from("nav_shortcuts")
+        .select("label, path, position")
+        .eq("business_id", business.data.id)
+        .order("position")
+      if (cancelled) return
+      if (rows.error) {
+        toast.error(rows.error.message)
+        setLoaded({ key: businessKey, businessId: business.data.id, shortcuts: [], customized: false })
+        return
+      }
+      setLoaded({
+        key: businessKey,
+        businessId: business.data.id,
+        shortcuts: (rows.data ?? []).filter((row) => row.path).map((row) => ({ label: row.label, path: row.path })),
+        customized: (rows.data ?? []).length > 0,
+      })
+    })()
+    return () => {
+      cancelled = true
     }
-    void load()
-  }, [load, seeded.businessId, seeded.customized, seeded.shortcuts])
+  }, [businessKey, seeded.businessId])
 
   async function persist(next: Shortcut[]) {
     if (!businessId) return
@@ -144,11 +150,20 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
     const inserted = await supabase.from("nav_shortcuts").insert(records)
     if (inserted.error) {
       toast.error(inserted.error.message)
-      await load()
+      const rows = await supabase
+        .from("nav_shortcuts")
+        .select("label, path, position")
+        .eq("business_id", businessId)
+        .order("position")
+      setLoaded({
+        key: businessKey,
+        businessId,
+        shortcuts: (rows.data ?? []).filter((row) => row.path).map((row) => ({ label: row.label, path: row.path })),
+        customized: (rows.data ?? []).length > 0,
+      })
       return
     }
-    setCustomized(true)
-    setSaved(next)
+    setLoaded({ key: businessKey, businessId, shortcuts: next, customized: true })
   }
 
   return (
