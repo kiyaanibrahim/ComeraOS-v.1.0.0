@@ -17,12 +17,14 @@ export function PosScreen({
   title,
   description,
   action,
+  scroll = true,
   children,
 }: {
   businessKey: string
   title: string
   description: string
   action?: React.ReactNode
+  scroll?: boolean
   children: (ctx: { business: BusinessRecord; supabase: FlowClient }) => React.ReactNode
 }) {
   const flow = useBusiness(businessKey)
@@ -39,7 +41,7 @@ export function PosScreen({
       {!flow.ready ? <TableSkeleton /> : null}
       {flow.ready && flow.error ? <p className="text-sm text-destructive">{flow.error}</p> : null}
       {flow.ready && flow.business ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className={scroll ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
           {children({ business: flow.business, supabase: flow.supabase })}
         </div>
       ) : null}

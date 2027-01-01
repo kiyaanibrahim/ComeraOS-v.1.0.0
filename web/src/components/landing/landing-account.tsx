@@ -61,7 +61,7 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
         return
       }
       const { data: profile } = await supabase
-        .from("profiles")
+        .from("profiles_directory")
         .select("display_name, email")
         .eq("id", current.id)
         .maybeSingle()
@@ -128,7 +128,7 @@ export function LandingAccount({ className, tabIndex }: { className?: string; ta
             <BadgeCheckIcon />
             Account
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link href="/app/account/settings" />}>
+          <DropdownMenuItem render={<Link href="/app/account/settings?section=preferences" />}>
             <BellIcon />
             Notifications
           </DropdownMenuItem>

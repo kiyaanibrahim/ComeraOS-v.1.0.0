@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/card"
 import { toast } from "@/components/ui/sonner"
 import { StatusBadge } from "@/components/status-badge"
+import { useDeskHref } from "@/components/preview/preview-mode"
 import { money, quantity, statusLabel } from "@/lib/flow/format"
 import { shipmentStages, stageIndex, stageLabel } from "@/lib/flow/procurement"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
@@ -63,6 +64,7 @@ function Tracker({
   const [lines, setLines] = useState<Line[]>([])
   const [locations, setLocations] = useState<Record<string, string>>({})
   const [imeiPending, setImeiPending] = useState<Record<string, string>>({})
+  const deskHref = useDeskHref()
 
   const load = useCallback(async () => {
     const [shipmentRes, locationRes, holdRes] = await Promise.all([
@@ -164,7 +166,7 @@ function Tracker({
         filterFn: "includesString",
         cell: ({ row }) => (
           <div>
-            <Link className="underline-offset-4 hover:underline" href={`/app/${businessKey}/procurement/${row.original.id}`}>
+            <Link className="underline-offset-4 hover:underline" href={deskHref(`/app/${businessKey}/procurement/${row.original.id}`)}>
               {row.original.label}
             </Link>
             <div className="text-muted-foreground">
@@ -207,7 +209,7 @@ function Tracker({
         ),
       },
     ],
-    [business.currency, businessKey, imeiPending],
+    [business.currency, businessKey, deskHref, imeiPending],
   )
 
   return (

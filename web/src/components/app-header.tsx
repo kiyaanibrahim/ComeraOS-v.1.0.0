@@ -4,7 +4,7 @@ import * as React from "react"
 import { Suspense } from "react"
 import { createPortal } from "react-dom"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { useRouter } from "next/navigation"
 import { ArrowLeftIcon, BadgeCheckIcon, BellIcon, CheckCheckIcon, LogOutIcon, SearchIcon, SunIcon } from "lucide-react"
 import { DynamicIsland, DynamicIslandView } from "@/components/motion/dynamic-island"
 import {
@@ -65,7 +65,9 @@ import { printReceiptNow } from "@/lib/print/receipt"
 import { isNavActive, matchModule, matchNav, navForShell } from "@/lib/nav"
 import { categoryForBusiness } from "@/lib/retail-category"
 import { profileUpdatedEvent } from "@/lib/profile"
-import { rememberAccountReturn } from "@/lib/account-return"
+import { accountReturnHref, rememberAccountReturn } from "@/lib/account-return"
+import { useDeskPathname } from "@/components/preview/preview-mode"
+import { deskHref, deskPathname } from "@/lib/desk-path"
 import { resolveShell } from "@/lib/shell"
 import { useShellData } from "@/components/shell/shell-data"
 import { createClient } from "@/lib/supabase/client"
@@ -148,11 +150,17 @@ function initials(name: string) {
 }
 
 function sidebarHidden(pathname: string) {
-  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
-  return path === "/app" || path.startsWith("/app/setup")
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
+  return (
+    path === "/app" ||
+    path.startsWith("/app/setup") ||
+    path === "/app/account" ||
+    path.startsWith("/app/account/")
+  )
 }
 
 function HeaderAccount() {
+  const pathname = useDeskPathname()
   const router = useRouter()
   const { setTheme } = useTheme()
   const shell = useShellData()
@@ -176,7 +184,7 @@ function HeaderAccount() {
     async function load() {
       if (!shell.profile?.id) return
       const { data: profile } = await supabase
-        .from("profiles")
+        .from("profiles_directory")
         .select("display_name, email")
         .eq("id", shell.profile.id)
         .maybeSingle()
@@ -229,11 +237,11 @@ function HeaderAccount() {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem render={<Link href="/app/account" />}>
+          <DropdownMenuItem render={<Link href={deskHref("/app/account", pathname)} />}>
             <BadgeCheckIcon />
             Account
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link href="/app/account/settings" />}>
+          <DropdownMenuItem render={<Link href={deskHref("/app/account/settings?section=preferences", pathname)} />}>
             <BellIcon />
             Notifications
           </DropdownMenuItem>
@@ -389,7 +397,7 @@ function NoticeRow({ item, onRead }: { item: HeaderNotice; onRead: () => void })
 }
 
 function HeaderBreadcrumb() {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const shell = resolveShell(pathname)
   const shellData = useShellData()
   const category = categoryForBusiness(shell.businessId, shellData.businesses, shellData.business?.record)
@@ -400,7 +408,7 @@ function HeaderBreadcrumb() {
     .sort((a, b) => b.href.length - a.href.length)[0]
   const match = module ? null : matchNav(pathname, navForShell({ ...shell, retailCategory: category }))
 
-  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
   const homePath = Boolean(shell.businessId && path === `/app/${shell.businessId}`)
   const [homeCrumb, setHomeCrumb] = React.useState<{ slug: string; business: string } | null>(null)
   const crumb = homePath && homeCrumb?.slug === shell.businessId ? homeCrumb : null
@@ -415,7 +423,7 @@ function HeaderBreadcrumb() {
       <Breadcrumb>
         <BreadcrumbList>
           <BreadcrumbItem>
-            <BreadcrumbLink render={<Link href="/app" />}>Business portfolio</BreadcrumbLink>
+            <BreadcrumbLink render={<Link href={deskHref("/app", pathname)} />}>Business portfolio</BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem>
@@ -428,7 +436,7 @@ function HeaderBreadcrumb() {
 
   const section = module?.title ?? match?.section
   let page = moduleItem?.label ?? match?.label
-  const sectionHref = module?.items[0]?.href ?? match?.sectionHref ?? "/app"
+  const sectionHref = deskHref(module?.items[0]?.href ?? match?.sectionHref ?? "/app", pathname)
   if (shell.businessId && path === `/app/${shell.businessId}/procurement/new`) {
     page = "New draft order"
   }
@@ -444,7 +452,7 @@ function HeaderBreadcrumb() {
           {crumb ? (
             <>
               <BreadcrumbItem>
-                <BreadcrumbLink render={<Link href={`/app/${shell.businessId}`} />} className="max-w-40 truncate">
+                <BreadcrumbLink render={<Link href={deskHref(`/app/${shell.businessId}`, pathname)} />} className="max-w-40 truncate">
                   {crumb.business}
                 </BreadcrumbLink>
               </BreadcrumbItem>
@@ -495,9 +503,19 @@ function Mark({ className }: { className?: string }) {
   )
 }
 
+function subscribeAccountReturn() {
+  return () => {}
+}
+
+function serverAccountReturn() {
+  return "/app"
+}
+
 function backHref(pathname: string) {
-  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
-  if (path.startsWith("/app/setup")) return "/app"
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
+  if (path.startsWith("/app/setup")) return deskHref("/app", pathname)
+  if (path.startsWith("/app/account/")) return deskHref("/app/account", pathname)
+  if (path === "/app/account") return deskHref("/app", pathname)
   return null
 }
 
@@ -506,28 +524,30 @@ function destinations(pathname: string, retailCategory?: string | null) {
   const items = navForShell({ ...shell, retailCategory }).flatMap((section) =>
     section.items.map((item) => ({
       label: item.label,
-      href: item.href,
+      href: deskHref(item.href, pathname),
       group: section.title,
       keywords: [section.title, ...(section.keywords ?? [])],
     })),
   )
   if (shell.businessId) {
-    items.unshift({ label: "Portfolio", href: "/app", group: "Home", keywords: ["Home", "Portfolio"] })
-    items.push({ label: "Help", href: `/app/${shell.businessId}/help`, group: "Help", keywords: ["Help"] })
+    items.unshift({ label: "Portfolio", href: deskHref("/app", pathname), group: "Home", keywords: ["Home", "Portfolio"] })
+    items.push({ label: "Help", href: deskHref(`/app/${shell.businessId}/help`, pathname), group: "Help", keywords: ["Help"] })
   }
   return items
 }
 
 export function AppHeader() {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const router = useRouter()
   const shell = resolveShell(pathname)
   const notice = useIslandToast()
-  const home = shell.businessId ? `/app/${shell.businessId}` : "/app"
+  const home = deskHref(shell.businessId ? `/app/${shell.businessId}` : "/app", pathname)
   const [hover, setHover] = React.useState(false)
   const [feedbackOpen, setFeedbackOpen] = React.useState(false)
   const [feedback, setFeedback] = React.useState("")
-  const back = backHref(pathname)
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
+  const accountBack = React.useSyncExternalStore(subscribeAccountReturn, accountReturnHref, serverAccountReturn)
+  const back = path === "/app/account" ? deskHref(accountBack, pathname) : backHref(pathname)
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const searchRef = React.useRef<HTMLInputElement>(null)
@@ -554,7 +574,7 @@ export function AppHeader() {
     : []
   const hits = [
     ...pageHits.map((item) => ({ key: item.href, label: item.label, href: item.href, group: item.group })),
-    ...businessHits.map((business) => ({ key: business.slug, label: business.name, href: `/app/${business.slug}`, group: "Business" })),
+    ...businessHits.map((business) => ({ key: business.slug, label: business.name, href: deskHref(`/app/${business.slug}`, pathname), group: "Business" })),
   ]
   const [active, setActive] = React.useState(0)
   const card = useIslandCard()
@@ -677,7 +697,7 @@ export function AppHeader() {
       </div>
       <div className="flex shrink-0 items-center gap-1 px-3 sm:px-4">
         {shell.businessId ? (
-          <Button variant="outline" size="sm" className={`hidden h-8 md:inline-flex ${outlineControl}`} render={<Link href={`/app/${shell.businessId}/help`} />}>
+          <Button variant="outline" size="sm" className={`hidden h-8 md:inline-flex ${outlineControl}`} render={<Link href={deskHref(`/app/${shell.businessId}/help`, pathname)} />}>
             Help
           </Button>
         ) : null}

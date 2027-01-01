@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { useDeskPathname } from "@/components/preview/preview-mode"
 import {
   BoxesIcon,
   FrameIcon,
@@ -42,6 +42,7 @@ import {
 import { toast } from "@/components/ui/sonner"
 import { useShellData, useShellShortcuts } from "@/components/shell/shell-data"
 import { categoryForBusiness } from "@/lib/retail-category"
+import { deskHref, deskRoot } from "@/lib/desk-path"
 import { coreNav } from "@/lib/nav"
 import { createClient } from "@/lib/supabase/client"
 
@@ -75,7 +76,7 @@ function shortcutIcon(path: string) {
 }
 
 export function NavShortcuts({ businessKey }: { businessKey: string }) {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const { isMobile } = useSidebar()
   const seeded = useShellShortcuts(businessKey)
   const shellData = useShellData()
@@ -93,9 +94,10 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
   const visible = customized ? saved.filter((item) => item.path) : defaults
   const pages = coreNav(businessKey, category).flatMap((section) =>
     section.items.flatMap((item) => {
-      const prefix = `/app/${businessKey}/`
-      if (!item.href.startsWith(prefix)) return []
-      const path = item.href.slice(prefix.length)
+      const prefix = `${deskRoot(pathname)}/${businessKey}/`
+      const href = deskHref(item.href, pathname)
+      if (!href.startsWith(prefix)) return []
+      const path = href.slice(prefix.length)
       if (!path || visible.some((shortcut) => shortcut.path === path)) return []
       return [{ section: section.title, label: item.label, path }]
     }),
@@ -172,7 +174,7 @@ export function NavShortcuts({ businessKey }: { businessKey: string }) {
       <SidebarMenu className="gap-1">
         {visible.map((item) => (
           <SidebarMenuItem key={item.path}>
-            <SidebarMenuButton isActive={pathname === `/app/${businessKey}/${item.path}`} render={<Link href={`/app/${businessKey}/${item.path}`} />}>
+            <SidebarMenuButton isActive={pathname === `${deskRoot(pathname)}/${businessKey}/${item.path}`} render={<Link href={`${deskRoot(pathname)}/${businessKey}/${item.path}`} />}>
               {shortcutIcon(item.path)}
               <span>{item.label}</span>
             </SidebarMenuButton>

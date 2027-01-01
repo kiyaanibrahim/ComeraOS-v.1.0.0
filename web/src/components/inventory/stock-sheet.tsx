@@ -170,9 +170,13 @@ function dailySeries(onHand: number, movements: Movement[], timeZone: string) {
 async function profileNames(supabase: FlowClient, ids: string[]) {
   const unique = [...new Set(ids.filter(Boolean))]
   if (unique.length === 0) return new Map<string, string>()
-  const result = await supabase.from("profiles").select("id, display_name, email").in("id", unique)
+  const result = await supabase.from("profiles_directory").select("id, display_name, email").in("id", unique)
   if (result.error) throw new Error(result.error.message)
-  return new Map((result.data ?? []).map((row) => [row.id, row.display_name || row.email || "Staff"]))
+  return new Map(
+    (result.data ?? [])
+      .filter((row): row is typeof row & { id: string } => Boolean(row.id))
+      .map((row) => [row.id, row.display_name || row.email || "Staff"]),
+  )
 }
 
 async function loadStockDetail(

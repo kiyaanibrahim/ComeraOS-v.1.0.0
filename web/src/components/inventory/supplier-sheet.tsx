@@ -158,7 +158,7 @@ export function SupplierSheet({
     if (!supplier?.created_by) return
     let cancelled = false
     void supabase
-      .from("profiles")
+      .from("profiles_directory")
       .select("display_name, email")
       .eq("id", supplier.created_by)
       .maybeSingle()

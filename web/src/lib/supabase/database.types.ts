@@ -534,6 +534,42 @@ export type Database = {
           },
         ]
       }
+      business_currencies: {
+        Row: {
+          business_id: string
+          code: string
+          created_at: string
+          id: string
+          units_per_usd: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          code: string
+          created_at?: string
+          id?: string
+          units_per_usd?: number
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          code?: string
+          created_at?: string
+          id?: string
+          units_per_usd?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_currencies_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       business_members: {
         Row: {
           access_source: string
@@ -583,6 +619,39 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "roles"
             referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      business_origin_countries: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          name: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          name: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_origin_countries_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -3837,6 +3906,7 @@ export type Database = {
           id: string
           phone: string | null
           updated_at: string
+          visibility: string
         }
         ComputedFields: never
         Insert: {
@@ -3847,6 +3917,7 @@ export type Database = {
           id: string
           phone?: string | null
           updated_at?: string
+          visibility?: string
         }
         Update: {
           avatar_url?: string | null
@@ -3856,6 +3927,7 @@ export type Database = {
           id?: string
           phone?: string | null
           updated_at?: string
+          visibility?: string
         }
         Relationships: []
       }
@@ -4797,6 +4869,7 @@ export type Database = {
           shipment_id: string
           sku: string
           supplier_sku: string | null
+          supplier_unit_cost: number | null
           unit_cost: number
           unit_landing_cost: number
           unit_weight_grams: number
@@ -4822,6 +4895,7 @@ export type Database = {
           shipment_id: string
           sku: string
           supplier_sku?: string | null
+          supplier_unit_cost?: number | null
           unit_cost?: number
           unit_landing_cost?: number
           unit_weight_grams?: number
@@ -4846,6 +4920,7 @@ export type Database = {
           shipment_id?: string
           sku?: string
           supplier_sku?: string | null
+          supplier_unit_cost?: number | null
           unit_cost?: number
           unit_landing_cost?: number
           unit_weight_grams?: number
@@ -5560,6 +5635,474 @@ export type Database = {
           },
         ]
       }
+      storefront_articles: {
+        Row: {
+          blog_id: string
+          body: string
+          business_id: string
+          created_at: string
+          excerpt: string
+          handle: string
+          id: string
+          published: boolean
+          published_at: string | null
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          blog_id: string
+          body?: string
+          business_id: string
+          created_at?: string
+          excerpt?: string
+          handle: string
+          id?: string
+          published?: boolean
+          published_at?: string | null
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          blog_id?: string
+          body?: string
+          business_id?: string
+          created_at?: string
+          excerpt?: string
+          handle?: string
+          id?: string
+          published?: boolean
+          published_at?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_articles_blog_id_business_id_fkey"
+            columns: ["blog_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "storefront_blogs"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "storefront_articles_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_blogs: {
+        Row: {
+          business_id: string
+          created_at: string
+          handle: string
+          id: string
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          handle: string
+          id?: string
+          title: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          handle?: string
+          id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_blogs_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_campaigns: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          name: string
+          utm_campaign: string
+          utm_medium: string
+          utm_source: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          name: string
+          utm_campaign?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          name?: string
+          utm_campaign?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_campaigns_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_files: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          mime: string
+          name: string
+          path: string
+          size_bytes: number
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          mime?: string
+          name: string
+          path: string
+          size_bytes?: number
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          mime?: string
+          name?: string
+          path?: string
+          size_bytes?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_files_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_menu_items: {
+        Row: {
+          business_id: string
+          created_at: string
+          href: string
+          id: string
+          label: string
+          menu_id: string
+          parent_id: string | null
+          sort_order: number
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          href: string
+          id?: string
+          label: string
+          menu_id: string
+          parent_id?: string | null
+          sort_order?: number
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          href?: string
+          id?: string
+          label?: string
+          menu_id?: string
+          parent_id?: string | null
+          sort_order?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_menu_items_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "storefront_menu_items_menu_id_business_id_fkey"
+            columns: ["menu_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "storefront_menus"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "storefront_menu_items_parent_id_business_id_fkey"
+            columns: ["parent_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "storefront_menu_items"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      storefront_menus: {
+        Row: {
+          business_id: string
+          created_at: string
+          handle: string
+          id: string
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          handle: string
+          id?: string
+          title: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          handle?: string
+          id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_menus_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_pages: {
+        Row: {
+          body: string
+          business_id: string
+          created_at: string
+          handle: string
+          id: string
+          published: boolean
+          seo_description: string
+          seo_title: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          body?: string
+          business_id: string
+          created_at?: string
+          handle: string
+          id?: string
+          published?: boolean
+          seo_description?: string
+          seo_title?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          body?: string
+          business_id?: string
+          created_at?: string
+          handle?: string
+          id?: string
+          published?: boolean
+          seo_description?: string
+          seo_title?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_pages_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefront_sessions: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          path: string
+          referrer: string
+          storefront_id: string
+          utm_campaign: string
+          utm_medium: string
+          utm_source: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          path?: string
+          referrer?: string
+          storefront_id: string
+          utm_campaign?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          path?: string
+          referrer?: string
+          storefront_id?: string
+          utm_campaign?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_sessions_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "storefront_sessions_storefront_id_business_id_fkey"
+            columns: ["storefront_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "storefronts"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      storefront_themes: {
+        Row: {
+          business_id: string
+          catalog_theme_id: string | null
+          created_at: string
+          files: NonNullable<Json>
+          id: string
+          name: string
+          role: string
+          settings: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          catalog_theme_id?: string | null
+          created_at?: string
+          files?: NonNullable<Json>
+          id?: string
+          name: string
+          role?: string
+          settings?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          catalog_theme_id?: string | null
+          created_at?: string
+          files?: NonNullable<Json>
+          id?: string
+          name?: string
+          role?: string
+          settings?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefront_themes_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "storefront_themes_catalog_theme_id_fkey"
+            columns: ["catalog_theme_id"]
+            isOneToOne: false
+            referencedRelation: "theme_catalog"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      storefronts: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          password: string
+          published_theme_id: string | null
+          seo_description: string
+          seo_title: string
+          slug: string
+          status: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          password?: string
+          published_theme_id?: string | null
+          seo_description?: string
+          seo_title?: string
+          slug: string
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          password?: string
+          published_theme_id?: string | null
+          seo_description?: string
+          seo_title?: string
+          slug?: string
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "storefronts_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: true
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "storefronts_published_theme_id_business_id_fkey"
+            columns: ["published_theme_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "storefront_themes"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
       subscriptions: {
         Row: {
           business_id: string
@@ -5736,6 +6279,86 @@ export type Database = {
           },
         ]
       }
+      theme_catalog: {
+        Row: {
+          created_at: string
+          currency: string
+          description: string
+          files: NonNullable<Json>
+          id: string
+          name: string
+          preview: NonNullable<Json>
+          price: number
+          slug: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          currency?: string
+          description?: string
+          files?: NonNullable<Json>
+          id?: string
+          name: string
+          preview?: NonNullable<Json>
+          price?: number
+          slug: string
+        }
+        Update: {
+          created_at?: string
+          currency?: string
+          description?: string
+          files?: NonNullable<Json>
+          id?: string
+          name?: string
+          preview?: NonNullable<Json>
+          price?: number
+          slug?: string
+        }
+        Relationships: []
+      }
+      theme_purchases: {
+        Row: {
+          amount: number
+          business_id: string
+          catalog_theme_id: string
+          created_at: string
+          currency: string
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          business_id: string
+          catalog_theme_id: string
+          created_at?: string
+          currency?: string
+          id?: string
+        }
+        Update: {
+          amount?: number
+          business_id?: string
+          catalog_theme_id?: string
+          created_at?: string
+          currency?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "theme_purchases_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "theme_purchases_catalog_theme_id_fkey"
+            columns: ["catalog_theme_id"]
+            isOneToOne: false
+            referencedRelation: "theme_catalog"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       general_ledger: {
@@ -5771,11 +6394,29 @@ export type Database = {
           },
         ]
       }
+      profiles_directory: {
+        Row: {
+          avatar_url: string | null
+          created_at: string | null
+          display_name: string | null
+          email: string | null
+          id: string | null
+          phone: string | null
+          updated_at: string | null
+          visibility: string | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
     }
     Functions: {
       accept_quotation: {
         Args: { p_business_id: string; p_quotation_id: string }
         Returns: Json
+      }
+      acquire_storefront_theme: {
+        Args: { p_business_id: string; p_catalog_theme_id: string }
+        Returns: string
       }
       add_bank_statement_line: {
         Args: {
@@ -6030,7 +6671,7 @@ export type Database = {
         }
         Returns: undefined
       }
-      convert_shipment_draft: {
+      convert_purchase_order: {
         Args: { p_shipment_id: string }
         Returns: undefined
       }
@@ -6182,7 +6823,7 @@ export type Database = {
       }
       delete_business: { Args: { p_business_id: string }; Returns: undefined }
       delete_company: { Args: { p_company_id: string }; Returns: undefined }
-      delete_shipment_draft: {
+      delete_purchase_order: {
         Args: { p_shipment_id: string }
         Returns: undefined
       }
@@ -6199,6 +6840,7 @@ export type Database = {
         Args: { p_business_id: string; p_employee_id: string }
         Returns: undefined
       }
+      ensure_storefront: { Args: { p_business_id: string }; Returns: Json }
       finish_stock_count: { Args: { p_count_id: string }; Returns: undefined }
       force_close_register_session: {
         Args: { p_business_id: string; p_session_id: string }
@@ -6219,6 +6861,14 @@ export type Database = {
       home_snapshot: {
         Args: { p_business_id: string; p_location_id?: string }
         Returns: Json
+      }
+      import_storefront_theme: {
+        Args: { p_business_id: string; p_files: Json; p_name: string }
+        Returns: string
+      }
+      install_storefront_theme: {
+        Args: { p_business_id: string; p_catalog_theme_id: string }
+        Returns: string
       }
       manageable_staff: {
         Args: { p_company_id: string }
@@ -6273,9 +6923,25 @@ export type Database = {
         }
         Returns: string
       }
+      place_storefront_order: {
+        Args: {
+          p_lines: Json
+          p_name: string
+          p_notes?: string
+          p_phone: string
+          p_slug: string
+          p_utm_campaign?: string
+          p_utm_source?: string
+        }
+        Returns: Json
+      }
       portfolio_snapshot: { Args: Record<PropertyKey, never>; Returns: Json }
       post_stock_adjustment: {
         Args: { p_adjustment_id: string }
+        Returns: undefined
+      }
+      publish_storefront_theme: {
+        Args: { p_business_id: string; p_theme_id: string }
         Returns: undefined
       }
       receive_shipment: {
@@ -6325,6 +6991,17 @@ export type Database = {
         }
         Returns: string
       }
+      record_storefront_session: {
+        Args: {
+          p_path: string
+          p_referrer?: string
+          p_slug: string
+          p_utm_campaign?: string
+          p_utm_medium?: string
+          p_utm_source?: string
+        }
+        Returns: undefined
+      }
       reopen_shipment_duty: {
         Args: { p_shipment_id: string }
         Returns: undefined
@@ -6362,18 +7039,7 @@ export type Database = {
         Args: { p_business_id: string; p_payload: Json }
         Returns: Json
       }
-      save_shipment_actuals: {
-        Args: {
-          p_batch_references: Json
-          p_chargeable_weight_kg?: number
-          p_charges: Json
-          p_freight_per_kg?: number
-          p_package_count: number
-          p_shipment_id: string
-        }
-        Returns: undefined
-      }
-      save_shipment_draft: {
+      save_purchase_order: {
         Args: {
           p_allocation_method?: string
           p_business_id: string
@@ -6397,6 +7063,17 @@ export type Database = {
         }
         Returns: string
       }
+      save_shipment_actuals: {
+        Args: {
+          p_batch_references: Json
+          p_chargeable_weight_kg?: number
+          p_charges: Json
+          p_freight_per_kg?: number
+          p_package_count: number
+          p_shipment_id: string
+        }
+        Returns: undefined
+      }
       save_shipment_duty: {
         Args: { p_confirm?: boolean; p_duty: Json; p_shipment_id: string }
         Returns: number
@@ -6417,6 +7094,10 @@ export type Database = {
         Args: { p_note?: string; p_shipment_id: string; p_status: string }
         Returns: undefined
       }
+      storefront_load: {
+        Args: { p_password?: string; p_preview?: boolean; p_slug: string }
+        Returns: Json
+      }
       sync_company_directory: {
         Args: { p_company_id: string }
         Returns: undefined
@@ -6425,6 +7106,8 @@ export type Database = {
         Args: { p_business_id: string; p_register_id: string }
         Returns: Json
       }
+      theme_marketplace: { Args: Record<PropertyKey, never>; Returns: Json }
+      theme_marketplace_theme: { Args: { p_slug: string }; Returns: Json }
       transfer_inventory: {
         Args: {
           p_business_id: string

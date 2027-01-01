@@ -1,3 +1,5 @@
+import { deskPathname, deskRoot } from "@/lib/desk-path"
+
 export type ShellLayer =
   | "businesses"
   | "home"
@@ -9,7 +11,7 @@ export function resolveShell(pathname: string): {
   layer: ShellLayer
   businessId: string | null
 } {
-  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
 
   if (path === "/app") {
     return { layer: "businesses", businessId: null }
@@ -34,10 +36,11 @@ export function resolveShell(pathname: string): {
 }
 
 export function withBusiness(pathname: string, fromId: string, toId: string) {
-  const prefix = `/app/${fromId}`
-  if (pathname === prefix) return `/app/${toId}`
+  const root = deskRoot(pathname)
+  const prefix = `${root}/${fromId}`
+  if (pathname === prefix) return `${root}/${toId}`
   if (pathname.startsWith(`${prefix}/`)) {
-    return `/app/${toId}${pathname.slice(prefix.length)}`
+    return `${root}/${toId}${pathname.slice(prefix.length)}`
   }
-  return `/app/${toId}`
+  return `${root}/${toId}`
 }

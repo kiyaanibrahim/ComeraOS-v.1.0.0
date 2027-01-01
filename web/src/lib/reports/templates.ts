@@ -160,7 +160,7 @@ async function lookups(supabase: Client, businessId: string) {
   const userIds = [...new Set(members.map((row) => row.user_id))]
   const profiles =
     userIds.length > 0
-      ? await supabase.from("profiles").select("id, display_name, email").in("id", userIds)
+      ? await supabase.from("profiles_directory").select("id, display_name, email").in("id", userIds)
       : { data: [] as { id: string; display_name: string; email: string | null }[] }
   return {
     products: new Map(products.map((row) => [row.id, row])),

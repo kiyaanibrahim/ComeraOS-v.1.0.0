@@ -8,6 +8,7 @@ import { StaffDesk } from "@/components/analytics/staff-desk"
 import { SummaryDesk, type AnalyticsSummary } from "@/components/analytics/summary-desk"
 import { analyticsArgs, loadAnalyticsContext } from "@/lib/analytics-load"
 import type { AnalyticsSearch } from "@/lib/analytics-range"
+import { previewDeskRoot } from "@/lib/preview/request"
 import { createClient } from "@/lib/supabase/server"
 
 export type AnalyticsView =
@@ -178,7 +179,7 @@ export async function AnalyticsScreen({
         rows={rankedRows(rankedRes.data)}
         mix={mix}
         currency={context.currency}
-        crmBase={`/app/${context.slug}/crm`}
+        crmBase={`${await previewDeskRoot()}/${context.slug}/crm`}
       />,
     )
   }

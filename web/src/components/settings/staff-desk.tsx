@@ -98,7 +98,7 @@ export function StaffDesk({ businessKey }: { businessKey: string }) {
     const profiles =
       ids.length === 0
         ? { data: [], error: null }
-        : await supabase.from("profiles").select("id, display_name, email").in("id", ids)
+        : await supabase.from("profiles_directory").select("id, display_name, email").in("id", ids)
     if (profiles.error) {
       toast.error(profiles.error.message)
       return

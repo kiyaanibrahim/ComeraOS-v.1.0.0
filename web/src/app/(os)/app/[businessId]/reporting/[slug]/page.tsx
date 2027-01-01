@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation"
 
-import { reportBySlug, reportsHref } from "@/lib/reports/catalog"
+import { previewDeskRoot } from "@/lib/preview/request"
+import { reportBySlug } from "@/lib/reports/catalog"
 
 export default async function Page({
   params,
@@ -8,6 +9,8 @@ export default async function Page({
   params: Promise<{ businessId: string; slug: string }>
 }) {
   const { businessId, slug } = await params
-  if (!reportBySlug.has(slug)) redirect(reportsHref(businessId))
-  redirect(`${reportsHref(businessId)}?report=${encodeURIComponent(slug)}`)
+  const root = await previewDeskRoot()
+  const href = `${root}/${businessId}/reporting`
+  if (!reportBySlug.has(slug)) redirect(href)
+  redirect(`${href}?report=${encodeURIComponent(slug)}`)
 }

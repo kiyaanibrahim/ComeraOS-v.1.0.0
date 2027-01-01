@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Suspense } from "react"
-import { usePathname, useRouter } from "next/navigation"
+import { useRouter } from "next/navigation"
 
 import { LayerSwitcher } from "@/components/team-switcher"
 import { NavMain } from "@/components/nav-main"
@@ -21,6 +21,8 @@ import { useShellData } from "@/components/shell/shell-data"
 import { EXTENSIONS_CHANGED, extensionModules, matchModule, moduleByTitle, navForShell } from "@/lib/nav"
 import { categoryForBusiness } from "@/lib/retail-category"
 import { accountReturnHref } from "@/lib/account-return"
+import { useDeskPathname } from "@/components/preview/preview-mode"
+import { deskHref, deskPathname } from "@/lib/desk-path"
 import { resolveShell } from "@/lib/shell"
 import type { BusinessShellData } from "@/lib/shell-data"
 import { createClient } from "@/lib/supabase/client"
@@ -34,6 +36,7 @@ import {
   LayoutGridIcon,
   PieChartIcon,
   PuzzleIcon,
+  MegaphoneIcon,
   ScrollTextIcon,
   Settings2Icon,
   ShieldIcon,
@@ -48,6 +51,7 @@ const sectionIcons: Record<string, LucideIcon> = {
   Procurement: TruckIcon,
   Products: PackageIcon,
   Inventory: BoxesIcon,
+  Marketing: MegaphoneIcon,
   Financials: LandmarkIcon,
   Analytics: PieChartIcon,
   Reports: ScrollTextIcon,
@@ -82,7 +86,7 @@ function SidebarNavFallback() {
 }
 
 function SidebarNav() {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const router = useRouter()
   const shell = resolveShell(pathname)
   const shellData = useShellData()
@@ -171,7 +175,7 @@ function SidebarNav() {
     setPane({ title })
     if (title === "Products" || title === "Inventory") {
       const href = moduleByTitle(shell.businessId, title, category)?.items[0]?.href
-      if (href) router.push(href)
+      if (href) router.push(deskHref(href, pathname))
     }
   }
 
@@ -189,7 +193,10 @@ function SidebarNav() {
   const navMain = mainSections.map((section) => {
     const Icon = sectionIcons[section.title] ?? Settings2Icon
     const dedicated =
-      section.title === "Point of Sale" || section.title === "Products" || section.title === "Inventory"
+      section.title === "Point of Sale" ||
+      section.title === "Products" ||
+      section.title === "Inventory" ||
+      section.title === "Marketing"
     const direct =
       section.title === "Home" ||
       section.title === "Customers" ||
@@ -198,7 +205,7 @@ function SidebarNav() {
     const dropdown = !direct && !dedicated
     return {
       title: section.title,
-      url: section.items[0]?.href ?? "#",
+      url: deskHref(section.items[0]?.href ?? "#", pathname),
       icon: <Icon />,
       drill: dedicated,
       isActive:
@@ -209,7 +216,7 @@ function SidebarNav() {
       items: dropdown
         ? section.items.map((item) => ({
             title: item.label,
-            url: item.href,
+            url: deskHref(item.href, pathname),
           }))
         : undefined,
     }
@@ -222,7 +229,7 @@ function SidebarNav() {
     const drills = module.drill !== false
     return {
       title: module.title,
-      url: module.items[0]?.href ?? "#",
+      url: deskHref(module.items[0]?.href ?? "#", pathname),
       icon: <Icon />,
       drill: drills,
       isActive: routeModule?.title === module.title,
@@ -269,7 +276,7 @@ function SidebarNav() {
               items={[
                 {
                   title: "Apps",
-                  url: `/app/${shell.businessId}/apps`,
+                  url: deskHref(`/app/${shell.businessId}/apps`, pathname),
                   icon: <LayoutGridIcon />,
                   isActive: routeModule?.id === "apps",
                 },
@@ -281,7 +288,7 @@ function SidebarNav() {
               items={[
                 {
                   title: settingsSection.title,
-                  url: settingsSection.items[0]?.href ?? "#",
+                  url: deskHref(settingsSection.items[0]?.href ?? "#", pathname),
                   icon: <Settings2Icon />,
                   drill: true,
                   isActive: routeModule?.id === "settings",
@@ -297,9 +304,16 @@ function SidebarNav() {
 }
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const pathname = usePathname()
-  const path = pathname.split("?")[0]?.replace(/\/$/, "") || "/"
-  if (path === "/app" || path.startsWith("/app/setup")) return null
+  const pathname = useDeskPathname()
+  const path = deskPathname(pathname).split("?")[0]?.replace(/\/$/, "") || "/"
+  if (
+    path === "/app" ||
+    path.startsWith("/app/setup") ||
+    path === "/app/account" ||
+    path.startsWith("/app/account/")
+  ) {
+    return null
+  }
   return (
     <Sidebar collapsible="icon" {...props}>
       <Suspense fallback={<SidebarNavFallback />}>

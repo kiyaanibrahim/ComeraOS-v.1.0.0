@@ -1,3 +1,4 @@
+import { deskPathname } from "@/lib/desk-path"
 import { capabilitiesFor } from "@/lib/retail-category"
 import type { ShellLayer } from "@/lib/shell"
 
@@ -73,10 +74,8 @@ export const accountNav: NavSection[] = [
   {
     title: "Account",
     items: [
-      { label: "Profile Overview", href: "/app/account" },
-      { label: "Personal Information", href: "/app/account/personal" },
-      { label: "Security & Privacy", href: "/app/account/security" },
-      { label: "Account Settings", href: "/app/account/settings" },
+      { label: "Profile", href: "/app/account" },
+      { label: "Account", href: "/app/account/settings" },
     ],
   },
 ]
@@ -97,15 +96,15 @@ function pathOnly(value: string) {
 }
 
 export function isNavActive(pathname: string, href: string, hrefs: string[]) {
-  const path = pathOnly(pathname)
-  const target = pathOnly(href)
+  const path = pathOnly(deskPathname(pathname))
+  const target = pathOnly(deskPathname(href))
   if (path === target) return true
   if (/\/procurement\/new$/.test(path) && /\/procurement\/drafts$/.test(target)) return true
   if (/\/procurement\/new$/.test(path) && /\/procurement$/.test(target)) return false
   if (/^\/app\/[^/]+$/.test(target)) return false
   if (!path.startsWith(`${target}/`)) return false
   return !hrefs.some((other) => {
-    const candidate = pathOnly(other)
+    const candidate = pathOnly(deskPathname(other))
     if (candidate.length <= target.length) return false
     return path === candidate || path.startsWith(`${candidate}/`)
   })
@@ -171,6 +170,26 @@ function businessModules(businessId: string, retailCategory?: string | null): Na
         { label: "Adjustments", href: `${base}/inventory/adjustments` },
         { label: "Transfers", href: `${base}/inventory/transfers` },
         ...(batches ? [{ label: "Batches", href: `${base}/batches` }] : []),
+      ],
+    },
+    {
+      id: "marketing",
+      title: "Marketing",
+      keywords: ["marketing", "storefront", "theme", "cms", "website", "campaigns"],
+      drill: true,
+      backHref: base,
+      roots: [`${base}/marketing`],
+      items: [
+        { label: "Overview", href: `${base}/marketing` },
+        { label: "Your themes", href: `${base}/marketing/themes` },
+        { label: "Customize", href: `${base}/marketing/editor` },
+        { label: "Pages", href: `${base}/marketing/pages` },
+        { label: "Blog posts", href: `${base}/marketing/blog` },
+        { label: "Navigation", href: `${base}/marketing/navigation` },
+        { label: "Files", href: `${base}/marketing/files` },
+        { label: "Analytics", href: `${base}/marketing/analytics` },
+        { label: "Campaigns", href: `${base}/marketing/campaigns` },
+        { label: "Preferences", href: `${base}/marketing/preferences` },
       ],
     },
     {
@@ -273,6 +292,7 @@ export function floorApps(businessId: string, retailCategory?: string | null): F
       detail: capabilitiesFor(retailCategory).batches ? "On-hand stock and batches." : "On-hand stock.",
       keys: null,
     },
+    { id: "marketing", title: "Marketing", href: `${base}/marketing`, detail: "Storefront, CMS, and online sales.", keys: null },
     { id: "settings", title: "Settings", href: `${base}/settings`, detail: "Config, taxes, staff, and registers.", keys: null },
   ]
   const optional = extensionModules(businessId).map((module) => ({
@@ -347,7 +367,7 @@ export function moduleByTitle(businessId: string | null, title: string, retailCa
 }
 
 export function matchModule(pathname: string, businessId: string | null, retailCategory?: string | null) {
-  const path = pathOnly(pathname)
+  const path = pathOnly(deskPathname(pathname))
   const modules = [...(businessId ? matchedModules(businessId, retailCategory) : []), ...platformModules()]
   let match: { module: NavModule; length: number } | null = null
   for (const module of modules) {

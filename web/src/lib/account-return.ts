@@ -16,6 +16,7 @@ export function rememberAccountReturn(pathname: string) {
 }
 
 export function accountReturnHref() {
+  if (typeof window === "undefined") return "/app"
   const stored = sessionStorage.getItem(key)
   if (!stored || !stored.startsWith("/") || stored.startsWith("//") || isAccountPath(stored)) return "/app"
   return stored

@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { useDeskPathname } from "@/components/preview/preview-mode"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/sidebar"
 import { type Business } from "@/lib/businesses"
 import { useShellData } from "@/components/shell/shell-data"
+import { deskHref } from "@/lib/desk-path"
 import { withBusiness, type ShellLayer } from "@/lib/shell"
 import {
   ChevronsUpDownIcon,
@@ -56,8 +57,8 @@ export function LayerSwitcher({
         <SidebarMenuItem>
           <SidebarMenuButton
             size="lg"
-            isActive={pathname === "/app"}
-            render={<Link href="/app" />}
+            isActive={pathname === "/app" || pathname === "/preview"}
+            render={<Link href={deskHref("/app", pathname)} />}
           >
             <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
               <GalleryVerticalEndIcon />
@@ -152,12 +153,12 @@ function SwitcherMenu({
   return (
     <>
       <DropdownMenuGroup>
-        <DropdownMenuItem render={<Link href="/app" />}>
+        <DropdownMenuItem render={<Link href={deskHref("/app", pathname)} />}>
           <GalleryVerticalEndIcon />
           Business portfolio
         </DropdownMenuItem>
         {layer === "settings" && business ? (
-          <DropdownMenuItem render={<Link href={`/app/${business.id}`} />}>
+          <DropdownMenuItem render={<Link href={deskHref(`/app/${business.id}`, pathname)} />}>
             <LayoutDashboardIcon />
             Back to business
           </DropdownMenuItem>
@@ -183,7 +184,7 @@ function SwitcherMenu({
 }
 
 export function HomeBusinessSwitcher({ businessKey }: { businessKey: string }) {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const listed = useShellData().businesses
   const business = listed.find((item) => item.id === businessKey) ?? null
   const title = business?.name ?? "Business"
