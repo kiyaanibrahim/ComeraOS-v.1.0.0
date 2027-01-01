@@ -40,7 +40,7 @@ export async function loadReportsDesk(businessKey: string, search: ReportSearch 
   const userIds = [...new Set((members.data ?? []).map((row) => row.user_id))]
   const profiles =
     userIds.length > 0
-      ? await supabase.from("profiles").select("id, display_name, email").in("id", userIds)
+      ? await supabase.from("profiles_directory").select("id, display_name, email").in("id", userIds)
       : { data: [] as { id: string; display_name: string; email: string | null }[] }
 
   const changeTypes = [...new Set((movements.data ?? []).map((row) => row.reason).filter(Boolean))].sort()
@@ -57,10 +57,12 @@ export async function loadReportsDesk(businessKey: string, search: ReportSearch 
     brands: brands.data ?? [],
     suppliers: suppliers.data ?? [],
     customers: customers.data ?? [],
-    users: (profiles.data ?? []).map((row) => ({
-      id: row.id,
-      name: row.display_name || row.email || "User",
-    })),
+    users: (profiles.data ?? [])
+      .filter((row): row is typeof row & { id: string } => Boolean(row.id))
+      .map((row) => ({
+        id: row.id,
+        name: row.display_name || row.email || "User",
+      })),
     changeTypes,
     purchaseStatuses,
   }

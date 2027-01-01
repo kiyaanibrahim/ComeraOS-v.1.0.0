@@ -3,8 +3,6 @@ import Link from "next/link"
 
 import { SiteHeader } from "@/components/landing/site-header"
 
-import "./landing.css"
-
 export function MarketingPage({
   deskHref = null,
   title,
@@ -20,7 +18,7 @@ export function MarketingPage({
   return (
     <div className="overflow-x-clip bg-background text-foreground">
       <SiteHeader deskHref={deskHref} />
-      <main className="px-5 pb-20 pt-32">
+      <main className="px-5 pb-20 pt-16 sm:pt-20">
         <div className="mx-auto max-w-3xl">
           <h1 className="text-4xl font-medium tracking-tight text-balance sm:text-5xl">{title}</h1>
           <p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground">{body}</p>

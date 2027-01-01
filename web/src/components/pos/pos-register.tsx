@@ -188,7 +188,7 @@ function RegisterDesk({ business, supabase }: { business: BusinessRecord; supaba
         .eq("business_id", business.id)
         .in("register_session_id", sessionIds),
       openerIds.length
-        ? supabase.from("profiles").select("id, display_name, email").in("id", openerIds)
+        ? supabase.from("profiles_directory").select("id, display_name, email").in("id", openerIds)
         : Promise.resolve({ data: [] as { id: string; display_name: string | null; email: string | null }[], error: null }),
     ])
     if (paymentRes.error) toast.error(paymentRes.error.message)

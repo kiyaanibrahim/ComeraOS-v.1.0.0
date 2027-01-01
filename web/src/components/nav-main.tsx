@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { useDeskPathname } from "@/components/preview/preview-mode"
 
 import {
   Collapsible,
@@ -68,7 +68,7 @@ function NavMainItem({
     }[]
   }
 }) {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const hrefs = item.items?.map((subItem) => subItem.url) ?? []
   const sectionActive = item.items?.some((subItem) => isNavActive(pathname, subItem.url, hrefs)) ?? false
   const [open, setOpen] = React.useState(sectionActive || Boolean(item.isActive))

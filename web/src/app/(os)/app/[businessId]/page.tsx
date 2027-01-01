@@ -16,6 +16,7 @@ import {
 } from "@/lib/home-analytics"
 import { defaultHomeWidgets, parseHomeWidgets, type HomeWidgetPlacement } from "@/lib/home-widgets"
 import { loadVisibleBusiness } from "@/lib/load-business"
+import { previewDeskRoot } from "@/lib/preview/request"
 import { createClient } from "@/lib/supabase/server"
 import { DashboardSkeleton } from "@/components/ui/skeleton"
 
@@ -169,6 +170,7 @@ function emptySnapshot(input: {
 
 async function loadSnapshot(slug: string, locationId: string | null): Promise<HomeSnapshot | null> {
   const supabase = await createClient()
+  const root = await previewDeskRoot()
   const [lookup, user] = await Promise.all([
     supabase.from("businesses").select("id, currency, timezone").eq("slug", slug).maybeSingle(),
     supabase.auth.getClaims(),
@@ -232,7 +234,7 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
     greeting,
     dateLine,
     currency: payload.currency || row.currency || "MVR",
-    base: `/app/${slug}`,
+    base: `${root}/${slug}`,
     businessId: row.id,
     widgets,
     layoutSaved,
@@ -259,11 +261,11 @@ async function loadSnapshot(slug: string, locationId: string | null): Promise<Ho
     greeting,
     dateLine,
     currency: payload.currency || row.currency || "MVR",
-    base: `/app/${slug}`,
+    base: `${root}/${slug}`,
     businessId: row.id,
     widgets,
     layoutSaved,
-    analyticsHref: `/app/${slug}/analytics`,
+    analyticsHref: `${root}/${slug}/analytics`,
     places: placeRows,
     selectedLocation: selected,
     net: {

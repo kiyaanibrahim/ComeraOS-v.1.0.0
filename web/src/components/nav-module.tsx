@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import {
   BoxesIcon,
   Building2Icon,
@@ -40,6 +40,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+import { useDeskPathname } from "@/components/preview/preview-mode"
+import { deskHref } from "@/lib/desk-path"
 import { isNavActive, type NavModule } from "@/lib/nav"
 
 const itemIcons: Record<string, LucideIcon> = {
@@ -70,6 +72,15 @@ const itemIcons: Record<string, LucideIcon> = {
   Hourly: TimerIcon,
   Reporting: ScrollTextIcon,
   Overview: LayoutDashboardIcon,
+  Themes: LayoutGridIcon,
+  "Your themes": LayoutGridIcon,
+  Customize: Settings2Icon,
+  Pages: FileTextIcon,
+  "Blog posts": ScrollTextIcon,
+  Navigation: GlobeIcon,
+  Files: FileTextIcon,
+  Campaigns: GlobeIcon,
+  Preferences: Settings2Icon,
   "Business config": Building2Icon,
   Locations: MapPinIcon,
   Registers: MonitorIcon,
@@ -84,10 +95,8 @@ const itemIcons: Record<string, LucideIcon> = {
   Health: HeartPulseIcon,
   Audit: ShieldIcon,
   Users: UsersIcon,
-  "Profile Overview": UserRoundIcon,
-  "Personal Information": UserRoundIcon,
-  "Security & Privacy": ShieldIcon,
-  "Account Settings": Settings2Icon,
+  Profile: UserRoundIcon,
+  Account: Settings2Icon,
 }
 
 function analyticsHref(href: string, pathname: string, search: string) {
@@ -96,7 +105,7 @@ function analyticsHref(href: string, pathname: string, search: string) {
 }
 
 export function NavModule({ module, onBack }: { module: NavModule; onBack: () => void }) {
-  const pathname = usePathname()
+  const pathname = useDeskPathname()
   const searchParams = useSearchParams()
   const search = searchParams.toString()
   const hrefs = module.items.map((item) => item.href)
@@ -124,7 +133,7 @@ export function NavModule({ module, onBack }: { module: NavModule; onBack: () =>
               <SidebarMenuButton
                 tooltip={item.label}
                 isActive={isNavActive(pathname, item.href, hrefs)}
-                render={<Link href={analyticsHref(item.href, pathname, search)} />}
+                render={<Link href={deskHref(analyticsHref(item.href, pathname, search), pathname)} />}
               >
                 <Icon />
                 <span>{item.label}</span>

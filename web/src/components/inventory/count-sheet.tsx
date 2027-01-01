@@ -70,7 +70,7 @@ async function loadCount(supabase: FlowClient, businessId: string, id: string): 
       ? supabase.from("products").select("id, name, sku").in("id", productIds)
       : Promise.resolve({ data: [], error: null }),
     count.created_by
-      ? supabase.from("profiles").select("display_name, email").eq("id", count.created_by).maybeSingle()
+      ? supabase.from("profiles_directory").select("display_name, email").eq("id", count.created_by).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ])
   const error = productRes.error || profileRes.error

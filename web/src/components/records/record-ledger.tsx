@@ -619,20 +619,22 @@ async function loadLedger(title: string, supabase: FlowClient, businessId: strin
   }
   if (title === "Users") {
     const { data, error, count } = await supabase
-      .from("profiles")
+      .from("profiles_directory")
       .select("id, display_name, email, created_at", { count: "exact" })
       .order("created_at", { ascending: false })
     if (error) throw new Error(error.message)
     return {
       total: count ?? 0,
       rows: shape(
-        (data ?? []).map((row) => ({
-          id: row.id,
-          reference: row.display_name || row.email || "User",
-          status: "active",
-          amount: null,
-          when: row.created_at,
-        })),
+        (data ?? [])
+          .filter((row): row is typeof row & { id: string } => Boolean(row.id))
+          .map((row) => ({
+            id: row.id,
+            reference: row.display_name || row.email || "User",
+            status: "active",
+            amount: null,
+            when: row.created_at,
+          })),
         currency,
       ),
     }

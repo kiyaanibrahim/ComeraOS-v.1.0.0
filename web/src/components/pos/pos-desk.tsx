@@ -33,6 +33,8 @@ import { availableCredit, roundMoney } from "@/lib/credit"
 import { money, quantity } from "@/lib/flow/format"
 import { addressLine, defaultThermalOptions, parseThermalOptions, paymentLabel, saleReceipt, type ThermalOptions } from "@/lib/print/receipt"
 import { callRpc } from "@/lib/flow/rpc"
+import { useDeskPathname } from "@/components/preview/preview-mode"
+import { deskHref } from "@/lib/desk-path"
 import { parseImeis } from "@/lib/imei"
 import { findByCode, overlayOpen, useScanner } from "@/lib/scan"
 import type { BusinessRecord, FlowClient } from "@/lib/flow/use-business"
@@ -201,6 +203,7 @@ function Desk({
   supabase: FlowClient
   initial: PosCatalog | null
 }) {
+  const pathname = useDeskPathname()
   const [products, setProducts] = useState<ProductRow[]>(initial?.products ?? [])
   const [imeis, setImeis] = useState<ImeiRow[]>(initial?.imeis ?? [])
   const [batches, setBatches] = useState<BatchRow[]>(initial?.batches ?? [])
@@ -1581,7 +1584,7 @@ function Desk({
                 </SelectContent>
               </Select>
             ) : (
-              <Button nativeButton={false} variant="outline" render={<Link href={`/app/${businessKey}/pos/register`} />}>
+              <Button nativeButton={false} variant="outline" render={<Link href={deskHref(`/app/${businessKey}/pos/register`, pathname)} />}>
                 Add a register
               </Button>
             )}
@@ -1827,7 +1830,7 @@ function Desk({
             {selectedCustomer ? (
               <div className="flex items-start gap-2 rounded-lg border px-3 py-2">
                 <Link
-                  href={`/app/${businessKey}/crm/${selectedCustomer.id}`}
+                  href={deskHref(`/app/${businessKey}/crm/${selectedCustomer.id}`, pathname)}
                   className="min-w-0 flex-1 rounded-md text-sm hover:bg-muted"
                 >
                   <p className="font-medium">{selectedCustomer.name}</p>
@@ -2051,7 +2054,7 @@ function Desk({
               </Button>
             </div>
           ) : (
-            <Button nativeButton={false} size="lg" render={<Link href={`/app/${businessKey}/pos/register`} />}>
+            <Button nativeButton={false} size="lg" render={<Link href={deskHref(`/app/${businessKey}/pos/register`, pathname)} />}>
               Open register
             </Button>
           )}

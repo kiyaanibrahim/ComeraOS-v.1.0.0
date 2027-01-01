@@ -34,7 +34,7 @@ export async function loadOsShell(): Promise<OsShellData> {
   const email = typeof claims?.claims?.email === "string" ? claims.claims.email : ""
   const [profileResult, businessResult] = await Promise.all([
     userId
-      ? supabase.from("profiles").select("display_name, email, phone").eq("id", userId).maybeSingle()
+      ? supabase.from("profiles_directory").select("display_name, email, phone").eq("id", userId).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase.from("businesses").select("name, slug, company_id, retail_category, companies(name)").order("name"),
   ])

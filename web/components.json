@@ -29,6 +29,7 @@
         "Authorization": "Bearer ${SKIPER_LICENSE_KEY}"
       }
     },
-    "@beui": "https://beui.dev/r/{name}.json"
+    "@beui": "https://beui.dev/r/{name}.json",
+    "@aceternity": "https://ui.aceternity.com/registry/{name}.json"
   }
 }

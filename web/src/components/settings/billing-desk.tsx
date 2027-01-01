@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/sonner"
 import { useBusiness } from "@/lib/flow/use-business"
+import { formatPhoneDisplay } from "@/lib/phone"
 import { cn } from "@/lib/utils"
 
 type Plan = {
@@ -128,7 +129,7 @@ export function BillingDesk({ businessKey }: { businessKey: string }) {
         .eq("business_id", business.id)
         .order("created_at", { ascending: false }),
       user
-        ? supabase.from("profiles").select("email, phone").eq("id", user.id).maybeSingle()
+        ? supabase.from("profiles_directory").select("email, phone").eq("id", user.id).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
     ])
     if (planResult.error || subscriptionResult.error || invoiceResult.error) {
@@ -233,7 +234,7 @@ export function BillingDesk({ businessKey }: { businessKey: string }) {
             </Detail>
             <Detail label="Bill to">{business?.name ?? "—"}</Detail>
             <Detail label="Billing email">{contact.email ?? "—"}</Detail>
-            <Detail label="Billing mobile">{contact.phone ?? "—"}</Detail>
+            <Detail label="Billing mobile">{formatPhoneDisplay(contact.phone) || "—"}</Detail>
             <Detail label="Charge type">Invoice will be emailed</Detail>
           </dl>
         </div>

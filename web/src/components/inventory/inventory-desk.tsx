@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useDeskPathname } from "@/components/preview/preview-mode"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ColumnDef } from "@tanstack/react-table"
 import { ChevronRight, ImageIcon, MoreHorizontal } from "lucide-react"
@@ -38,6 +39,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/sonner"
 import { useCanManage } from "@/lib/access"
+import { deskHref } from "@/lib/desk-path"
 import { money, quantity } from "@/lib/flow/format"
 import { formatInZone } from "@/lib/zoned-time"
 import { callRpc } from "@/lib/flow/rpc"
@@ -108,6 +110,7 @@ export function InventoryDesk({
   businessKey: string
   initial?: InventoryCatalog | null
 }) {
+  const pathname = useDeskPathname()
   return (
     <FlowFrame
       businessKey={businessKey}
@@ -115,10 +118,10 @@ export function InventoryDesk({
       description="On-hand quantity by location."
       aside={
         <div className="flex flex-wrap gap-2">
-          <Button nativeButton={false} variant="outline" render={<Link href={`/app/${businessKey}/inventory/transfers`} />}>
+          <Button nativeButton={false} variant="outline" render={<Link href={deskHref(`/app/${businessKey}/inventory/transfers`, pathname)} />}>
             Transfer stock
           </Button>
-          <Button nativeButton={false} render={<Link href={`/app/${businessKey}/inventory/transfers?receive=1`} />}>
+          <Button nativeButton={false} render={<Link href={deskHref(`/app/${businessKey}/inventory/transfers?receive=1`, pathname)} />}>
             Receive stock
           </Button>
         </div>

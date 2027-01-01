@@ -76,7 +76,7 @@ async function loadTransfer(supabase: FlowClient, businessId: string, id: string
       ? supabase.from("products").select("id, name, sku").in("id", productIds)
       : Promise.resolve({ data: [], error: null }),
     transfer.created_by
-      ? supabase.from("profiles").select("display_name, email").eq("id", transfer.created_by).maybeSingle()
+      ? supabase.from("profiles_directory").select("display_name, email").eq("id", transfer.created_by).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     transfer.shipment_id
       ? supabase.from("shipments").select("id, name, reference").eq("id", transfer.shipment_id).maybeSingle()

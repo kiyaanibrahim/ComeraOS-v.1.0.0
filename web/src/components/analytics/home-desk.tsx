@@ -634,7 +634,7 @@ export function HomeDesk({ snapshot }: { snapshot: HomeSnapshot }) {
   const priorNow = compare === "yesterday" ? snapshot.today.yesterdayNow : snapshot.today.weekdayNow
   const compareSeries = compare === "yesterday" ? snapshot.today.yesterdayRunning : snapshot.today.weekdayRunning
 
-  const businessKey = snapshot.base.replace(/^\/app\//, "")
+  const businessKey = snapshot.base.replace(/^\/(?:app|preview)\//, "")
   const [editing, setEditing] = useState(false)
   const widgetKey = JSON.stringify(snapshot.widgets)
   const [layout, setLayout] = useState(snapshot.widgets)

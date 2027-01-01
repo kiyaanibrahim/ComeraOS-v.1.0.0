@@ -16,7 +16,7 @@ async function generatedBy() {
   const supabase = await createClient()
   const { data } = await supabase.auth.getUser()
   if (!data.user) return "User"
-  const profile = await supabase.from("profiles").select("display_name, email").eq("id", data.user.id).maybeSingle()
+  const profile = await supabase.from("profiles_directory").select("display_name, email").eq("id", data.user.id).maybeSingle()
   return profile.data?.display_name || profile.data?.email || "User"
 }
 
